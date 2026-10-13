@@ -1,0 +1,30 @@
+node_modules/
+dist/
+.env.local
+.env.*.local
+test-results/
+playwright-report/
+.DS_Store
+*.tsbuildinfo
+
+# Sensor manuals are local reference files.
+*.[pP][dD][fF]
+
+# Generated build, test and tool output.
+build/
+coverage/
+.vite/
+.cache/
+*.log
+*.tmp
+*.temp
+docs/screenshots/
+
+# Local environment and editor files.
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+*.swp
+*.swo
