@@ -2,6 +2,7 @@ import { reactive } from "vue";
 import type { Snapshot } from "./domain";
 import { mockApi } from "./api/mock";
 import { httpApi } from "./api/http";
+import { applyColorTheme } from "./appearance/preferences";
 
 export const isMock = import.meta.env.VITE_DATA_SOURCE !== "http";
 export const api = isMock ? mockApi : httpApi;
@@ -32,6 +33,7 @@ export function notify(text: string, kind: "success" | "error" = "success") {
 export function setTheme(theme: "light" | "dark") {
   store.theme = theme;
   document.documentElement.dataset.theme = theme;
+  applyColorTheme(theme);
   try {
     localStorage.setItem("edgesense-theme", theme);
   } catch {

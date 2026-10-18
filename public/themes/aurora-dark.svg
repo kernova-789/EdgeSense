@@ -1,0 +1,103 @@
+<!-- Generated locally by scripts/generate-wallpapers.mjs from wallpaper-dark.svg; aurora: target hue 213deg, hue spread x0.35, saturation x1.1. -->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="1600"
+  height="1100"
+  viewBox="0 0 1600 1100"
+  fill="none"
+>
+  <defs>
+    <linearGradient
+      id="base"
+      x1="160"
+      y1="0"
+      x2="1380"
+      y2="1100"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop stop-color="#141e35" />
+      <stop offset=".42" stop-color="#10172d" />
+      <stop offset="1" stop-color="#0f172b" />
+    </linearGradient>
+    <linearGradient
+      id="mint"
+      x1="-160"
+      y1="800"
+      x2="820"
+      y2="70"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop stop-color="#103669" />
+      <stop offset=".42" stop-color="#253a63" />
+      <stop offset=".76" stop-color="#212d49" />
+      <stop offset="1" stop-color="#1a243e" />
+    </linearGradient>
+    <linearGradient
+      id="fold"
+      x1="-80"
+      y1="580"
+      x2="580"
+      y2="1050"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop stop-color="#5880bd" />
+      <stop offset=".22" stop-color="#294c82" />
+      <stop offset=".56" stop-color="#203160" />
+      <stop offset=".78" stop-color="#2d3968" />
+      <stop offset="1" stop-color="#151f3e" />
+    </linearGradient>
+    <linearGradient
+      id="violet"
+      x1="1150"
+      y1="0"
+      x2="1490"
+      y2="490"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop stop-color="#3c426d" />
+      <stop offset=".48" stop-color="#2b3357" />
+      <stop offset="1" stop-color="#1b2443" />
+    </linearGradient>
+    <linearGradient
+      id="rim"
+      x1="0"
+      y1="610"
+      x2="620"
+      y2="900"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop stop-color="#b2cdff" stop-opacity=".6" />
+      <stop offset=".6" stop-color="#85a7df" stop-opacity=".24" />
+      <stop offset="1" stop-color="#a2b2ff" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <path fill="url(#base)" d="M0 0h1600v1100H0z" />
+  <path
+    fill="url(#violet)"
+    d="M790 0h810v540c-112-34-181-102-266-228C1245 180 1066 66 790 0Z"
+  />
+  <path
+    fill="url(#mint)"
+    d="M0 83C252 150 282 324 263 443 236 615 390 734 661 827c201 69 329 165 406 273H0V83Z"
+  />
+  <path
+    fill="url(#fold)"
+    d="M0 515c163 23 177 156 296 246 154 116 332 72 497 129 127 44 219 125 269 210H0V515Z"
+  />
+  <path
+    stroke="url(#rim)"
+    stroke-width="3"
+    d="M-30 514c193 24 207 157 326 247 154 116 332 72 497 129 127 44 219 125 269 210"
+  />
+  <path
+    fill="#b6c7ff"
+    fill-opacity=".035"
+    d="M0 700c183-27 278 103 485 156 143 37 254 60 376 244H0V700Z"
+  />
+  <path
+    stroke="#adb6ff"
+    stroke-opacity=".16"
+    stroke-width="2"
+    d="M1166-20c-24 197 193 200 285 366 59 107 106 156 174 164"
+  />
+</svg>

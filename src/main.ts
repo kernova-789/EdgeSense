@@ -8,6 +8,11 @@ import Diagnostics from "./views/Diagnostics.vue";
 import Learning from "./views/Learning.vue";
 import Settings from "./views/Settings.vue";
 import "./style.css";
+import "./liquid-theme.css";
+import "./color-themes.css";
+import "./motion.css";
+import "./forms-polish.css";
+import "./interface.css";
 
 const router = createRouter({
   history: createWebHashHistory(),

@@ -7,12 +7,12 @@ import {
 } from "../domain";
 import type { AcquisitionMode, Sensor, Snapshot } from "../domain";
 import type { EdgeApi } from "./types";
+import { createRecordId as uid } from "../utils/recordId";
 
 const STORAGE_KEY = "edgesense-demo-v1";
 const now = () => new Date().toISOString();
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const wait = (ms = 450) => new Promise((resolve) => setTimeout(resolve, ms));
-const uid = () => crypto.randomUUID();
 function makeSensor(
   index: number,
   name: string,

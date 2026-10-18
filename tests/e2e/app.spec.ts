@@ -130,6 +130,9 @@ test("采样率改变后阻止不兼容模型启用", async ({ page }) => {
 });
 
 test("双模式正常学习生成两条路线并启用专用模型", async ({ page }) => {
+  // This test advances 31 s of business timers. GPU animation frames are
+  // exercised by liquid-glass.spec.ts with the real browser clock instead.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.clock.install();
   await page.goto("/#/learning?sensor=sensor-1");
   await expect(

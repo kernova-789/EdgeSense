@@ -1,0 +1,82 @@
+/* Full palettes change accents and materials; status colours stay semantic. */
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .brand-mark {
+  background: linear-gradient(
+    145deg,
+    var(--theme-brand-start),
+    var(--theme-brand-end)
+  );
+  color: var(--theme-primary-ink);
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .button.primary {
+  background: linear-gradient(145deg, var(--green), var(--green-dark));
+  color: var(--theme-primary-ink);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    0 4px 10px var(--theme-accent-glow);
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .signal-tag {
+  background: var(--green-soft);
+  color: var(--green-dark);
+  border-color: var(--line);
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .hero-card {
+  background: linear-gradient(
+    115deg,
+    var(--theme-hero-from),
+    var(--theme-hero-to)
+  );
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .signal-core {
+  color: var(--green);
+  background: linear-gradient(130deg, var(--surface), var(--theme-hero-from));
+  box-shadow:
+    inset 2px 3px 4px var(--glass-rim),
+    0 17px 28px var(--theme-accent-glow);
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .hero-signal > svg {
+  stroke: var(--green);
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .signal-ring {
+  border-color: var(--theme-accent-glow);
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .ring-3 {
+  background: radial-gradient(
+    circle,
+    var(--theme-accent-glow),
+    transparent 75%
+  );
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .avatar {
+  color: var(--green-dark);
+  background: var(--green-soft);
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .glass-preview-scene {
+  background: linear-gradient(
+    140deg,
+    var(--theme-preview-from),
+    var(--theme-preview-to)
+  );
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .preview-type {
+  color: var(--text);
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .orbit-one {
+  background: linear-gradient(145deg, var(--green), var(--green-soft));
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .orbit-two {
+  background: linear-gradient(
+    145deg,
+    var(--theme-preview-to),
+    var(--theme-hero-from)
+  );
+}
+:root[data-color-theme]:not([data-color-theme="lagoon"]) .preview-caption {
+  color: var(--text);
+}
+.status-pill.normal {
+  color: var(--status-normal);
+  background: var(--status-normal-soft);
+}
+.status-pill.normal i {
+  background: var(--status-normal);
+}

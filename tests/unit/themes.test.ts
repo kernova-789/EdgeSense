@@ -1,0 +1,75 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  THEMES,
+  normalizeColorTheme,
+  rgb,
+  themeGlassOverlay,
+  themeGlassTint,
+  themeWallpaper,
+} from "../../src/appearance/themes";
+
+function luminance(hex: string) {
+  const channels = rgb(hex).map((byte) => {
+    const value = byte / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
+}
+describe("完整配色主题", () => {
+  it("不支持的存储值安全恢复默认，所有已知主题可恢复", () => {
+    for (const value of [null, undefined, {}, ["iris"], "__proto__", "unknown"])
+      expect(normalizeColorTheme(value)).toBe("lagoon");
+    for (const theme of THEMES)
+      expect(normalizeColorTheme(theme.id)).toBe(theme.id);
+  });
+
+  it("每个主题的浅深背景均为真实本地 SVG，无需远程资源", () => {
+    const paths = new Set<string>();
+    for (const theme of THEMES) {
+      for (const mode of ["light", "dark"] as const) {
+        const path = themeWallpaper(theme.id, mode);
+        expect(path.startsWith("/")).toBe(true);
+        const svg = readFileSync(
+          new URL(`../../public${path}`, import.meta.url),
+          "utf8",
+        );
+        expect(svg).toContain("<svg");
+        expect(svg).toContain("<path");
+        expect(svg).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
+        paths.add(path);
+      }
+    }
+    expect(paths.size).toBe(12);
+  });
+
+  it("浅深主题的主要文字都保持足够的对比度", () => {
+    for (const theme of THEMES) {
+      for (const mode of ["light", "dark"] as const) {
+        const colors = theme[mode];
+        const [lighter, darker] = [
+          luminance(colors.text),
+          luminance(colors.solid),
+        ].sort((a, b) => b - a);
+        expect(
+          (lighter! + 0.05) / (darker! + 0.05),
+          `${theme.id} ${mode}`,
+        ).toBeGreaterThan(7);
+      }
+    }
+  });
+
+  it("默认玻璃保持兼容，主题染色归零时完全透明", () => {
+    expect(themeGlassTint("lagoon", "light", 1)).toBeUndefined();
+    expect(themeGlassOverlay("lagoon", "dark", 1)).toBeUndefined();
+    for (const theme of THEMES.slice(1)) {
+      for (const mode of ["light", "dark"] as const) {
+        expect(themeGlassTint(theme.id, mode, 0)).toMatch(/0\.0000\)$/);
+        expect(themeGlassOverlay(theme.id, mode, 0)).toMatch(/0\.0000\)$/);
+        expect(themeGlassTint(theme.id, mode, 2, true)).not.toMatch(
+          /, 1\.0000\)$/,
+        );
+      }
+    }
+  });
+});

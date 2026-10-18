@@ -72,33 +72,31 @@ const current = computed(
       </div>
       <div class="summary-stat">
         <span class="stat-icon mint"><Cable :size="20" /></span>
-        <div>
+        <div class="stat-label">
           <p>在线传感器</p>
-          <strong
-            >{{ online.length
-            }}<small> / {{ data.sensors.length }}</small></strong
-          >
+          <span>{{ data.sensors.length - online.length }} 个待配置</span>
         </div>
-        <span class="stat-foot"
-          >{{ data.sensors.length - online.length }} 个待配置</span
+        <strong
+          >{{ online.length
+          }}<small> / {{ data.sensors.length }}</small></strong
         >
       </div>
       <div class="summary-stat">
         <span class="stat-icon blue"><Cpu :size="20" /></span>
-        <div>
+        <div class="stat-label">
           <p>AI 监测测点</p>
-          <strong>{{ monitoring.length }}<small> 个</small></strong>
+          <span>持续感知设备运行</span>
         </div>
-        <span class="stat-foot">持续感知</span>
+        <strong>{{ monitoring.length }}<small> 个</small></strong>
       </div>
       <RouterLink to="/settings?tab=alarms" class="summary-stat"
         ><span class="stat-icon amber"><TriangleAlert :size="20" /></span>
-        <div>
+        <div class="stat-label">
           <p>待处理提醒</p>
-          <strong>{{ alarms.length }}<small> 条</small></strong>
+          <span>查看告警记录 <ArrowUpRight :size="11" /></span>
         </div>
-        <ChevronRight :size="18" class="stat-foot"
-      /></RouterLink>
+        <strong>{{ alarms.length }}<small> 条</small></strong>
+      </RouterLink>
     </div>
   </section>
   <section class="section-block">
@@ -117,16 +115,20 @@ const current = computed(
         :to="`/machines?id=${machine.id}`"
         class="machine-card glass"
         ><div class="card-top">
-          <span class="machine-icon"><Factory :size="21" /></span
-          ><StatusPill
+          <div class="machine-identity">
+            <span class="machine-icon"><Factory :size="21" /></span>
+            <div>
+              <h3>{{ machine.name }}</h3>
+              <p>{{ machine.location }}</p>
+            </div>
+          </div>
+          <StatusPill
             :tone="machineHealth(machine, data.sensors, store.syncing)"
             >{{
               healthLabels[machineHealth(machine, data.sensors, store.syncing)]
             }}</StatusPill
           >
         </div>
-        <h3>{{ machine.name }}</h3>
-        <p class="muted small">{{ machine.location }}</p>
         <TrendChart
           compact
           :warning="
@@ -136,9 +138,7 @@ const current = computed(
         <div class="machine-card-bottom">
           <span
             ><Radio :size="14" />
-            {{
-              data.sensors.filter((s) => s.machineId === machine.id).length
-            }}
+            {{ data.sensors.filter((s) => s.machineId === machine.id).length }}
             个测点</span
           ><span>查看详情 <ArrowUpRight :size="14" /></span></div
       ></RouterLink>

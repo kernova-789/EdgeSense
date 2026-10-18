@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, onMounted, watch } from "vue";
 import { useRoute } from "vue-router";
 import {
   Activity,
@@ -21,9 +21,32 @@ import {
 import { ref } from "vue";
 import { initialize, isMock, setTheme, store } from "./store";
 import Modal from "./components/Modal.vue";
+import { useLiquidGlass } from "./liquid-glass/useLiquidGlass";
+import { colorTheme } from "./appearance/preferences";
+import { themeWallpaper } from "./appearance/themes";
+import { useMotion } from "./appearance/useMotion";
 const route = useRoute();
+useLiquidGlass({
+  route: () => route.fullPath,
+  theme: () => store.theme,
+  palette: () => colorTheme.value,
+  ready: () => Boolean(store.data),
+});
+useMotion({ route: () => route.path, ready: () => Boolean(store.data) });
+const lightWallpaper = computed(() =>
+  themeWallpaper(colorTheme.value, "light"),
+);
+const darkWallpaper = computed(() => themeWallpaper(colorTheme.value, "dark"));
 const help = ref(false);
 const menu = ref(false);
+const workspace = ref<HTMLElement | null>(null);
+watch(
+  () => route.path,
+  () => {
+    if (workspace.value) workspace.value.scrollTop = 0;
+  },
+  { flush: "post" },
+);
 const unread = computed(
   () => store.data?.alarms.filter((a) => !a.acknowledged).length || 0,
 );
@@ -38,92 +61,130 @@ onMounted(initialize);
 </script>
 <template>
   <div class="app-shell">
-    <aside class="sidebar" :class="{ expanded: menu }">
-      <RouterLink to="/" class="brand" aria-label="EdgeSense 首页"
-        ><span class="brand-mark"><Activity :size="24" /></span
-        ><span
-          >Edge<span class="brand-light">Sense</span
-          ><small>边缘智能监测</small></span
-        ></RouterLink
-      >
-      <div class="sidebar-label">工作空间</div>
-      <nav aria-label="主导航">
-        <RouterLink
-          v-for="link in links"
-          :key="link.path"
-          :to="link.path"
-          class="nav-link"
-          :class="{ active: route.path === link.path }"
-          @click="menu = false"
-          ><component :is="link.icon" :size="19" /><span>{{ link.label }}</span
-          ><span v-if="link.path === '/sensors'" class="nav-count">{{
-            store.data?.sensors.length || 4
-          }}</span></RouterLink
+    <div class="ambient-scene" aria-hidden="true">
+      <img class="scene-light" :src="lightWallpaper" alt="" />
+      <img class="scene-dark" :src="darkWallpaper" alt="" />
+    </div>
+    <button
+      v-if="menu"
+      class="navigation-scrim"
+      aria-label="收起导航"
+      @click="menu = false"
+      data-liquid-ignore
+    />
+    <aside
+      id="app-navigation"
+      class="sidebar"
+      :class="{ expanded: menu }"
+      data-liquid-glass
+      data-liquid-kind="navigation"
+    >
+      <div class="sidebar-content" data-liquid-content>
+        <RouterLink to="/" class="brand" aria-label="EdgeSense 首页"
+          ><span class="brand-mark"><Activity :size="24" /></span
+          ><span
+            >Edge<span class="brand-light">Sense</span
+            ><small>边缘智能监测</small></span
+          ></RouterLink
         >
-      </nav>
-      <div class="sidebar-bottom">
-        <RouterLink
-          to="/settings"
-          class="nav-link"
-          :class="{ active: route.path === '/settings' }"
-          @click="menu = false"
-          ><Settings2 :size="19" /><span>记录与设置</span></RouterLink
-        ><button class="nav-link help-button" @click="help = true">
-          <CircleHelp :size="19" /><span>使用帮助</span
-          ><ArrowUpRight :size="15" />
-        </button>
-        <div class="edge-device">
-          <span class="device-chip"><Activity :size="19" /></span>
-          <div>
-            <strong>EdgeSense Gateway</strong
-            ><small
-              ><i :class="{ disconnected: !store.syncing }" />
-              {{ isMock ? "演示设备" : "边缘设备" }} · RK3588</small
-            >
+        <div class="sidebar-label">工作空间</div>
+        <nav aria-label="主导航">
+          <RouterLink
+            v-for="link in links"
+            :key="link.path"
+            :to="link.path"
+            :aria-label="link.label"
+            :title="link.label"
+            class="nav-link"
+            :class="{ active: route.path === link.path }"
+            @click="menu = false"
+            ><component :is="link.icon" :size="19" /><span>{{
+              link.label
+            }}</span
+            ><span v-if="link.path === '/sensors'" class="nav-count">{{
+              store.data?.sensors.length || 4
+            }}</span></RouterLink
+          >
+        </nav>
+        <div class="sidebar-bottom">
+          <RouterLink
+            to="/settings"
+            aria-label="记录与设置"
+            title="记录与设置"
+            class="nav-link"
+            :class="{ active: route.path === '/settings' }"
+            @click="menu = false"
+            ><Settings2 :size="19" /><span>记录与设置</span></RouterLink
+          ><button
+            class="nav-link help-button"
+            aria-label="使用帮助"
+            title="使用帮助"
+            @click="help = true"
+          >
+            <CircleHelp :size="19" /><span>使用帮助</span
+            ><ArrowUpRight :size="15" />
+          </button>
+          <div class="edge-device">
+            <span class="device-chip"><Activity :size="19" /></span>
+            <div>
+              <strong>EdgeSense Gateway</strong
+              ><small
+                ><i :class="{ disconnected: !store.syncing }" />
+                {{ isMock ? "演示设备" : "边缘设备" }} · RK3588</small
+              >
+            </div>
           </div>
         </div>
       </div>
     </aside>
-    <div class="workspace">
-      <header class="topbar">
-        <div class="breadcrumb">
-          <button
-            class="icon-button mobile-menu"
-            aria-label="展开导航"
-            @click="menu = !menu"
-          >
-            <Menu :size="20" /></button
-          ><span>工作空间</span><span class="crumb-slash">/</span
-          ><strong>{{ route.meta.title }}</strong>
-        </div>
-        <div class="top-actions">
-          <span class="demo-badge"
-            ><span />{{ isMock ? "模拟模式" : "设备连接" }}</span
-          ><span class="connection"
-            ><Wifi :size="15" />{{
-              store.syncing ? "实时同步" : "连接中断"
-            }}</span
-          ><span class="toolbar-divider" /><button
-            class="icon-button"
-            :aria-label="
-              store.theme === 'light' ? '切换深色模式' : '切换浅色模式'
-            "
-            :title="store.theme === 'light' ? '切换深色模式' : '切换浅色模式'"
-            @click="setTheme(store.theme === 'light' ? 'dark' : 'light')"
-          >
-            <Sun v-if="store.theme === 'light'" :size="19" /><Moon
-              v-else
-              :size="19"
-            /></button
-          ><RouterLink
-            to="/settings?tab=alarms"
-            class="icon-button notification"
-            aria-label="查看告警"
-            ><Bell :size="19" /><i v-if="unread" /></RouterLink
-          ><span class="avatar">ES</span>
+    <div ref="workspace" class="workspace">
+      <header class="topbar" data-liquid-glass data-liquid-kind="toolbar">
+        <div class="topbar-content" data-liquid-content>
+          <div class="breadcrumb">
+            <button
+              class="icon-button mobile-menu"
+              aria-label="展开导航"
+              aria-controls="app-navigation"
+              :aria-expanded="menu"
+              @click="menu = !menu"
+            >
+              <Menu :size="20" /></button
+            ><span>工作空间</span><span class="crumb-slash">/</span
+            ><strong>{{ route.meta.title }}</strong>
+          </div>
+          <div class="top-actions">
+            <span class="demo-badge"
+              ><span />{{ isMock ? "模拟模式" : "设备连接" }}</span
+            ><span class="connection"
+              ><Wifi :size="15" />{{
+                store.syncing ? "实时同步" : "连接中断"
+              }}</span
+            ><span class="toolbar-divider" /><button
+              class="icon-button"
+              :aria-label="
+                store.theme === 'light' ? '切换深色模式' : '切换浅色模式'
+              "
+              :title="store.theme === 'light' ? '切换深色模式' : '切换浅色模式'"
+              @click="setTheme(store.theme === 'light' ? 'dark' : 'light')"
+            >
+              <Sun v-if="store.theme === 'light'" :size="19" /><Moon
+                v-else
+                :size="19"
+              /></button
+            ><RouterLink
+              to="/settings?tab=alarms"
+              class="icon-button notification"
+              aria-label="查看告警"
+              ><Bell :size="19" /><i v-if="unread" /></RouterLink
+            ><span class="avatar">ES</span>
+          </div>
         </div>
       </header>
-      <main>
+      <main
+        id="workspace-content"
+        :data-glass-theme="store.theme"
+        :data-glass-palette="colorTheme"
+      >
         <div class="page-heading">
           <div>
             <p class="eyebrow">
@@ -175,7 +236,7 @@ onMounted(initialize);
         </footer>
       </main>
     </div>
-    <div class="toasts" aria-live="polite">
+    <TransitionGroup name="toast" tag="div" class="toasts" aria-live="polite">
       <div
         v-for="toast in store.toasts"
         :key="toast.id"
@@ -185,7 +246,7 @@ onMounted(initialize);
         <span>{{ toast.kind === "error" ? "!" : "✓" }}</span
         >{{ toast.text }}
       </div>
-    </div>
+    </TransitionGroup>
     <Modal
       v-model="help"
       title="从连接到洞察"

@@ -1,0 +1,280 @@
+/* Short motion settles back to native DOM. No moving workspace/main ancestor. */
+:root {
+  --motion-ease: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --motion-spring: cubic-bezier(0.2, 0.9, 0.3, 1.12);
+}
+
+.edge-motion-surface {
+  animation: edge-surface-in 360ms var(--motion-ease)
+    var(--edge-motion-delay, 0ms) both;
+}
+.edge-motion-selection {
+  animation: edge-selection-in 240ms var(--motion-spring)
+    var(--edge-motion-delay, 0ms) both;
+}
+.edge-motion-press {
+  animation: edge-press-settle 180ms var(--motion-ease)
+    var(--edge-motion-delay, 0ms) both;
+}
+.edge-motion-toast {
+  animation: edge-toast-in 300ms var(--motion-spring)
+    var(--edge-motion-delay, 0ms) both;
+}
+.edge-motion-dialog {
+  animation: edge-dialog-in 300ms var(--motion-ease)
+    var(--edge-motion-delay, 0ms) both;
+}
+.edge-motion-pill {
+  animation: edge-pill-in 220ms var(--motion-ease) var(--edge-motion-delay, 0ms)
+    both;
+}
+
+/* The captured base matrix preserves each component's existing transform.
+   Using transform also keeps LiquidGL's cached content geometry accurate. */
+@keyframes edge-surface-in {
+  from {
+    opacity: calc(var(--edge-motion-base-opacity, 1) * 0.35);
+    transform: translateY(12px) var(--edge-motion-base-transform);
+  }
+  to {
+    opacity: var(--edge-motion-base-opacity, 1);
+    transform: var(--edge-motion-base-transform);
+  }
+}
+@keyframes edge-selection-in {
+  from {
+    transform: scale(0.96) var(--edge-motion-base-transform);
+  }
+  to {
+    transform: var(--edge-motion-base-transform);
+  }
+}
+@keyframes edge-press-settle {
+  from {
+    transform: scale(0.975) var(--edge-motion-base-transform);
+  }
+  to {
+    transform: var(--edge-motion-base-transform);
+  }
+}
+@keyframes edge-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98) var(--edge-motion-base-transform);
+  }
+  to {
+    opacity: var(--edge-motion-base-opacity, 1);
+    transform: var(--edge-motion-base-transform);
+  }
+}
+@keyframes edge-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98) var(--edge-motion-base-transform);
+  }
+  to {
+    opacity: var(--edge-motion-base-opacity, 1);
+    transform: var(--edge-motion-base-transform);
+  }
+}
+@keyframes edge-pill-in {
+  from {
+    opacity: calc(var(--edge-motion-base-opacity, 1) * 0.35);
+    transform: scale(0.94) var(--edge-motion-base-transform);
+  }
+  to {
+    opacity: var(--edge-motion-base-opacity, 1);
+    transform: var(--edge-motion-base-transform);
+  }
+}
+@keyframes edge-backdrop-in {
+  from {
+    background-color: transparent;
+    backdrop-filter: blur(0);
+  }
+}
+
+.button,
+.icon-button,
+.nav-link,
+.text-button,
+.segmented button,
+.settings-tabs button,
+.theme-options button,
+.color-theme-card,
+.appearance-modes button,
+.appearance-motion-options button,
+.material-options button,
+.glass-presets button,
+[role="tab"] {
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 180ms ease,
+    box-shadow 240ms ease,
+    filter 180ms ease,
+    scale 160ms var(--motion-ease),
+    transform 160ms var(--motion-ease);
+}
+.button:active:not(:disabled),
+.icon-button:active:not(:disabled),
+.segmented button:active:not(:disabled),
+.settings-tabs button:active:not(:disabled) {
+  scale: 0.97;
+}
+.nav-link > svg,
+.icon-button > svg,
+.text-button > svg,
+.button > svg {
+  transition:
+    scale 200ms var(--motion-spring),
+    translate 200ms var(--motion-ease),
+    rotate 200ms var(--motion-ease);
+}
+.icon-button:active:not(:disabled) > svg,
+.nav-link:active > svg {
+  scale: 0.9;
+}
+.glass,
+.overview-summary,
+.port-card,
+.machine-select-card,
+.status-pill,
+.learning-stages > span,
+.config-section label {
+  transition:
+    background-color 240ms ease,
+    border-color 240ms ease,
+    box-shadow 240ms ease,
+    color 200ms ease;
+}
+input.switch {
+  transition:
+    background-color 220ms ease,
+    box-shadow 220ms ease;
+}
+input.switch::before {
+  transition: transform 220ms var(--motion-spring);
+}
+.progress-track > span {
+  transition: width 650ms var(--motion-ease);
+}
+/* The observer supplies the new toast's motion; replace the earlier animation. */
+.toast:not(.edge-motion-toast) {
+  animation: none;
+}
+.toast-leave-active {
+  pointer-events: none;
+  transition:
+    opacity 180ms ease,
+    transform 180ms var(--motion-ease);
+}
+.toast-leave-active.edge-motion-toast {
+  animation: none;
+}
+.toast-leave-to {
+  opacity: 0;
+  transform: translateY(6px) scale(0.985);
+}
+.toast-move {
+  transition: transform 240ms var(--motion-ease);
+}
+html:not([data-motion="reduced"]):not([data-motion-paused="true"])
+  .modal[open]::backdrop {
+  animation: edge-backdrop-in 200ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav-link:hover > svg,
+  .icon-button:hover > svg {
+    scale: 1.08;
+  }
+  .text-button:hover > svg,
+  .button:hover > svg:last-child {
+    translate: 2px 0;
+  }
+  .button.primary:hover:not(:disabled) {
+    box-shadow:
+      inset 0 1px 0 #ffffff42,
+      0 7px 16px color-mix(in srgb, var(--green) 22%, transparent);
+  }
+}
+
+/* Both manual and OS preferences remove movement and animated interpolation. */
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after,
+html[data-motion-paused="true"] *,
+html[data-motion-paused="true"] *::before,
+html[data-motion-paused="true"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+html[data-motion="reduced"] .modal::backdrop,
+html[data-motion-paused="true"] .modal::backdrop {
+  animation: none !important;
+  transition: none !important;
+}
+html[data-motion="reduced"] .button:active:not(:disabled),
+html[data-motion-paused="true"] .button:active:not(:disabled) {
+  transform: none !important;
+}
+html[data-motion="reduced"]
+  :is(
+    .button,
+    .icon-button,
+    .nav-link,
+    .segmented button,
+    .settings-tabs button
+  ),
+html[data-motion-paused="true"]
+  :is(
+    .button,
+    .icon-button,
+    .nav-link,
+    .segmented button,
+    .settings-tabs button
+  ) {
+  scale: none !important;
+}
+html[data-motion="reduced"]
+  :is(.nav-link, .icon-button, .text-button, .button)
+  > svg,
+html[data-motion-paused="true"]
+  :is(.nav-link, .icon-button, .text-button, .button)
+  > svg {
+  scale: none !important;
+  translate: none !important;
+  rotate: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .modal::backdrop {
+    animation: none !important;
+    transition: none !important;
+  }
+  .button:active:not(:disabled) {
+    transform: none !important;
+  }
+  :is(
+    .button,
+    .icon-button,
+    .nav-link,
+    .segmented button,
+    .settings-tabs button
+  ) {
+    scale: none !important;
+  }
+  :is(.nav-link, .icon-button, .text-button, .button) > svg {
+    scale: none !important;
+    translate: none !important;
+    rotate: none !important;
+  }
+}

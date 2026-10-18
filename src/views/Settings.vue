@@ -7,17 +7,16 @@ import {
   Settings2,
   Download,
   Check,
-  Sun,
-  Moon,
-  Monitor,
   RefreshCw,
   TriangleAlert,
   ArrowUpRight,
 } from "lucide-vue-next";
-import { api, downloadJson, isMock, perform, setTheme, store } from "../store";
+import { api, downloadJson, isMock, perform, store } from "../store";
 import { formatTime } from "../domain";
 import StatusPill from "../components/StatusPill.vue";
 import Modal from "../components/Modal.vue";
+import GlassSettings from "../components/GlassSettings.vue";
+import AppearanceSettings from "../components/AppearanceSettings.vue";
 const route = useRoute();
 const tab = ref(String(route.query.tab || "alarms"));
 const filter = ref("all");
@@ -160,42 +159,8 @@ async function resetData() {
     </div></template
   >
   <div v-if="tab === 'system'" class="settings-panels">
-    <section class="glass settings-panel">
-      <div class="section-heading">
-        <div>
-          <h2>外观</h2>
-          <p class="muted small">选择适合当前环境的显示模式。</p>
-        </div>
-        <Monitor :size="22" class="muted" />
-      </div>
-      <div class="theme-options">
-        <button
-          :class="{ selected: store.theme === 'light' }"
-          @click="setTheme('light')"
-        >
-          <div class="theme-preview light-preview">
-            <span />
-            <div><i /><i /><i /></div>
-          </div>
-          <span
-            ><Sun :size="16" />浅色模式
-            <Check v-if="store.theme === 'light'" :size="16"
-          /></span></button
-        ><button
-          :class="{ selected: store.theme === 'dark' }"
-          @click="setTheme('dark')"
-        >
-          <div class="theme-preview dark-preview">
-            <span />
-            <div><i /><i /><i /></div>
-          </div>
-          <span
-            ><Moon :size="16" />深色模式
-            <Check v-if="store.theme === 'dark'" :size="16"
-          /></span>
-        </button>
-      </div>
-    </section>
+    <AppearanceSettings />
+    <GlassSettings />
     <section class="glass settings-panel">
       <h2>设备与连接</h2>
       <dl class="review-list">
