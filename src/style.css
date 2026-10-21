@@ -107,18 +107,18 @@ p {
   margin: 0;
 }
 h1 {
-  font-size: 29px;
+  font-size: calc(29px * var(--ui-text-scale, 1));
   font-weight: 630;
   letter-spacing: -1px;
   line-height: 1.45;
 }
 h2 {
-  font-size: 17px;
+  font-size: calc(17px * var(--ui-text-scale, 1));
   font-weight: 620;
   letter-spacing: -0.35px;
 }
 h3 {
-  font-size: 15px;
+  font-size: calc(15px * var(--ui-text-scale, 1));
   font-weight: 600;
   line-height: 1.6;
 }
@@ -139,13 +139,13 @@ fieldset {
   min-width: 0;
 }
 small {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
 }
 strong {
   font-weight: 600;
 }
 .small {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .muted {
   color: var(--muted);
@@ -155,14 +155,14 @@ strong {
 }
 .mono {
   font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .grow {
   flex: 1;
   min-width: 0;
 }
 .eyebrow {
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   font-weight: 600;
   letter-spacing: 1.9px;
   color: var(--muted);
@@ -208,7 +208,7 @@ strong {
   align-items: center;
   padding: 0 7px;
   margin-bottom: 44px;
-  font-size: 22px;
+  font-size: calc(22px * var(--ui-text-scale, 1));
   font-weight: 650;
   letter-spacing: -0.7px;
 }
@@ -229,14 +229,14 @@ strong {
 }
 .brand small {
   display: block;
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   letter-spacing: 2.7px;
   color: var(--muted);
   margin-top: 3px;
   font-weight: 400;
 }
 .sidebar-label {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--faint);
   padding: 0 15px;
   letter-spacing: 1px;
@@ -249,7 +249,7 @@ strong {
   min-height: 47px;
   padding: 0 13px;
   border-radius: 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin-bottom: 7px;
   transition:
@@ -271,7 +271,7 @@ strong {
   margin-left: auto;
   background: rgba(255, 255, 255, 0.4);
   padding: 2px 6px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   border-radius: 5px;
 }
 .sidebar-bottom {
@@ -304,7 +304,7 @@ strong {
 }
 .edge-device strong {
   display: block;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   font-weight: 550;
   letter-spacing: -0.1px;
 }
@@ -313,7 +313,7 @@ strong {
   gap: 5px;
   align-items: center;
   color: var(--muted);
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   margin-top: 6px;
 }
 .edge-device i {
@@ -344,7 +344,7 @@ strong {
   display: flex;
   align-items: center;
   gap: 14px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
 }
 .breadcrumb strong {
@@ -363,7 +363,7 @@ strong {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--green);
   border: 1px solid var(--line);
   background: var(--surface);
@@ -381,7 +381,7 @@ strong {
   gap: 5px;
   align-items: center;
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 .toolbar-divider {
   width: 1px;
@@ -422,7 +422,7 @@ strong {
   height: 30px;
   display: grid;
   place-items: center;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   font-weight: 600;
   background: #dce9e3;
   color: #456c5c;
@@ -445,17 +445,17 @@ main {
   margin-bottom: 25px;
 }
 .page-heading .eyebrow {
-  font-size: 8px;
+  font-size: calc(8px * var(--ui-text-scale, 1));
   letter-spacing: 1.6px;
   margin-bottom: 4px;
 }
 .page-subtitle {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin-top: 5px;
 }
 .local-date {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--muted);
   padding-top: 15px;
 }
@@ -464,7 +464,7 @@ main {
   justify-content: space-between;
   align-items: center;
   padding: 25px 0 18px;
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   color: var(--faint);
   gap: 12px;
 }
@@ -488,7 +488,7 @@ main {
   padding: 0 16px;
   border-radius: 9px;
   border: 1px solid transparent;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 500;
   white-space: nowrap;
   transition:
@@ -523,7 +523,7 @@ main {
 .button.small-button {
   min-height: 36px;
   padding: 0 12px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
 }
 .button-row {
   display: flex;
@@ -536,7 +536,7 @@ main {
   gap: 6px;
   background: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   padding: 8px 0;
   min-height: 36px;
   white-space: nowrap;
@@ -550,7 +550,7 @@ main {
   align-items: center;
   padding: 5px 8px;
   border-radius: 5px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   line-height: 1.2;
   font-weight: 450;
   white-space: nowrap;
@@ -593,7 +593,7 @@ main {
   margin-bottom: 15px;
 }
 .section-heading h2 {
-  font-size: 15px;
+  font-size: calc(15px * var(--ui-text-scale, 1));
 }
 .section-heading p {
   margin-top: 4px;
@@ -602,7 +602,7 @@ main {
   margin-top: 24px;
 }
 .count-label {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   font-weight: 400;
   display: inline-flex;
   align-items: center;
@@ -665,7 +665,7 @@ main {
   z-index: 2;
 }
 .hero-label {
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   display: flex;
   gap: 7px;
   align-items: center;
@@ -673,7 +673,7 @@ main {
   letter-spacing: 0.3px;
 }
 .hero-copy h2 {
-  font-size: 32px;
+  font-size: calc(32px * var(--ui-text-scale, 1));
   line-height: 1.4;
   letter-spacing: 1px;
   font-weight: 500;
@@ -683,13 +683,13 @@ main {
   color: var(--green);
 }
 .hero-copy p {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin-bottom: 19px;
 }
 .hero-copy .button {
   min-height: 36px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   padding: 0 13px;
 }
 .hero-signal {
@@ -750,7 +750,7 @@ main {
   border-radius: 7px;
   box-shadow: 0 5px 15px #59866c0b;
   padding: 8px 11px;
-  font-size: 8px;
+  font-size: calc(8px * var(--ui-text-scale, 1));
   letter-spacing: 1px;
   display: flex;
   gap: 7px;
@@ -774,7 +774,7 @@ main {
   transform: rotate(-6deg);
 }
 .signal-tag-bottom span {
-  font-size: 7px;
+  font-size: calc(7px * var(--ui-text-scale, 1));
   color: #94b697;
 }
 .hero-signal > svg {
@@ -810,14 +810,14 @@ main {
   align-items: center;
   margin-bottom: 5px;
   color: var(--text);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 500;
 }
 .live-text {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 8px;
+  font-size: calc(8px * var(--ui-text-scale, 1));
   letter-spacing: 1px;
   color: var(--muted);
 }
@@ -839,18 +839,18 @@ main {
   border-bottom: 0;
 }
 .summary-stat p {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin-bottom: 2px;
 }
 .summary-stat strong {
-  font-size: 26px;
+  font-size: calc(26px * var(--ui-text-scale, 1));
   line-height: 1.1;
   letter-spacing: -1px;
   font-weight: 550;
 }
 .summary-stat strong small {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   letter-spacing: 0;
   color: var(--faint);
   font-weight: 400;
@@ -858,7 +858,7 @@ main {
 .stat-foot {
   margin-left: auto;
   color: var(--faint);
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
 }
 .machine-grid {
   display: grid;
@@ -889,10 +889,10 @@ main {
 }
 .machine-card h3 {
   margin-top: 12px;
-  font-size: 16px;
+  font-size: calc(16px * var(--ui-text-scale, 1));
 }
 .machine-card > p {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   margin-top: 3px;
 }
 .machine-card-bottom {
@@ -901,7 +901,7 @@ main {
   align-items: center;
   justify-content: space-between;
   padding: 12px 0;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--muted);
 }
 .machine-card-bottom span {
@@ -922,7 +922,7 @@ main {
   margin-bottom: 10px;
 }
 .chart-demo-label {
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   border-left: 1px solid var(--line);
   padding-left: 8px;
   margin-left: 5px;
@@ -935,7 +935,7 @@ main {
   margin-bottom: 10px;
 }
 .chart-select-row select {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   min-height: 30px;
   padding: 4px 27px 4px 9px;
   width: auto;
@@ -943,13 +943,13 @@ main {
   background-color: var(--surface-soft);
 }
 .chart-current {
-  font-size: 20px;
+  font-size: calc(20px * var(--ui-text-scale, 1));
   letter-spacing: -0.5px;
   font-weight: 550;
 }
 .chart-current small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   font-weight: 400;
 }
 .trend-chart {
@@ -977,7 +977,7 @@ main {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  font-size: 8px;
+  font-size: calc(8px * var(--ui-text-scale, 1));
   color: var(--faint);
 }
 .chart-x {
@@ -987,7 +987,7 @@ main {
   right: 0;
   display: flex;
   justify-content: space-between;
-  font-size: 8px;
+  font-size: calc(8px * var(--ui-text-scale, 1));
   color: var(--faint);
 }
 .trend-chart.compact {
@@ -1018,19 +1018,19 @@ main {
   margin-top: 2px;
 }
 .event-item strong {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   font-weight: 500;
   line-height: 1.6;
   display: block;
 }
 .event-item p {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin: 3px 0;
 }
 .event-item time {
   display: block;
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   color: var(--faint);
   margin-top: 5px;
 }
@@ -1044,26 +1044,26 @@ table {
   white-space: nowrap;
 }
 th {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   font-weight: 400;
   color: var(--muted);
   background: var(--surface-soft);
   padding: 13px 20px;
 }
 td {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   padding: 13px 20px;
   border-top: 1px solid var(--line);
 }
 td strong {
   display: block;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   font-weight: 500;
 }
 td small {
   display: block;
   margin-top: 4px;
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   color: var(--muted);
 }
 .segmented {
@@ -1076,7 +1076,7 @@ td small {
 }
 .segmented button {
   background: none;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   min-height: 34px;
   min-width: 55px;
   padding: 0 12px;
@@ -1091,7 +1091,7 @@ td small {
 .compact-tabs button {
   min-height: 26px;
   min-width: 32px;
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   padding: 0 8px;
 }
 .page-toolbar {
@@ -1101,13 +1101,13 @@ td small {
   gap: 15px;
   margin-bottom: 20px;
   min-height: 43px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .inline-label {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .page-toolbar > .small {
   display: flex;
@@ -1142,15 +1142,15 @@ td small {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
 }
 .port-card h3 {
   margin-top: 17px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 .port-card > p {
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin-top: 5px;
 }
@@ -1161,7 +1161,7 @@ td small {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--green);
 }
 .config-panel {
@@ -1176,13 +1176,13 @@ td small {
   gap: 15px;
 }
 .panel-header h2 {
-  font-size: 18px;
+  font-size: calc(18px * var(--ui-text-scale, 1));
 }
 .panel-header .eyebrow {
-  font-size: 8px;
+  font-size: calc(8px * var(--ui-text-scale, 1));
 }
 .unsaved {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--amber);
   background: var(--amber-soft);
   padding: 6px 9px;
@@ -1198,10 +1198,10 @@ td small {
   gap: 7px;
   align-items: center;
   margin-bottom: 18px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 .config-section p {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   margin-bottom: 15px;
 }
 .form-grid {
@@ -1215,12 +1215,12 @@ td small {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   font-weight: 500;
 }
 .form-grid small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   font-weight: 400;
   line-height: 1.6;
 }
@@ -1238,7 +1238,7 @@ select {
   background-color: var(--surface-solid);
   color: var(--text);
   padding: 10px 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   transition: border 0.15s;
 }
 input::placeholder {
@@ -1267,7 +1267,7 @@ input[type="radio"] {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
 }
 input.switch {
@@ -1338,10 +1338,10 @@ input.switch:checked:before {
   color: var(--green);
 }
 .mode-option strong {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .mode-option span {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   font-weight: 400;
   line-height: 1.6;
   color: var(--muted);
@@ -1362,20 +1362,10 @@ input.switch:checked:before {
   display: flex;
   gap: 7px;
   align-items: center;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   line-height: 1.7;
   color: var(--muted);
   margin-top: 15px;
-}
-.advanced-section {
-  padding-top: 12px;
-  padding-bottom: 12px;
-}
-.advanced-section .form-grid {
-  margin: 12px 0;
-}
-.rotated {
-  transform: rotate(180deg);
 }
 .config-footer {
   display: flex;
@@ -1389,14 +1379,14 @@ input.switch:checked:before {
   display: flex;
   gap: 5px;
   align-items: center;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 .notice {
   padding: 13px 15px;
   background: var(--green-soft);
   border: 1px solid var(--line);
   border-radius: 9px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   line-height: 1.8;
   color: var(--green-dark);
   display: flex;
@@ -1437,10 +1427,10 @@ input.switch:checked:before {
 }
 .machine-select-card h3 {
   margin-top: 16px;
-  font-size: 17px;
+  font-size: calc(17px * var(--ui-text-scale, 1));
 }
 .machine-select-card p {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin: 4px 0 18px;
 }
@@ -1448,7 +1438,7 @@ input.switch:checked:before {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 .machine-detail-summary {
   display: flex;
@@ -1462,15 +1452,15 @@ input.switch:checked:before {
   gap: 12px;
 }
 .machine-detail-summary > div > span {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
 }
 .machine-detail-summary strong {
-  font-size: 25px;
+  font-size: calc(25px * var(--ui-text-scale, 1));
   font-weight: 550;
 }
 .machine-detail-summary strong small {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
   font-weight: 400;
 }
@@ -1489,10 +1479,10 @@ input.switch:checked:before {
   min-width: 0;
 }
 .point-row strong {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .point-row p {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   margin: 3px 0 0;
   color: var(--muted);
 }
@@ -1524,16 +1514,16 @@ input.switch:checked:before {
   margin-bottom: 10px;
 }
 .model-route strong {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .model-route select {
   min-height: 39px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
 }
 .route-status {
   display: flex;
   justify-content: space-between;
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin-top: 10px;
   gap: 8px;
@@ -1566,10 +1556,10 @@ input.switch:checked:before {
   flex: 1;
 }
 .strategy-card h3 {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 .strategy-card p {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin-top: 4px;
 }
@@ -1585,7 +1575,7 @@ input.switch:checked:before {
 }
 .field-label {
   display: block;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   font-weight: 500;
   margin-bottom: 10px;
 }
@@ -1601,14 +1591,14 @@ input.switch:checked:before {
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   cursor: pointer;
 }
 .checkbox-list small {
   display: block;
   color: var(--muted);
   margin-top: 3px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 .learning-intro {
   display: flex;
@@ -1631,11 +1621,11 @@ input.switch:checked:before {
   transform: rotate(-5deg);
 }
 .learning-intro h2 {
-  font-size: 24px;
+  font-size: calc(24px * var(--ui-text-scale, 1));
   font-weight: 550;
 }
 .learning-intro p {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin-top: 8px;
 }
@@ -1648,12 +1638,12 @@ input.switch:checked:before {
   text-align: center;
 }
 .learning-stat strong {
-  font-size: 30px;
+  font-size: calc(30px * var(--ui-text-scale, 1));
   font-weight: 500;
   color: var(--green);
 }
 .learning-stat span {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--muted);
 }
 .learning-workspace {
@@ -1672,7 +1662,7 @@ input.switch:checked:before {
 .target-info {
   display: flex;
   gap: 14px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--muted);
   padding-bottom: 13px;
   flex-wrap: wrap;
@@ -1707,16 +1697,16 @@ input.switch:checked:before {
   background: var(--surface);
   padding: 4px 7px;
   border-radius: 5px;
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   color: var(--muted);
   font-weight: 400;
 }
 .learning-mode h3 {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-text-scale, 1));
   margin: 21px 0 9px;
 }
 .learning-mode p {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
   line-height: 1.8;
 }
@@ -1744,7 +1734,7 @@ input.switch:checked:before {
   gap: 16px;
 }
 .learning-action p {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
   display: flex;
   align-items: center;
@@ -1761,12 +1751,12 @@ input.switch:checked:before {
   background: var(--surface-soft);
 }
 .progress-value {
-  font-size: 28px;
+  font-size: calc(28px * var(--ui-text-scale, 1));
   color: var(--green);
   font-weight: 500;
 }
 .progress-value small {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   margin-left: 3px;
 }
 .progress-track {
@@ -1785,7 +1775,7 @@ input.switch:checked:before {
 .learning-stages {
   display: flex;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin: 16px 0;
 }
@@ -1816,7 +1806,7 @@ input.switch:checked:before {
   place-items: center;
 }
 .job-card h3 {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .job-routes {
   display: flex;
@@ -1824,7 +1814,7 @@ input.switch:checked:before {
   flex-wrap: wrap;
   margin-top: 8px;
   color: var(--green);
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
 }
 .job-routes span {
   display: flex;
@@ -1835,7 +1825,7 @@ input.switch:checked:before {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   margin-top: 20px;
   cursor: pointer;
 }
@@ -1852,7 +1842,7 @@ input.switch:checked:before {
   padding: 0 2px 16px;
   background: none;
   border-bottom: 2px solid transparent;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   color: var(--muted);
   min-height: 44px;
 }
@@ -1861,7 +1851,7 @@ input.switch:checked:before {
   border-color: var(--green);
 }
 .settings-tabs button > span {
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   background: var(--green-soft);
   border-radius: 5px;
   padding: 2px 6px;
@@ -1882,7 +1872,7 @@ input.switch:checked:before {
   border-radius: 14px;
 }
 .alarm-card p {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   color: var(--muted);
   max-width: 760px;
   line-height: 1.9;
@@ -1892,7 +1882,7 @@ input.switch:checked:before {
   gap: 16px;
   margin: 15px 0;
   color: var(--faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   align-items: center;
 }
 .alarm-meta > a {
@@ -1902,7 +1892,7 @@ input.switch:checked:before {
 }
 .alarm-card .button {
   min-height: 35px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 .settings-panels {
   display: grid;
@@ -1917,12 +1907,12 @@ input.switch:checked:before {
   margin-bottom: 18px;
 }
 .settings-panel > p {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   margin-bottom: 20px;
 }
 .settings-panel > .button {
   margin: 0 7px 8px 0;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
 }
 .theme-options {
   display: grid;
@@ -1945,7 +1935,7 @@ input.switch:checked:before {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   padding: 12px 3px 5px;
 }
 .theme-options button > span > svg:last-child {
@@ -2006,11 +1996,11 @@ input.switch:checked:before {
 }
 .empty-state h3 {
   color: var(--text);
-  font-size: 15px;
+  font-size: calc(15px * var(--ui-text-scale, 1));
   margin-top: 4px;
 }
 .empty-state p {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   line-height: 1.9;
   max-width: 550px;
 }
@@ -2038,11 +2028,11 @@ input.switch:checked:before {
   border-bottom: 1px solid var(--line);
 }
 .modal-heading h2 {
-  font-size: 20px;
+  font-size: calc(20px * var(--ui-text-scale, 1));
   font-weight: 550;
 }
 .modal-heading p {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin-top: 7px;
 }
@@ -2074,7 +2064,7 @@ input.switch:checked:before {
   gap: 20px;
   padding: 13px 0;
   border-bottom: 1px solid var(--line);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .review-list > div:last-child {
   border: 0;
@@ -2085,7 +2075,7 @@ input.switch:checked:before {
 .review-list dd {
   margin: 0;
   text-align: right;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
 }
 .help-steps {
   padding-left: 20px;
@@ -2095,10 +2085,10 @@ input.switch:checked:before {
   padding-left: 6px;
   margin-bottom: 18px;
   color: var(--green);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 .help-steps p {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin-top: 5px;
 }
@@ -2122,7 +2112,7 @@ input.switch:checked:before {
   border: 1px solid var(--line);
   box-shadow: 0 10px 30px #0a252018;
   background: var(--surface-solid);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.6;
   animation: toast-in 0.2s ease;
 }
@@ -2170,7 +2160,7 @@ input.switch:checked:before {
     min-height: 265px;
   }
   .hero-copy h2 {
-    font-size: 36px;
+    font-size: calc(36px * var(--ui-text-scale, 1));
   }
   .machine-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2185,7 +2175,7 @@ input.switch:checked:before {
     padding: 27px 13px 16px;
   }
   .brand {
-    font-size: 20px;
+    font-size: calc(20px * var(--ui-text-scale, 1));
     gap: 9px;
   }
   .workspace {
@@ -2202,7 +2192,7 @@ input.switch:checked:before {
     opacity: 0.65;
   }
   .hero-copy h2 {
-    font-size: 29px;
+    font-size: calc(29px * var(--ui-text-scale, 1));
   }
   .hero-card {
     padding: 25px;
@@ -2302,7 +2292,7 @@ input.switch:checked:before {
     right: -83px;
   }
   .hero-copy h2 {
-    font-size: 27px;
+    font-size: calc(27px * var(--ui-text-scale, 1));
   }
   .local-date {
     display: none;
@@ -2312,7 +2302,7 @@ input.switch:checked:before {
     gap: 17px;
   }
   .learning-intro h2 {
-    font-size: 21px;
+    font-size: calc(21px * var(--ui-text-scale, 1));
   }
   .learning-stat {
     padding-left: 20px;
@@ -2366,7 +2356,7 @@ input.switch:checked:before {
   }
   .machine-detail .panel-header .button {
     padding: 0 10px;
-    font-size: 10px;
+    font-size: calc(10px * var(--ui-text-scale, 1));
   }
   .diagnostic-card {
     padding: 20px;
@@ -2428,7 +2418,7 @@ input.switch:checked:before {
     display: none;
   }
   .demo-badge {
-    font-size: 9px;
+    font-size: calc(9px * var(--ui-text-scale, 1));
     margin-right: 4px;
     padding: 5px 7px;
   }
@@ -2439,10 +2429,10 @@ input.switch:checked:before {
     margin-bottom: 20px;
   }
   h1 {
-    font-size: 26px;
+    font-size: calc(26px * var(--ui-text-scale, 1));
   }
   .page-subtitle {
-    font-size: 10px;
+    font-size: calc(10px * var(--ui-text-scale, 1));
   }
   .overview-top {
     grid-template-columns: 1fr;
@@ -2483,7 +2473,7 @@ input.switch:checked:before {
     height: 16px;
   }
   .summary-stat strong {
-    font-size: 22px;
+    font-size: calc(22px * var(--ui-text-scale, 1));
   }
   .stat-foot {
     display: none;
@@ -2495,7 +2485,7 @@ input.switch:checked:before {
     padding: 15px 14px 0;
   }
   .machine-card h3 {
-    font-size: 14px;
+    font-size: calc(14px * var(--ui-text-scale, 1));
   }
   .machine-card .machine-icon {
     width: 29px;
@@ -2505,11 +2495,11 @@ input.switch:checked:before {
     width: 17px;
   }
   .machine-card .status-pill {
-    font-size: 9px;
+    font-size: calc(9px * var(--ui-text-scale, 1));
     padding: 4px;
   }
   .machine-card-bottom {
-    font-size: 9px;
+    font-size: calc(9px * var(--ui-text-scale, 1));
   }
   .machine-card-bottom span:last-child {
     font-size: 0;
@@ -2529,7 +2519,7 @@ input.switch:checked:before {
     padding: 13px 0;
   }
   .section-heading h2 {
-    font-size: 14px;
+    font-size: calc(14px * var(--ui-text-scale, 1));
   }
   .sensor-layout {
     grid-template-columns: 1fr;
@@ -2547,14 +2537,14 @@ input.switch:checked:before {
     margin-top: 12px;
   }
   .port-card > p {
-    font-size: 8px;
+    font-size: calc(8px * var(--ui-text-scale, 1));
   }
   .port-bottom {
     padding: 9px 0;
     margin-top: 12px;
   }
   .port-id {
-    font-size: 10px;
+    font-size: calc(10px * var(--ui-text-scale, 1));
   }
   .port-id svg {
     width: 14px;
@@ -2564,27 +2554,27 @@ input.switch:checked:before {
     gap: 10px;
   }
   .page-toolbar > .small {
-    font-size: 9px;
+    font-size: calc(9px * var(--ui-text-scale, 1));
   }
   .page-toolbar > p {
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-text-scale, 1));
   }
   .config-section,
   .panel-header {
     padding: 21px 18px;
   }
   .panel-header h2 {
-    font-size: 16px;
+    font-size: calc(16px * var(--ui-text-scale, 1));
   }
   .form-grid {
     gap: 19px 12px;
   }
   .form-grid label {
-    font-size: 10px;
+    font-size: calc(10px * var(--ui-text-scale, 1));
   }
   .form-grid input,
   .form-grid select {
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-text-scale, 1));
   }
   .mode-option {
     flex-direction: row;
@@ -2601,10 +2591,10 @@ input.switch:checked:before {
     padding: 15px;
   }
   .machine-select-card h3 {
-    font-size: 14px;
+    font-size: calc(14px * var(--ui-text-scale, 1));
   }
   .machine-select-card > span.small {
-    font-size: 9px;
+    font-size: calc(9px * var(--ui-text-scale, 1));
   }
   .machine-detail-summary {
     padding: 23px 19px;
@@ -2633,10 +2623,10 @@ input.switch:checked:before {
     height: 34px;
   }
   .task-row h3 {
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-text-scale, 1));
   }
   .task-row p {
-    font-size: 9px;
+    font-size: calc(9px * var(--ui-text-scale, 1));
   }
   .learning-intro {
     padding: 22px 18px;
@@ -2652,10 +2642,10 @@ input.switch:checked:before {
     width: 25px;
   }
   .learning-intro h2 {
-    font-size: 19px;
+    font-size: calc(19px * var(--ui-text-scale, 1));
   }
   .learning-intro .eyebrow {
-    font-size: 7px;
+    font-size: calc(7px * var(--ui-text-scale, 1));
     letter-spacing: 1px;
   }
   .learning-stat {
@@ -2701,7 +2691,7 @@ input.switch:checked:before {
   }
   .job-card > .button {
     margin-left: auto;
-    font-size: 10px;
+    font-size: calc(10px * var(--ui-text-scale, 1));
   }
   .job-icon {
     width: 35px;
@@ -2711,7 +2701,7 @@ input.switch:checked:before {
     gap: 20px;
   }
   .settings-tabs button {
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-text-scale, 1));
     gap: 6px;
   }
   .alarm-card {
@@ -2731,10 +2721,10 @@ input.switch:checked:before {
     gap: 7px;
   }
   .alarm-card h3 {
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-text-scale, 1));
   }
   .alarm-card p {
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-text-scale, 1));
   }
   .alarm-meta {
     flex-wrap: wrap;
@@ -2744,7 +2734,7 @@ input.switch:checked:before {
     padding: 23px 20px;
   }
   .workspace-footer {
-    font-size: 8px;
+    font-size: calc(8px * var(--ui-text-scale, 1));
   }
   .modal-heading,
   .modal-body {
@@ -2754,7 +2744,7 @@ input.switch:checked:before {
     padding: 16px 21px;
   }
   .modal-heading h2 {
-    font-size: 18px;
+    font-size: calc(18px * var(--ui-text-scale, 1));
   }
   .review-list > div {
     gap: 15px;
@@ -2770,7 +2760,7 @@ input.switch:checked:before {
     min-height: 45px;
   }
   .mode-option span {
-    font-size: 9px;
+    font-size: calc(9px * var(--ui-text-scale, 1));
   }
 }
 @media (pointer: coarse) {
@@ -2800,26 +2790,45 @@ input.switch:checked:before {
   .form-grid label,
   .mode-option strong,
   .learning-target > label {
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-text-scale, 1));
   }
   input:not([type="checkbox"]):not([type="radio"]),
   select {
     min-height: 46px;
-    font-size: 14px;
+    font-size: calc(14px * var(--ui-text-scale, 1));
   }
   .top-actions {
     gap: 3px;
   }
 }
 @media (min-width: 1000px) and (max-height: 800px) {
-  .topbar { height: 64px; }
-  main { padding-top: 20px; }
-  .page-heading { margin-bottom: 20px; }
-  .hero-card { min-height: 218px; padding-top: 20px; padding-bottom: 20px; }
-  .hero-copy h2 { font-size: 28px; margin-top: 10px; }
-  .hero-copy p { margin-bottom: 14px; }
-  .hero-signal { transform: translateY(-50%) scale(.9); }
-  .trend-chart.compact { height: 46px; }
+  .topbar {
+    height: 64px;
+  }
+  main {
+    padding-top: 20px;
+  }
+  .page-heading {
+    margin-bottom: 20px;
+  }
+  .hero-card {
+    min-height: 218px;
+    padding-top: 20px;
+    padding-bottom: 20px;
+  }
+  .hero-copy h2 {
+    font-size: calc(28px * var(--ui-text-scale, 1));
+    margin-top: 10px;
+  }
+  .hero-copy p {
+    margin-bottom: 14px;
+  }
+  .hero-signal {
+    transform: translateY(-50%) scale(0.9);
+  }
+  .trend-chart.compact {
+    height: 46px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,

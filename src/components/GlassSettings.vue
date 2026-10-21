@@ -25,6 +25,7 @@ import {
   setGlassPreference,
 } from "../liquid-glass/preferences";
 import { glassRenderer } from "../liquid-glass/useLiquidGlass";
+import { effectiveOpaqueSurfaces } from "../appearance/readability";
 
 const preset = computed(() => matchingGlassPreset(glassAppearance.value));
 const gpuAvailable = computed(() =>
@@ -147,7 +148,14 @@ function display(control: GlassControl) {
           </div>
         </fieldset>
         <p
-          v-if="glassRenderer === 'pending'"
+          v-if="effectiveOpaqueSurfaces"
+          class="small muted glass-mode-note"
+          role="status"
+        >
+          当前使用不透明背景。玻璃参数会保留，关闭“不透明背景”并使用彩色主题后恢复显示。
+        </p>
+        <p
+          v-else-if="glassRenderer === 'pending'"
           class="small muted glass-mode-note"
           role="status"
         >
@@ -348,7 +356,7 @@ function display(control: GlassControl) {
 }
 .glass-settings-heading h2 {
   margin-bottom: 9px;
-  font-size: 22px;
+  font-size: calc(22px * var(--ui-text-scale, 1));
   letter-spacing: -0.6px;
 }
 .glass-settings-heading p {
@@ -359,7 +367,7 @@ function display(control: GlassControl) {
   align-items: center;
   gap: 7px;
   color: var(--green);
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   font-weight: 600;
   letter-spacing: 2px;
   margin-bottom: 12px;
@@ -426,7 +434,7 @@ function display(control: GlassControl) {
   position: absolute;
   left: 22px;
   top: 23px;
-  font-size: 28px;
+  font-size: calc(28px * var(--ui-text-scale, 1));
   font-weight: 650;
   letter-spacing: -1px;
   line-height: 1.08;
@@ -461,7 +469,7 @@ function display(control: GlassControl) {
   bottom: 17px;
   left: 22px;
   letter-spacing: 3px;
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   color: #2f5266;
   font-weight: 600;
 }
@@ -479,7 +487,7 @@ function display(control: GlassControl) {
   display: flex;
   gap: 6px;
   align-items: center;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   font-weight: 500;
 }
 .glass-preview-column .glass-preference {
@@ -499,7 +507,7 @@ fieldset {
   padding: 0;
 }
 legend {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 600;
   margin-bottom: 13px;
 }
@@ -526,12 +534,12 @@ legend {
   background: var(--green-soft);
 }
 .glass-presets strong {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 600;
 }
 .glass-presets small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 .preset-gem {
@@ -561,7 +569,7 @@ legend {
   margin-top: 24px;
 }
 .glass-tint-note {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   line-height: 1.7;
   margin-top: 10px;
 }
@@ -579,7 +587,7 @@ legend {
   padding: 7px 11px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   cursor: pointer;
   position: relative;
 }
@@ -626,18 +634,18 @@ legend {
   justify-content: space-between;
 }
 .glass-slider-heading label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 500;
 }
 .glass-slider-heading output {
   color: var(--green);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 .glass-slider-control p {
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   margin: 7px 0 4px;
   line-height: 1.65;
 }
@@ -712,7 +720,7 @@ legend {
   align-items: center;
   min-height: 56px;
   gap: 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 500;
   cursor: pointer;
   list-style: none;
@@ -743,13 +751,13 @@ legend {
 }
 .glass-toggle-row strong {
   display: block;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 500;
 }
 .glass-toggle-row small {
   display: block;
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   line-height: 1.7;
   margin-top: 5px;
 }
@@ -840,7 +848,7 @@ legend {
     padding: 18px;
   }
   .glass-settings-heading h2 {
-    font-size: 20px;
+    font-size: calc(20px * var(--ui-text-scale, 1));
   }
   .glass-presets {
     grid-template-columns: 1fr;

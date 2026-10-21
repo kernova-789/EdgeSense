@@ -1,3 +1,5 @@
+import { BAUD_RATES } from "./telemetry/iio";
+
 export type AcquisitionMode = "raw" | "feature" | "alternating";
 export type Route = "raw" | "feature";
 export type Health = "normal" | "warning" | "unknown";
@@ -111,9 +113,7 @@ export const capabilities: SensorCapability[] = [
     name: "SSF-MEMS-XYZS",
     description: "三轴温振声传感器",
     available: true,
-    baudRates: [
-      9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000,
-    ],
+    baudRates: [...BAUD_RATES],
     sampleRates: [
       533.34, 888.9, 1066.68, 1333.35, 2666.7, 2963, 5333.4, 8889, 13333.5,
       26667,
@@ -190,6 +190,8 @@ export function validateConfig(
     return "设备地址必须为 1–247 的整数。";
   if (!["none", "odd", "even"].includes(c.parity))
     return "请选择有效的校验位。";
+  if (c.parity !== "none" && c.mode !== "feature")
+    return "当前驱动在奇偶校验模式下只支持特征采集。";
   return null;
 }
 export function isModelCompatible(s: Sensor, route: Route): boolean {

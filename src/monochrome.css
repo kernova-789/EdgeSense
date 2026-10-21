@@ -1,0 +1,182 @@
+/* An opaque reading theme. The selected optical preferences are left intact,
+   so returning to a colour theme restores the user's glass appearance. */
+:root[data-color-theme="mono"][data-theme] {
+  --mono-edge: #777777;
+  --surface: var(--surface-solid) !important;
+  --sidebar: var(--surface-solid) !important;
+  --line: var(--mono-edge) !important;
+  --glass-edge: var(--mono-edge) !important;
+  --glass-rim: var(--mono-edge) !important;
+  --glass-glint: transparent !important;
+  --content-surface: var(--surface-solid);
+  --content-edge: var(--mono-edge);
+  --content-shadow: none;
+  --shadow: none;
+  --mobile-glass-veil: var(--surface-solid) !important;
+  --status-normal: #216459 !important;
+  --status-normal-soft: var(--surface-soft) !important;
+  --amber: #8a5100;
+  --amber-soft: var(--surface-soft);
+  --blue: #315fa0;
+  --blue-soft: var(--surface-soft);
+  --theme-accent-glow: transparent !important;
+}
+:root[data-color-theme="mono"][data-theme="dark"] {
+  --mono-edge: #777777;
+  --status-normal: #8ed8cc !important;
+  --amber: #ffd186;
+  --blue: #a7c8ff;
+}
+
+:root[data-color-theme="mono"][data-theme] .ambient-scene,
+:root[data-color-theme="mono"][data-theme] body {
+  background: var(--bg);
+}
+:root[data-color-theme="mono"][data-theme] .ambient-scene img {
+  opacity: 1;
+}
+
+/* No refraction, scattering or decorative gradients behind readable content. */
+:root[data-color-theme="mono"][data-theme]
+  :is(
+    .glass,
+    .sidebar,
+    .topbar,
+    .overview-summary,
+    .summary-stat,
+    .sensor-detail-tabs,
+    .modal,
+    .toast,
+    .telemetry-operation,
+    .glass-effect-preview,
+    .glass-preview-scene
+  ) {
+  background: var(--surface-solid);
+  background-image: none;
+  border-color: var(--mono-edge);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-color-theme="mono"][data-theme] :is(.sidebar, .topbar)::before,
+:root[data-color-theme="mono"][data-theme]
+  :is(.hero-signal, .preview-orbit, .preview-grid) {
+  display: none;
+}
+:root[data-color-theme="mono"][data-theme] .hero-copy {
+  max-width: 100%;
+}
+:root[data-color-theme="mono"][data-theme] .hero-label {
+  color: var(--muted);
+}
+:root[data-color-theme="mono"][data-theme] .hero-label .pulse-dot {
+  background: var(--status-normal);
+  box-shadow: none;
+}
+
+/* Keep the primary action and navigation selection unmistakable in both modes. */
+:root[data-color-theme="mono"][data-theme]
+  :is(.brand-mark, .button.primary, .nav-link.active) {
+  color: var(--surface-solid);
+  background: var(--text);
+  border-color: var(--text);
+  box-shadow: none;
+}
+:root[data-color-theme="mono"][data-theme] .button.primary:hover {
+  background: var(--text);
+  filter: none;
+}
+:root[data-color-theme="mono"][data-theme] .nav-link.active .nav-count {
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+}
+:root[data-color-theme="mono"][data-theme]
+  :is(
+    .button.secondary,
+    .top-actions .icon-button,
+    .demo-badge,
+    .avatar,
+    .device-chip,
+    .nav-count,
+    .count-label,
+    .machine-icon,
+    .sensor-detail-icon,
+    .material-swatch,
+    .preset-gem
+  ) {
+  background: var(--surface-soft);
+  background-image: none;
+  color: var(--text);
+  border-color: var(--mono-edge);
+  box-shadow: none;
+}
+:root[data-color-theme="mono"][data-theme] .nav-link:hover:not(.active) {
+  background: var(--surface-soft);
+}
+:root[data-color-theme="mono"][data-theme]
+  :is(
+    .port-card.selected,
+    .machine-select-card.selected,
+    .mode-option.selected,
+    .learning-mode.selected,
+    .strategy-card,
+    .learning-intro,
+    .config-footer,
+    .checkbox-list > label,
+    .signal-chart-empty,
+    .material-swatch i
+  ) {
+  background: var(--surface-soft);
+  background-image: none;
+  border-color: var(--mono-edge);
+  box-shadow: none;
+}
+:root[data-color-theme="mono"][data-theme]
+  :is(
+    .port-card.selected,
+    .machine-select-card.selected,
+    .mode-option.selected,
+    .learning-mode.selected
+  ) {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
+}
+:root[data-color-theme="mono"][data-theme]
+  :is(.sensor-detail-tabs, .iio-category-tabs)
+  button.selected {
+  background: var(--surface-soft);
+  color: var(--text);
+  border-color: var(--text);
+}
+:root[data-color-theme="mono"][data-theme]
+  :is(input:not([type="range"]), select, textarea) {
+  border-color: var(--mono-edge);
+  box-shadow: none;
+}
+:root[data-color-theme="mono"][data-theme] input.switch {
+  background: var(--surface-soft);
+  border: 1px solid var(--mono-edge);
+}
+:root[data-color-theme="mono"][data-theme] input.switch:checked {
+  background: var(--text);
+  border-color: var(--text);
+}
+:root[data-color-theme="mono"][data-theme] input.switch::before {
+  background: var(--text);
+  box-shadow: none;
+  top: 2px;
+  left: 2px;
+}
+:root[data-color-theme="mono"][data-theme] input.switch:checked::before {
+  background: var(--surface-solid);
+}
+:root[data-color-theme="mono"][data-theme] .chart-line-aura {
+  display: none;
+}
+:root[data-color-theme="mono"][data-theme] :is(.chart-x, .chart-y) {
+  opacity: 1;
+}
+:root[data-color-theme="mono"][data-theme] .signal-chart-tooltip {
+  box-shadow: none;
+}

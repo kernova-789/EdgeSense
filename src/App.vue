@@ -16,20 +16,31 @@ import {
   Wifi,
   Menu,
   CircleHelp,
+  Headphones,
   RefreshCw,
 } from "lucide-vue-next";
 import { ref } from "vue";
 import { initialize, isMock, setTheme, store } from "./store";
 import Modal from "./components/Modal.vue";
+import SupportRequestDialog from "./components/SupportRequestDialog.vue";
 import { useLiquidGlass } from "./liquid-glass/useLiquidGlass";
 import { colorTheme } from "./appearance/preferences";
 import { themeWallpaper } from "./appearance/themes";
 import { useMotion } from "./appearance/useMotion";
+import { backgroundActive, useBackgroundCanvas } from "./appearance/background";
 const route = useRoute();
+const wallpaperCanvas = ref<HTMLCanvasElement | null>(null);
+const { fit: backgroundFit, revision: backgroundRevision } =
+  useBackgroundCanvas(
+    wallpaperCanvas,
+    () => colorTheme.value,
+    () => store.theme,
+  );
 useLiquidGlass({
   route: () => route.fullPath,
   theme: () => store.theme,
   palette: () => colorTheme.value,
+  background: () => backgroundRevision.value,
   ready: () => Boolean(store.data),
 });
 useMotion({ route: () => route.path, ready: () => Boolean(store.data) });
@@ -38,6 +49,7 @@ const lightWallpaper = computed(() =>
 );
 const darkWallpaper = computed(() => themeWallpaper(colorTheme.value, "dark"));
 const help = ref(false);
+const support = ref(false);
 const menu = ref(false);
 const workspace = ref<HTMLElement | null>(null);
 watch(
@@ -62,8 +74,27 @@ onMounted(initialize);
 <template>
   <div class="app-shell">
     <div class="ambient-scene" aria-hidden="true">
-      <img class="scene-light" :src="lightWallpaper" alt="" />
-      <img class="scene-dark" :src="darkWallpaper" alt="" />
+      <img
+        v-show="!backgroundActive"
+        class="scene-light"
+        :src="lightWallpaper"
+        alt=""
+      />
+      <img
+        v-show="!backgroundActive"
+        class="scene-dark"
+        :src="darkWallpaper"
+        alt=""
+      />
+      <canvas
+        v-show="backgroundActive"
+        ref="wallpaperCanvas"
+        class="scene-custom"
+        width="1"
+        height="1"
+        :style="{ objectFit: backgroundFit }"
+        data-background-bitmap
+      />
     </div>
     <button
       v-if="menu"
@@ -96,7 +127,11 @@ onMounted(initialize);
             :aria-label="link.label"
             :title="link.label"
             class="nav-link"
-            :class="{ active: route.path === link.path }"
+            :class="{
+              active:
+                route.path === link.path ||
+                (link.path !== '/' && route.path.startsWith(link.path + '/')),
+            }"
             @click="menu = false"
             ><component :is="link.icon" :size="19" /><span>{{
               link.label
@@ -122,6 +157,18 @@ onMounted(initialize);
             @click="help = true"
           >
             <CircleHelp :size="19" /><span>使用帮助</span
+            ><ArrowUpRight :size="15" />
+          </button>
+          <button
+            class="nav-link help-button"
+            aria-label="寻求帮助"
+            title="寻求帮助"
+            @click="
+              support = true;
+              menu = false;
+            "
+          >
+            <Headphones :size="19" /><span>寻求帮助</span
             ><ArrowUpRight :size="15" />
           </button>
           <div class="edge-device">
@@ -182,8 +229,15 @@ onMounted(initialize);
       </header>
       <main
         id="workspace-content"
+        :class="{ 'sensor-detail-page': route.path.startsWith('/sensors/') }"
         :data-glass-theme="store.theme"
         :data-glass-palette="colorTheme"
+        :data-liquid-compositor="
+          route.path.startsWith('/sensors/') ? '' : undefined
+        "
+        :data-liquid-ignore="
+          route.path.startsWith('/sensors/') ? '' : undefined
+        "
       >
         <div class="page-heading">
           <div>
@@ -191,7 +245,11 @@ onMounted(initialize);
               EDGE INTELLIGENCE /
               {{
                 String(
-                  links.findIndex((l) => l.path === route.path) + 1 || 6,
+                  links.findIndex(
+                    (l) =>
+                      l.path === route.path ||
+                      (l.path !== "/" && route.path.startsWith(l.path + "/")),
+                  ) + 1 || 6,
                 ).padStart(2, "0")
               }}
             </p>
@@ -247,6 +305,7 @@ onMounted(initialize);
         >{{ toast.text }}
       </div>
     </TransitionGroup>
+    <SupportRequestDialog v-model="support" />
     <Modal
       v-model="help"
       title="从连接到洞察"

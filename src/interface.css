@@ -27,36 +27,36 @@
 }
 
 h1 {
-  font-size: 31px;
+  font-size: calc(31px * var(--ui-text-scale, 1));
   font-weight: 650;
   line-height: 1.3;
   letter-spacing: -0.9px;
 }
 h2,
 .section-heading h2 {
-  font-size: 17px;
+  font-size: calc(17px * var(--ui-text-scale, 1));
   font-weight: 620;
 }
 .small {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 .page-heading {
   align-items: flex-end;
   margin-bottom: 22px;
 }
 .page-heading .eyebrow {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   line-height: 1.4;
   letter-spacing: 1.8px;
   margin-bottom: 3px;
 }
 .page-subtitle {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   line-height: 1.6;
   margin-top: 3px;
 }
 .local-date {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   padding-bottom: 3px;
 }
 .section-heading {
@@ -68,32 +68,32 @@ h2,
 .count-label {
   min-width: 24px;
   height: 24px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   border-radius: 8px;
   background: color-mix(in srgb, var(--surface-solid) 55%, transparent);
 }
 .workspace-footer {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   padding: 25px 0 22px;
   line-height: 1.6;
 }
 
 /* Crisp native controls stay above LiquidGL. */
 .brand {
-  font-size: 21px;
+  font-size: calc(21px * var(--ui-text-scale, 1));
   margin-bottom: 32px;
 }
 .brand small {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   letter-spacing: 1.5px;
 }
 .sidebar-label {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   letter-spacing: 0.8px;
   margin-bottom: 12px;
 }
 .nav-link {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   min-height: 50px;
   gap: 10px;
 }
@@ -103,21 +103,21 @@ h2,
   stroke-width: 1.7;
 }
 .nav-count {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 .edge-device strong {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 .edge-device small {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   line-height: 1.6;
 }
 .breadcrumb {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 .demo-badge,
 .connection {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .demo-badge {
   padding: 7px 11px;
@@ -132,12 +132,12 @@ h2,
 .avatar {
   width: 34px;
   height: 34px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
 }
 .button,
 .button.small-button {
   min-height: 44px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   padding: 0 17px;
   border-radius: 13px;
 }
@@ -154,19 +154,19 @@ h2,
 }
 .text-button {
   min-height: 44px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   gap: 7px;
 }
 .segmented button,
 .compact-tabs button {
   min-height: 38px;
   min-width: 48px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   padding: 0 12px;
 }
 .status-pill {
   padding: 6px 9px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 500;
   border-radius: 9px;
 }
@@ -204,24 +204,24 @@ textarea:focus-visible {
   );
 }
 .hero-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   gap: 8px;
   letter-spacing: 0;
 }
 .hero-copy h2 {
-  font-size: 30px;
+  font-size: calc(30px * var(--ui-text-scale, 1));
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.5px;
   margin: 10px 0 8px;
 }
 .hero-copy p {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   margin-bottom: 15px;
 }
 .hero-copy .button {
   min-height: 44px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   padding: 0 17px;
   border-radius: 22px;
 }
@@ -241,18 +241,18 @@ textarea:focus-visible {
   opacity: 0.36;
 }
 .signal-tag {
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
 }
 .overview-summary {
   padding: 15px 20px;
 }
 .summary-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   font-weight: 600;
   margin-bottom: 6px;
 }
 .live-text {
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
 }
 .summary-stat {
   gap: 11px;
@@ -269,28 +269,28 @@ textarea:focus-visible {
   line-height: 1;
 }
 .summary-stat p {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.5;
   color: var(--text);
   margin: 0 0 2px;
 }
 .stat-label > span {
   display: block;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   line-height: 1.5;
   color: var(--muted);
   white-space: nowrap;
 }
 .summary-stat strong {
   margin-left: auto;
-  font-size: 30px;
+  font-size: calc(30px * var(--ui-text-scale, 1));
   font-weight: 550;
   font-variant-numeric: tabular-nums;
   letter-spacing: -1.1px;
   white-space: nowrap;
 }
 .summary-stat strong small {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   color: var(--muted);
 }
 
@@ -314,13 +314,13 @@ textarea:focus-visible {
   background: color-mix(in srgb, var(--green-soft) 50%, var(--surface-solid));
 }
 .machine-card h3 {
-  font-size: 18px;
+  font-size: calc(18px * var(--ui-text-scale, 1));
   margin: 0;
   letter-spacing: -0.3px;
   line-height: 1.5;
 }
 .machine-identity p {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   color: var(--muted);
   margin-top: 2px;
 }
@@ -331,7 +331,7 @@ textarea:focus-visible {
 .machine-card-bottom {
   padding: 12px 0;
   min-height: 44px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .machine-card-bottom span:last-child {
   color: var(--green-dark);
@@ -346,7 +346,7 @@ textarea:focus-visible {
   padding: 22px;
 }
 .chart-demo-label {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
 }
 .chart-select-row {
   margin: 17px 0 24px;
@@ -354,23 +354,23 @@ textarea:focus-visible {
 }
 .chart-select-row select {
   min-height: 40px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   padding-left: 12px;
   background-color: var(--surface-soft);
 }
 .chart-current {
-  font-size: 28px;
+  font-size: calc(28px * var(--ui-text-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .chart-current small {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 .chart-card .trend-chart:not(.compact) {
   height: 205px;
 }
 .trend-chart .chart-y,
 .trend-chart .chart-x {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 .event-card .section-heading {
   margin-bottom: 4px;
@@ -396,16 +396,16 @@ textarea:focus-visible {
   border-radius: 11px;
 }
 .event-item strong {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   font-weight: 500;
   line-height: 1.65;
 }
 .event-item p {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   margin: 4px 0;
 }
 .event-item time {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   font-variant-numeric: tabular-nums;
   margin-top: 5px;
 }
@@ -416,7 +416,7 @@ textarea:focus-visible {
     padding: 27px 32px;
   }
   .hero-copy h2 {
-    font-size: 34px;
+    font-size: calc(34px * var(--ui-text-scale, 1));
   }
   .hero-signal {
     right: 30px;
@@ -465,7 +465,7 @@ textarea:focus-visible {
     display: none;
   }
   .summary-stat strong {
-    font-size: 28px;
+    font-size: calc(28px * var(--ui-text-scale, 1));
   }
   .machine-card .card-top {
     align-items: flex-start;
@@ -479,28 +479,28 @@ textarea:focus-visible {
 }
 @media (max-width: 720px) {
   h1 {
-    font-size: 28px;
+    font-size: calc(28px * var(--ui-text-scale, 1));
   }
   .page-subtitle {
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-text-scale, 1));
   }
   .page-heading .eyebrow {
-    font-size: 9px;
+    font-size: calc(9px * var(--ui-text-scale, 1));
   }
   .workspace-footer {
     flex-wrap: wrap;
-    font-size: 10px;
+    font-size: calc(10px * var(--ui-text-scale, 1));
     gap: 5px;
   }
   .breadcrumb {
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-text-scale, 1));
     gap: 3px;
   }
   .top-actions {
     gap: 0;
   }
   .demo-badge {
-    font-size: 10px;
+    font-size: calc(10px * var(--ui-text-scale, 1));
     padding: 6px 8px;
     margin-right: 1px;
   }
@@ -518,10 +518,10 @@ textarea:focus-visible {
     padding: 23px;
   }
   .hero-copy h2 {
-    font-size: 29px;
+    font-size: calc(29px * var(--ui-text-scale, 1));
   }
   .hero-copy p {
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-text-scale, 1));
   }
   .hero-signal {
     right: -95px;
@@ -547,11 +547,11 @@ textarea:focus-visible {
     display: none;
   }
   .summary-stat p {
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-text-scale, 1));
     margin-bottom: 10px;
   }
   .summary-stat strong {
-    font-size: 28px;
+    font-size: calc(28px * var(--ui-text-scale, 1));
   }
   .machine-grid {
     grid-template-columns: 1fr;
@@ -561,18 +561,18 @@ textarea:focus-visible {
     padding: 18px 19px 0;
   }
   .machine-card h3 {
-    font-size: 17px;
+    font-size: calc(17px * var(--ui-text-scale, 1));
   }
   .machine-card .machine-icon {
     width: 40px;
     height: 40px;
   }
   .machine-card .status-pill {
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-text-scale, 1));
     padding: 6px 8px;
   }
   .machine-card-bottom span:last-child {
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-text-scale, 1));
     gap: 5px;
   }
   .chart-card,
@@ -588,7 +588,7 @@ textarea:focus-visible {
     max-width: 72%;
   }
   .chart-current {
-    font-size: 24px;
+    font-size: calc(24px * var(--ui-text-scale, 1));
   }
   .chart-card .trend-chart:not(.compact) {
     height: 190px;

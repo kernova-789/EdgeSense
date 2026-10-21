@@ -28,7 +28,9 @@ import { setTheme, store } from "../store";
     <fieldset class="appearance-fieldset">
       <legend>主题色彩</legend>
       <p class="appearance-help">
-        从背景、图表到玻璃染色，呈现完整的色彩变化。
+        彩色主题包含玻璃染色；“纯白 /
+        纯黑”采用不透明纯色面板，浅深模式分别显示白底黑字与黑底白字。“炭夜蓝紫”为本项目独立适配，配色参考
+        One Dark Pro，并非其官方主题。
       </p>
       <div class="color-theme-options" aria-label="主题色彩">
         <button
@@ -36,7 +38,10 @@ import { setTheme, store } from "../store";
           :key="item.id"
           type="button"
           class="color-theme-card"
-          :class="{ selected: colorTheme === item.id }"
+          :class="{
+            selected: colorTheme === item.id,
+            'monochrome-theme-card': item.id === 'mono',
+          }"
           :aria-label="item.name"
           :aria-pressed="colorTheme === item.id"
           :style="{
@@ -167,7 +172,7 @@ import { setTheme, store } from "../store";
   gap: 7px;
   margin-bottom: 9px;
   color: var(--green);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   font-weight: 650;
   letter-spacing: 0.13em;
 }
@@ -180,7 +185,7 @@ import { setTheme, store } from "../store";
   border-radius: 100px;
   background: var(--green-soft);
   color: var(--green);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
 }
 .appearance-fieldset {
   min-width: 0;
@@ -191,18 +196,18 @@ import { setTheme, store } from "../store";
 .appearance-fieldset legend {
   padding: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   font-weight: 600;
 }
 .appearance-help {
   margin: 7px 0 14px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 .color-theme-options {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 .color-theme-card {
@@ -308,7 +313,7 @@ import { setTheme, store } from "../store";
 }
 .color-theme-name strong {
   min-width: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 600;
 }
 .theme-selection {
@@ -330,7 +335,7 @@ import { setTheme, store } from "../store";
   min-height: 32px;
   margin: 6px 4px 10px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   line-height: 1.6;
 }
 .theme-swatches {
@@ -343,6 +348,22 @@ import { setTheme, store } from "../store";
   width: 18px;
   height: 5px;
   border-radius: 4px;
+}
+.monochrome-theme-card .color-theme-scene {
+  background: #ffffff;
+  border: 1px solid #888888;
+}
+.monochrome-theme-card .color-theme-scene::after {
+  position: absolute;
+  content: "";
+  inset: 0 0 0 50%;
+  background: #000000;
+}
+.monochrome-theme-card .color-theme-scene > * {
+  display: none;
+}
+.monochrome-theme-card .theme-swatches i {
+  border: 1px solid #888888;
 }
 .appearance-bottom-row {
   display: grid;
@@ -372,7 +393,7 @@ import { setTheme, store } from "../store";
   color: var(--muted);
   background: var(--surface-soft);
   text-align: left;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   transition:
     border-color 180ms ease,
     background-color 180ms ease,
@@ -398,20 +419,20 @@ import { setTheme, store } from "../store";
 }
 .appearance-motion-options strong {
   display: block;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 600;
 }
 .appearance-motion-options small {
   display: block;
   margin-top: 5px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   line-height: 1.5;
 }
 .appearance-motion-note {
   margin: 10px 0 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 .appearance-settings-panel button:focus-visible {
@@ -439,9 +460,6 @@ import { setTheme, store } from "../store";
   transform: none;
 }
 @media (max-width: 1280px) {
-  .color-theme-options {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
   .color-theme-scene {
     height: 84px;
   }
@@ -453,17 +471,17 @@ import { setTheme, store } from "../store";
     gap: 22px;
   }
 }
-@media (max-width: 600px) {
+@media (max-width: 720px) {
   .appearance-heading {
     align-items: flex-start;
     gap: 8px;
   }
   .appearance-saving {
     padding: 6px 8px;
-    font-size: 10px;
+    font-size: calc(10px * var(--ui-text-scale, 1));
   }
   .appearance-heading h2 {
-    font-size: 18px;
+    font-size: calc(18px * var(--ui-text-scale, 1));
   }
   .appearance-heading p {
     max-width: 235px;

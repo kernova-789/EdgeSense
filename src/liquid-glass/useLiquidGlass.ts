@@ -9,7 +9,13 @@ import {
 import { glassAppearance, glassPreference } from "./preferences";
 import { glassTintColor, glassTintOverlay } from "./appearance";
 import { colorTheme, motionPreference } from "../appearance/preferences";
+import {
+  effectiveOpaqueSurfaces,
+  readabilityPreferences,
+} from "../appearance/readability";
 import { themeGlassOverlay, themeGlassTint } from "../appearance/themes";
+import { runningAnimations, synchronizeContentLayers } from "./liveContent";
+import { glassPixelRatio } from "./renderBudget";
 import type {
   GlassRenderer,
   LiquidGLFactory,
@@ -21,6 +27,8 @@ export interface LiquidGlassOptions {
   route?: () => unknown;
   theme?: () => string;
   palette?: () => unknown;
+  /** A completed background raster/fit change; never a slider's intermediate state. */
+  background?: () => unknown;
   /** Refresh content when initial API data has arrived. */
   ready?: () => boolean;
   content?: string;
@@ -69,9 +77,11 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
   let snapshotFrame = 0;
   let geometryFrame = 0;
   let motionSyncFrame = 0;
+  let contentPaintFrame = 0;
   let captureInFlight = false;
   let captureRequested = false;
   let refreshAfterStart = false;
+  let compositorContent = false;
   const globalCleanups: Array<() => void> = [];
   const rendererCleanups: Array<() => void> = [];
 
@@ -127,10 +137,15 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       bevelDepth: value.bevelDepth,
       bevelWidth: value.bevelWidth,
       frost: value.frost,
-      specular: value.specular && motionPreference.value === "full",
+      // Live monitoring keeps decorative light/fluid static. A pointer moving
+      // across 29 plots must not schedule a GPU wallpaper frame for each event.
+      specular:
+        value.specular &&
+        motionPreference.value === "full" &&
+        !compositorContent,
       magnify: value.magnify,
       interaction:
-        value.fluid && motionPreference.value === "full"
+        value.fluid && motionPreference.value === "full" && !compositorContent
           ? ("fluid" as const)
           : ("none" as const),
       interactionStrength:
@@ -195,6 +210,8 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
     cancelAnimationFrame(snapshotFrame);
     cancelAnimationFrame(geometryFrame);
     cancelAnimationFrame(motionSyncFrame);
+    cancelAnimationFrame(contentPaintFrame);
+    contentPaintFrame = 0;
     startupTimer = snapshotFrame = geometryFrame = motionSyncFrame = 0;
     resizeObserver?.disconnect();
     resizeObserver = undefined;
@@ -216,6 +233,8 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
     host?.remove();
     host = undefined;
     captureRequested = captureInFlight = refreshAfterStart = false;
+    delete document.documentElement.dataset.glassContent;
+    compositorContent = false;
   }
 
   function fallback(reason: string) {
@@ -225,9 +244,12 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
   }
 
   function syncGeometry() {
+    cancelAnimationFrame(geometryFrame);
     geometryFrame = 0;
     const paths: string[] = [];
-    for (const { source, proxy } of surfaces) {
+    // Read all native geometry before changing proxy styles. Interleaving
+    // reads and writes forces repeated layout during a single scroll event.
+    const geometry = surfaces.map(({ source, proxy }) => {
       const bounds = source.getBoundingClientRect();
       const style = getComputedStyle(source);
       const visible =
@@ -236,18 +258,26 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
         bounds.height > 0 &&
         style.visibility !== "hidden" &&
         style.display !== "none";
-      proxy.style.display = visible ? "block" : "none";
+      return { proxy, bounds, visible, radius: style.borderRadius };
+    });
+    for (const { proxy, bounds, visible, radius: borderRadius } of geometry) {
+      const display = visible ? "block" : "none";
+      if (proxy.style.display !== display) proxy.style.display = display;
       if (!visible) continue;
-      Object.assign(proxy.style, {
+      const properties = {
         left: `${bounds.left}px`,
         top: `${bounds.top}px`,
         width: `${bounds.width}px`,
         height: `${bounds.height}px`,
-        borderRadius: style.borderRadius,
-      });
+        borderRadius,
+      };
+      for (const [property, value] of Object.entries(properties)) {
+        const name = property as keyof typeof properties;
+        if (proxy.style[name] !== value) proxy.style[name] = value;
+      }
       const { left: x, top: y, right, bottom, width, height } = bounds;
       const radius = Math.min(
-        parseFloat(style.borderRadius) || 0,
+        parseFloat(borderRadius) || 0,
         width / 2,
         height / 2,
       );
@@ -260,10 +290,8 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
     }
     // content draws into the same GPU canvas before refraction. Expose only
     // the lens interiors, preserving native DOM everywhere else.
-    if (host)
-      host.style.clipPath = paths.length
-        ? `path("${paths.join(" ")}")`
-        : "inset(100%)";
+    const clip = paths.length ? `path("${paths.join(" ")}")` : "inset(100%)";
+    if (host && host.style.clipPath !== clip) host.style.clipPath = clip;
   }
 
   function queueGeometry() {
@@ -324,36 +352,52 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       snapshotFrame = requestAnimationFrame(() => void capture());
   }
 
-  function invalidateContent() {
+  function invalidateContent(force = false) {
     for (const renderer of renderers())
-      renderer._contentLayers.forEach((layer) => layer.invalidate());
+      renderer._contentLayers.forEach((layer) => {
+        if (force) layer.invalidate();
+        else layer.dirty = true;
+      });
+  }
+
+  function queueContentPaint() {
+    if (contentPaintFrame || !host || disposed) return;
+    contentPaintFrame = requestAnimationFrame(() => {
+      contentPaintFrame = 0;
+      invalidateContent();
+      for (const renderer of renderers()) renderer.render();
+    });
   }
 
   function queueMotionSync() {
     if (motionSyncFrame || !host || disposed) return;
     motionSyncFrame = requestAnimationFrame(() => {
       motionSyncFrame = 0;
-      // Upstream counts bubbling animation events. A node removed mid-motion
-      // can lose its cancel event before it reaches main. At genuine idle,
-      // discard that stale count instead of rasterising the page forever.
-      for (const renderer of renderers()) {
-        for (const layer of renderer._contentLayers) {
-          if (
-            layer.animations > 0 &&
-            typeof layer.el.getAnimations === "function" &&
-            !layer.el
-              .getAnimations({ subtree: true })
-              .some(
-                (animation) =>
-                  animation.playState === "running" || animation.pending,
-              )
-          ) {
-            layer.animations = 0;
-            layer.invalidate();
-          }
+      syncContentMotion();
+    });
+  }
+
+  function syncContentMotion() {
+    // Account for missed lifecycle events and ignored overlays. Only animate
+    // the optical cache for targets that can actually contribute pixels to a
+    // visible lens. The library bounds include refraction, magnification and
+    // fluid displacement; they are deliberately wider than the lens itself.
+    for (const renderer of renderers()) {
+      const areas = renderer._videoSampleAreas?.filter(
+        (area) =>
+          area.left < innerWidth &&
+          area.top < innerHeight &&
+          area.left + area.width > 0 &&
+          area.top + area.height > 0,
+      );
+      for (const layer of renderer._contentLayers) {
+        const animations = runningAnimations(layer.el, areas);
+        if (layer.animations !== animations) {
+          layer.animations = animations;
+          layer.dirty = true;
         }
       }
-    });
+    }
   }
 
   function markReady(lens: LiquidGLLens, version: number) {
@@ -389,18 +433,21 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
     if (
       motion.matches ||
       transparency.matches ||
+      effectiveOpaqueSurfaces.value ||
       glassPreference.value === "reduced" ||
       document.hidden
     ) {
       setStatus(
         "css",
-        motion.matches
-          ? "reduced-motion"
-          : transparency.matches
-            ? "reduced-transparency"
-            : glassPreference.value === "reduced"
-              ? "user-preference"
-              : "hidden",
+        effectiveOpaqueSurfaces.value
+          ? "readability"
+          : motion.matches
+            ? "reduced-motion"
+            : transparency.matches
+              ? "reduced-transparency"
+              : glassPreference.value === "reduced"
+                ? "user-preference"
+                : "hidden",
       );
       return;
     }
@@ -414,6 +461,12 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
         setStatus("css", "no-surfaces");
         return;
       }
+      compositorContent = !!document
+        .querySelector(options.content ?? "#workspace-content")
+        ?.hasAttribute("data-liquid-compositor");
+      document.documentElement.dataset.glassContent = compositorContent
+        ? "compositor"
+        : "optical";
       host = document.createElement("div");
       host.dataset.liquidGlassLayer = key;
       host.setAttribute("data-liquid-ignore", "");
@@ -439,7 +492,6 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       host.appendChild(dye);
       document.body.appendChild(host);
       syncGeometry();
-      const touch = matchMedia("(pointer: coarse)").matches;
       // The in-page preview belongs below the fixed chrome when it scrolls
       // underneath it. Keep all lenses in one renderer in that paint order.
       const orderedSurfaces = [...surfaces].sort(
@@ -453,13 +505,16 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
           target: `#${surface.proxy.id}`,
           snapshot: options.snapshot ?? "body",
           engine: "auto",
-          // 1x is enough for a refracted background; native DOM stays full DPI.
-          resolution: Math.min(window.devicePixelRatio || 1, touch ? 1 : 1.25),
+          // Share the GPU pixel budget with the static wallpaper capture.
+          // Native controls and charts retain their own full-DPI rendering.
+          resolution: glassPixelRatio(),
           zIndex: options.zIndex ?? 25,
           // Draw the cached main once, before all lenses. Its viewport position
           // is read by LiquidGL each frame, including during continuous scrolling.
           content:
-            index === 0 ? (options.content ?? "#workspace-content") : false,
+            index === 0 && !compositorContent
+              ? (options.content ?? "#workspace-content")
+              : false,
           ...opticalOptions(),
           shadow: false,
           reveal: "none",
@@ -484,6 +539,7 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       surfaces.forEach(({ source }) => resizeObserver!.observe(source));
       const activeRenderers = renderers();
       for (const renderer of activeRenderers) {
+        rendererCleanups.push(synchronizeContentLayers(renderer));
         renderer.canvas.dataset.liquidGlassRenderer = "";
         renderer.canvas.setAttribute("aria-hidden", "true");
         const onContextLost = () => {
@@ -525,11 +581,16 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
     const targets = [...document.querySelectorAll<HTMLElement>(selector)];
     if (
       targets.length !== surfaces.length ||
-      targets.some((target, index) => target !== surfaces[index]?.source)
+      targets.some((target, index) => target !== surfaces[index]?.source) ||
+      compositorContent !==
+        !!document
+          .querySelector(options.content ?? "#workspace-content")
+          ?.hasAttribute("data-liquid-compositor")
     ) {
       if (
         !motion.matches &&
         !transparency.matches &&
+        !effectiveOpaqueSurfaces.value &&
         glassPreference.value !== "reduced" &&
         !document.hidden
       )
@@ -543,6 +604,11 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
   if (options.route)
     watch(options.route, () => void nextTick(refresh), { flush: "post" });
   watch(glassPreference, () => void start(), { flush: "post" });
+  watch(effectiveOpaqueSurfaces, () => void start(), { flush: "post" });
+  watch(readabilityPreferences, () => void nextTick(refresh), {
+    deep: true,
+    flush: "post",
+  });
   watch(glassAppearance, applyAppearance, { deep: true, flush: "post" });
   watch(motionPreference, applyAppearance, { flush: "post" });
   if (options.ready)
@@ -565,6 +631,8 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       },
       { flush: "post" },
     );
+  if (options.background)
+    watch(options.background, requestSnapshot, { flush: "post" });
 
   onMounted(() => {
     mounted = true;
@@ -573,16 +641,25 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
     applyAppearance();
     const onPreference = () => void start();
     const onScroll = (event: Event) => {
-      queueGeometry();
-      // Main's parent scroll moves the cached texture without repainting it.
-      // A nested scroller changes pixels inside main, so invalidate that cache.
+      if (!host || status.value === "css") return;
+      // Scroll events precede RAF callbacks. Move the preview proxy now so
+      // LiquidGL's already-queued frame sees the current lens geometry.
+      syncGeometry();
+      syncContentMotion();
+      // Reconcile once more after LiquidGL refreshes a moving preview's
+      // conservative sample bounds; fixed chrome is already current above.
+      queueMotionSync();
+      // The workspace only changes main's viewport position. LiquidGL moves
+      // its cached texture each frame, without rasterising or uploading it.
+      // A nested scroller changes pixels *inside* that cache and needs repaint.
       const content = document.querySelector(
         options.content ?? "#workspace-content",
       );
       if (event.target instanceof Node && content?.contains(event.target))
-        invalidateContent();
+        queueContentPaint();
     };
     const onInteraction = (event: Event) => {
+      if (!host || status.value === "css") return;
       if (
         !(event.target instanceof Element) ||
         event.target.closest("[data-liquid-glass-layer]")
@@ -595,11 +672,40 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
           .querySelector(options.content ?? "#workspace-content")
           ?.contains(event.target)
       )
-        invalidateContent();
+        invalidateContent(true);
     };
     const onVisibility = () => {
       if (document.hidden) fallback("hidden");
       else void start();
+    };
+    const onChartPaint = () => {
+      if (host && status.value !== "css" && !compositorContent)
+        queueContentPaint();
+    };
+    const onPaintState = (event: Event) => {
+      if (!host || status.value === "css" || !(event.target instanceof Element))
+        return;
+      const content = document.querySelector(
+        options.content ?? "#workspace-content",
+      );
+      if (!content?.contains(event.target)) return;
+      if (event.target.closest("[data-liquid-ignore]")) return;
+      // Scrolling moves plain text under the pointer too. Only controls and
+      // cards with pointer-dependent styling need a hover/pressed repaint;
+      // moving between children of the same control does not change that state.
+      const control = event.type.startsWith("pointer")
+        ? event.target.closest(
+            "button, a, input, select, textarea, label, [tabindex], .machine-card, .sensor-hub-card",
+          )
+        : event.target;
+      if (!control) return;
+      if (
+        event instanceof PointerEvent &&
+        event.relatedTarget instanceof Node &&
+        control.contains(event.relatedTarget)
+      )
+        return;
+      queueContentPaint();
     };
     for (const query of [motion, transparency]) {
       query.addEventListener("change", onPreference);
@@ -616,7 +722,20 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
     document.addEventListener("change", onInteraction, { passive: true });
     document.addEventListener("input", onInteraction, { passive: true });
     document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("edgesense:chart-painted", onChartPaint);
     for (const name of [
+      "focusin",
+      "focusout",
+      "pointerover",
+      "pointerout",
+      "pointerdown",
+      "pointerup",
+      "pointercancel",
+    ])
+      document.addEventListener(name, onPaintState, true);
+    for (const name of [
+      "animationstart",
+      "transitionrun",
       "animationend",
       "animationcancel",
       "transitionend",
@@ -630,9 +749,25 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       () => document.removeEventListener("change", onInteraction),
       () => document.removeEventListener("input", onInteraction),
       () => document.removeEventListener("visibilitychange", onVisibility),
+      () =>
+        document.removeEventListener("edgesense:chart-painted", onChartPaint),
+      () => {
+        for (const name of [
+          "focusin",
+          "focusout",
+          "pointerover",
+          "pointerout",
+          "pointerdown",
+          "pointerup",
+          "pointercancel",
+        ])
+          document.removeEventListener(name, onPaintState, true);
+      },
     );
     globalCleanups.push(() => {
       for (const name of [
+        "animationstart",
+        "transitionrun",
         "animationend",
         "animationcancel",
         "transitionend",

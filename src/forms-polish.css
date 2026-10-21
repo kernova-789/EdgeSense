@@ -42,28 +42,28 @@
 }
 
 .port-id {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   gap: 8px;
   font-variant-numeric: tabular-nums;
 }
 
 .port-card h3 {
   margin-top: 16px;
-  font-size: 15px;
+  font-size: calc(15px * var(--ui-text-scale, 1));
   line-height: 1.5;
   letter-spacing: -0.2px;
 }
 
 .port-card > p {
   margin-top: 5px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.6;
 }
 
 .port-bottom {
   margin-top: 16px;
   padding: 12px 0;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
 }
 
 .config-panel,
@@ -79,7 +79,7 @@
 
 .config-panel .panel-header h2,
 .machine-detail .panel-header h2 {
-  font-size: 20px;
+  font-size: calc(20px * var(--ui-text-scale, 1));
   line-height: 1.4;
   letter-spacing: -0.45px;
 }
@@ -87,12 +87,12 @@
 .config-panel .panel-header .eyebrow,
 .machine-detail .panel-header .eyebrow {
   margin-bottom: 7px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
   letter-spacing: 1.3px;
 }
 
 .unsaved {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   padding: 7px 10px;
   border-radius: 9px;
 }
@@ -103,7 +103,7 @@
 
 .config-section > h3,
 .config-section .section-heading h3 {
-  font-size: 15px;
+  font-size: calc(15px * var(--ui-text-scale, 1));
   font-weight: 600;
   letter-spacing: -0.15px;
 }
@@ -114,7 +114,7 @@
 }
 
 .config-section p {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   line-height: 1.8;
 }
 
@@ -127,14 +127,14 @@
 .learning-target > label {
   min-width: 0;
   gap: 9px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   line-height: 1.5;
   font-weight: 550;
 }
 
 .form-grid small,
 .checkbox-list small {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.7;
   font-weight: 400;
 }
@@ -159,7 +159,7 @@
   );
   color: var(--text);
   box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 3%, transparent);
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-text-scale, 1));
   font-weight: 400;
   line-height: 1.5;
 }
@@ -182,7 +182,7 @@
 }
 
 .switch-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   gap: 11px;
 }
 
@@ -207,12 +207,12 @@
 }
 
 .mode-option strong {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-text-scale, 1));
   line-height: 1.5;
 }
 
 .mode-option span {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 
@@ -223,7 +223,7 @@
 
 .config-panel .inline-info,
 .config-footer > span {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 
@@ -235,7 +235,7 @@
 .config-panel .notice,
 .settings-panel .notice,
 .learning-workspace .notice {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.8;
   border-radius: 13px;
 }
@@ -247,13 +247,13 @@
 }
 
 .machine-select-card h3 {
-  font-size: 18px;
+  font-size: calc(18px * var(--ui-text-scale, 1));
   line-height: 1.5;
 }
 
 .machine-select-card p,
 .machine-select-card > .small {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.6;
 }
 
@@ -263,17 +263,17 @@
 }
 
 .machine-detail-summary > div > span {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 
 .machine-detail-summary strong {
-  font-size: 30px;
+  font-size: calc(30px * var(--ui-text-scale, 1));
   font-variant-numeric: tabular-nums;
   letter-spacing: -1px;
 }
 
 .machine-detail-summary strong small {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   font-weight: 400;
 }
 
@@ -283,13 +283,13 @@
 }
 
 .point-row strong {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-text-scale, 1));
   font-weight: 550;
 }
 
 .point-row p {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 
@@ -299,12 +299,12 @@
 }
 
 .diagnostic-card > .section-heading h3 {
-  font-size: 17px;
+  font-size: calc(17px * var(--ui-text-scale, 1));
 }
 
 .diagnostic-card > .section-heading p {
   margin-top: 5px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 
 .model-route {
@@ -312,12 +312,12 @@
 }
 
 .model-route strong {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-text-scale, 1));
   font-weight: 550;
 }
 
 .model-route .section-heading > span {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 
@@ -325,7 +325,7 @@
   flex-wrap: wrap;
   margin-top: 12px;
   gap: 6px 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.7;
   font-variant-numeric: tabular-nums;
 }
@@ -353,7 +353,7 @@
 
 .diagnostic-card > .small {
   margin-top: 13px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 
@@ -364,12 +364,12 @@
 }
 
 .strategy-card h3 {
-  font-size: 15px;
+  font-size: calc(15px * var(--ui-text-scale, 1));
 }
 
 .strategy-card p {
   margin-top: 5px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.75;
 }
 
@@ -379,18 +379,18 @@
 }
 
 .task-row h3 {
-  font-size: 16px;
+  font-size: calc(16px * var(--ui-text-scale, 1));
 }
 
 .task-row p {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 
 .field-label,
 .checkbox-list > label,
 .confirmation-check {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 
@@ -403,7 +403,7 @@
 
 .learning-intro p {
   max-width: 610px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   line-height: 1.8;
 }
 
@@ -411,7 +411,7 @@
 .target-info,
 .learning-action p,
 .learning-stages {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 
@@ -420,7 +420,7 @@
 }
 
 .learning-workspace > .section-heading > div > p {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   line-height: 1.8;
 }
 
@@ -452,17 +452,17 @@
 
 .learning-mode h3 {
   margin: 21px 0 8px;
-  font-size: 16px;
+  font-size: calc(16px * var(--ui-text-scale, 1));
   line-height: 1.5;
 }
 
 .learning-mode p {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   line-height: 1.8;
 }
 
 .learning-mode .tiny-tag {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   padding: 5px 7px;
 }
 
@@ -477,12 +477,12 @@
 }
 
 .job-card h3 {
-  font-size: 15px;
+  font-size: calc(15px * var(--ui-text-scale, 1));
 }
 
 .job-card p,
 .job-routes {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 
@@ -493,26 +493,26 @@
 .settings-tabs button {
   gap: 9px;
   min-height: 48px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-text-scale, 1));
   padding-bottom: 16px;
 }
 
 .settings-tabs button > span {
   min-width: 21px;
   text-align: center;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   border-radius: 7px;
 }
 
 .settings-panel > h2 {
-  font-size: 19px;
+  font-size: calc(19px * var(--ui-text-scale, 1));
   letter-spacing: -0.35px;
 }
 
 .settings-panel > p,
 .settings-panel .review-list > div,
 .settings-panel .review-list dd {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   line-height: 1.8;
 }
 
@@ -527,44 +527,44 @@
 }
 
 .alarm-card h3 {
-  font-size: 17px;
+  font-size: calc(17px * var(--ui-text-scale, 1));
 }
 
 .alarm-card p {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   line-height: 1.9;
 }
 
 .alarm-meta {
   gap: 8px 16px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   flex-wrap: wrap;
   font-variant-numeric: tabular-nums;
 }
 
 .table-wrap table th {
   padding: 15px 20px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 500;
   background: color-mix(in srgb, var(--surface-soft) 75%, transparent);
 }
 
 .table-wrap table td {
   padding: 16px 20px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   line-height: 1.65;
   border-top-color: var(--line);
   font-variant-numeric: tabular-nums;
 }
 
 .table-wrap td strong {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-text-scale, 1));
   font-weight: 550;
 }
 
 .table-wrap td small {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 
 /* A little specificity keeps these refinements above component-scoped styles. */
@@ -572,44 +572,44 @@ body .appearance-settings-panel .appearance-help,
 body .appearance-settings-panel .appearance-motion-note,
 body .appearance-settings-panel .color-theme-description,
 body .appearance-settings-panel .appearance-motion-options small {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 
 body .appearance-settings-panel .color-theme-name strong,
 body .appearance-settings-panel .appearance-motion-options strong {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 
 body .appearance-settings-panel .appearance-fieldset legend {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-text-scale, 1));
 }
 
 body .appearance-settings-panel .appearance-modes button,
 body .appearance-settings-panel .appearance-motion-options button {
   min-height: 66px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 
 body .glass-settings-panel .glass-settings-heading p,
 body .glass-settings-panel .glass-mode-note {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.8;
 }
 
 body .glass-settings-panel legend {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-text-scale, 1));
   letter-spacing: -0.1px;
 }
 
 body .glass-settings-panel .glass-presets strong {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 
 body .glass-settings-panel .glass-presets small,
 body .glass-settings-panel .glass-tint-note,
 body .glass-settings-panel .glass-toggle-row small {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 
@@ -621,7 +621,7 @@ body .glass-settings-panel .glass-presets button {
 body .glass-settings-panel .glass-tint-options label {
   min-height: 44px;
   padding: 10px 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 
 body .glass-settings-panel .glass-slider-grid {
@@ -633,7 +633,7 @@ body .glass-settings-panel .glass-slider-control {
 }
 
 body .glass-settings-panel .glass-slider-heading label {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   line-height: 1.5;
 }
 
@@ -642,7 +642,7 @@ body .glass-settings-panel .glass-slider-heading output {
   padding: 4px 7px;
   border-radius: 8px;
   background: var(--green-soft);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.4;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -651,7 +651,7 @@ body .glass-settings-panel .glass-slider-heading output {
 body .glass-settings-panel .glass-slider-control p {
   min-height: 39px;
   margin: 8px 0 3px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.65;
 }
 
@@ -662,7 +662,7 @@ body .glass-settings-panel .glass-slider-control input[type="range"] {
 
 body .glass-settings-panel .glass-advanced summary,
 body .glass-settings-panel .glass-toggle-row strong {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 
 body .glass-settings-panel .glass-toggle-row {
@@ -671,11 +671,11 @@ body .glass-settings-panel .glass-toggle-row {
 
 body .glass-settings-panel .glass-preview-label,
 body .glass-settings-panel .material-options strong {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
 }
 
 body .glass-settings-panel .material-options small {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   line-height: 1.7;
 }
 
@@ -776,12 +776,12 @@ body .glass-settings-panel .material-options small {
   }
 
   .port-card > p {
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-text-scale, 1));
   }
 
   .port-bottom {
     margin-top: 13px;
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-text-scale, 1));
   }
 
   .config-section,
@@ -798,7 +798,7 @@ body .glass-settings-panel .material-options small {
 
   .config-panel .panel-header h2,
   .machine-detail .panel-header h2 {
-    font-size: 19px;
+    font-size: calc(19px * var(--ui-text-scale, 1));
   }
 
   .form-grid {
@@ -851,7 +851,7 @@ body .glass-settings-panel .material-options small {
   }
 
   .machine-select-card h3 {
-    font-size: 16px;
+    font-size: calc(16px * var(--ui-text-scale, 1));
     overflow-wrap: anywhere;
   }
 
@@ -861,7 +861,7 @@ body .glass-settings-panel .material-options small {
 
   .machine-select-card > .small {
     align-items: flex-start;
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-text-scale, 1));
   }
 
   .diagnostic-card,
@@ -941,7 +941,7 @@ body .glass-settings-panel .material-options small {
   }
 
   .settings-tabs button {
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-text-scale, 1));
     gap: 6px;
     white-space: nowrap;
   }
@@ -957,7 +957,7 @@ body .glass-settings-panel .material-options small {
   }
 
   .alarm-card h3 {
-    font-size: 16px;
+    font-size: calc(16px * var(--ui-text-scale, 1));
   }
 
   .alarm-card .section-heading {
@@ -1022,7 +1022,7 @@ body .glass-settings-panel .material-options small {
   }
 
   .settings-tabs button {
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-text-scale, 1));
   }
 
   .machine-detail-summary {

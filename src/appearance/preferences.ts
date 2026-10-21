@@ -1,4 +1,5 @@
 import { readonly, ref } from "vue";
+import { applyReadabilityTheme } from "./readability";
 import {
   getColorTheme,
   normalizeColorTheme,
@@ -52,6 +53,9 @@ export function applyColorTheme(mode: ColorMode) {
           ? "#80c8c3"
           : "#4a9d9e"
         : colors.accent,
+    "--signal-1": colors.signalColors?.[0] ?? "var(--green)",
+    "--signal-2": colors.signalColors?.[1] ?? "var(--blue)",
+    "--signal-3": colors.signalColors?.[2] ?? "var(--amber)",
     "--theme-brand-start": colors.accent,
     "--theme-brand-end": colors.strong,
     "--theme-primary-ink": dark ? colors.background : "#ffffff",
@@ -66,6 +70,7 @@ export function applyColorTheme(mode: ColorMode) {
   document.documentElement.dataset.colorTheme = palette.value;
   for (const [key, value] of Object.entries(values))
     document.documentElement.style.setProperty(key, value);
+  applyReadabilityTheme(colors, palette.value === "mono", dark);
 }
 export function setColorTheme(id: ColorThemeId) {
   palette.value = normalizeColorTheme(id);

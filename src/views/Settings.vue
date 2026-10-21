@@ -17,6 +17,8 @@ import StatusPill from "../components/StatusPill.vue";
 import Modal from "../components/Modal.vue";
 import GlassSettings from "../components/GlassSettings.vue";
 import AppearanceSettings from "../components/AppearanceSettings.vue";
+import ReadabilitySettings from "../components/ReadabilitySettings.vue";
+import BackgroundSettings from "../components/BackgroundSettings.vue";
 const route = useRoute();
 const tab = ref(String(route.query.tab || "alarms"));
 const filter = ref("all");
@@ -159,7 +161,9 @@ async function resetData() {
     </div></template
   >
   <div v-if="tab === 'system'" class="settings-panels">
+    <ReadabilitySettings />
     <AppearanceSettings />
+    <BackgroundSettings />
     <GlassSettings />
     <section class="glass settings-panel">
       <h2>设备与连接</h2>

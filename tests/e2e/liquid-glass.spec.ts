@@ -60,6 +60,10 @@ test("LiquidGL 初始化真实渲染画布，玻璃层不阻挡触屏操作", as
   expect(renderer.pointerEvents).toBe("none");
 
   // Touches must reach real controls underneath the GPU overlay.
+  await page
+    .getByRole("link", { name: "查看驱动端轴承详情", exact: true })
+    .tap();
+  await page.getByRole("tab", { name: "接口设置", exact: true }).tap();
   await page.getByRole("button", { name: "测试连接", exact: true }).tap();
   await expect(page.getByRole("status")).toContainText("模拟通信成功");
   await page.getByRole("button", { name: "切换深色模式" }).click();
@@ -126,6 +130,10 @@ test("无法使用 GPU 时采用 CSS 玻璃，配置和导航保持可用", asyn
   );
   await expect(page.locator(rendererCanvas)).toHaveCount(0);
   await expect(page.locator(".topbar")).toBeVisible();
+  await page
+    .getByRole("link", { name: "查看驱动端轴承详情", exact: true })
+    .click();
+  await page.getByRole("tab", { name: "接口设置", exact: true }).click();
   await page.getByLabel("波特率", { exact: false }).selectOption("230400");
   await expect(page.getByLabel("波特率", { exact: false })).toHaveValue(
     "230400",
@@ -138,6 +146,7 @@ test("无法使用 GPU 时采用 CSS 玻璃，配置和导航保持可用", asyn
     .getByRole("navigation")
     .getByRole("link", { name: "AI 诊断", exact: true })
     .click();
+  await page.getByRole("button", { name: "放弃并切换", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "AI 诊断", exact: true }),
   ).toBeVisible();
@@ -179,6 +188,11 @@ test("减少动态效果设置生效，720p 和移动端均可操作且不横向
   await expect(
     page.getByRole("heading", { name: "接口与传感器", exact: true }),
   ).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page
+    .getByRole("link", { name: "查看驱动端轴承详情", exact: true })
+    .tap();
+  await page.getByRole("tab", { name: "接口设置", exact: true }).tap();
   await expectNoHorizontalOverflow(page);
   await page.getByRole("button", { name: "测试连接", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("模拟通信成功");
@@ -251,10 +265,13 @@ test("手动玻璃偏好切换释放画布、刷新保留设置并可恢复 GPU"
 });
 
 for (const theme of ["light", "dark"] as const) {
-  test(`960px ${theme} 玻璃逐帧跟随内容滚动，不等待整页快照`, async ({
+  test(`960px ${theme} 滚轮滚动始终保持玻璃并更新光学帧，不重拍壁纸`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 960, height: 800 });
+    await page.addInitScript(() =>
+      localStorage.setItem("edgesense-motion", "reduced"),
+    );
     await page.goto("/");
     await expectGpuGlass(page);
     if (theme === "dark")
@@ -287,7 +304,7 @@ for (const theme of ["light", "dark"] as const) {
     });
     // Finish the library's one-time resize observer before counting captures.
     await page.waitForTimeout(350);
-    await page.evaluate(() => {
+    const material = await page.evaluate(() => {
       const probe = window as unknown as GlassProbeWindow;
       const renderer = probe.__liquidGLRenderer__;
       const capture = renderer.captureSnapshot;
@@ -296,6 +313,29 @@ for (const theme of ["light", "dark"] as const) {
         probe.__glassCaptureCount++;
         return capture.call(this);
       };
+      (window as any).__scrollModes = [];
+      const sample = () => ({
+        mode: document.documentElement.dataset.glassScroll,
+        mask: getComputedStyle(document.querySelector("main")!).maskImage,
+        material: [".topbar", ".sidebar"].map((selector) => {
+          const element = document.querySelector<HTMLElement>(selector)!;
+          const style = getComputedStyle(element);
+          return {
+            background: style.backgroundColor,
+            backdrop: style.backdropFilter,
+            active: element.dataset.liquidActive,
+          };
+        }),
+        clipCount: document
+          .querySelector<HTMLElement>("[data-liquid-glass-layer]")!
+          .style.clipPath.match(/M /g)?.length,
+      });
+      document.addEventListener(
+        "wheel",
+        () => (window as any).__scrollModes.push(sample()),
+        { capture: true },
+      );
+      return sample();
     });
     const sidebar = (await page.locator(".sidebar").boundingBox())!;
     const toolbar = (await page.locator(".topbar").boundingBox())!;
@@ -315,31 +355,83 @@ for (const theme of ["light", "dark"] as const) {
     let toolbarPixels = await page.screenshot({ clip: toolbarClip });
 
     for (const top of [96, 192, 288]) {
-      const frame = await page.evaluate(async (scrollTop) => {
+      await page.mouse.move(550, 650);
+      const before = await page.evaluate(
+        () =>
+          (window as unknown as GlassProbeWindow).__liquidGLRenderer__._output
+            ?.version ?? 0,
+      );
+      await page.mouse.wheel(0, 96);
+      await expect
+        .poll(() =>
+          page.locator(".workspace").evaluate((element) => element.scrollTop),
+        )
+        .toBe(top);
+      const moving = await page.evaluate(() =>
+        (window as any).__scrollModes.at(-1),
+      );
+      expect(moving.material).toEqual(material.material);
+      expect(moving.mode).toBe(material.mode);
+      expect(moving.clipCount).toBe(material.clipCount);
+      expect(moving.mode).toBeUndefined();
+      expect(
+        moving.material.every(
+          (surface: { active?: string }) => surface.active === "true",
+        ),
+      ).toBe(true);
+      expect(moving.clipCount).toBe(2);
+      await expect(page.locator("html")).not.toHaveAttribute(
+        "data-glass-scroll",
+        "native",
+      );
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (window as unknown as GlassProbeWindow).__liquidGLRenderer__
+                ._output?.version ?? 0,
+          ),
+        )
+        .toBeGreaterThan(before);
+      const frame = await page.evaluate(() => {
         const renderer = (window as unknown as GlassProbeWindow)
           .__liquidGLRenderer__;
-        const before = renderer._output?.version ?? 0;
         const workspace = document.querySelector<HTMLElement>(".workspace")!;
-        workspace.scrollTop = scrollTop;
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        );
         const main = document.querySelector("#workspace-content")!;
+        const contentBounds = main.getBoundingClientRect();
+        // LiquidGL updateMask only hides native content where a textured lens
+        // intersects it. A header that initially sits above main legitimately
+        // starts without a mask and gains one when content scrolls beneath it.
+        const lensOverlapsContent = [
+          ...document.querySelectorAll<HTMLElement>("[data-liquid-lens]"),
+        ].some((lens) => {
+          const bounds = lens.getBoundingClientRect();
+          return (
+            bounds.left < contentBounds.right &&
+            bounds.right > contentBounds.left &&
+            bounds.top < contentBounds.bottom &&
+            bounds.bottom > contentBounds.top
+          );
+        });
         return {
-          before,
           after: renderer._output?.version ?? 0,
           layerCount: renderer._contentLayers.length,
           layerTop: renderer._contentLayers[0]?._frameRect?.top,
-          mainTop: main.getBoundingClientRect().top,
+          mainTop: contentBounds.top,
+          mask: getComputedStyle(main).maskImage,
+          lensOverlapsContent,
           scrollTop: workspace.scrollTop,
           pageScroll: window.scrollY,
         };
-      }, top);
+      });
       expect(frame.scrollTop).toBe(top);
       expect(frame.pageScroll).toBe(0);
       expect(frame.layerCount).toBe(1);
       expect(frame.layerTop).toBeCloseTo(frame.mainTop, 2);
-      expect(frame.after).toBeGreaterThan(frame.before);
+      expect(frame.after).toBeGreaterThan(before);
+      if (frame.lensOverlapsContent)
+        expect(frame.mask).toMatch(/^url\(["']?#liquidgl-mask-\d+["']?\)$/);
+      else expect(frame.mask).toBe("none");
       const newSidebarPixels = await page.screenshot({ clip: sidebarClip });
       const newToolbarPixels = await page.screenshot({ clip: toolbarClip });
       expect(newSidebarPixels.equals(sidebarPixels)).toBe(false);

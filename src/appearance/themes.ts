@@ -4,7 +4,9 @@ export type ColorThemeId =
   | "iris"
   | "forest"
   | "amber"
-  | "graphite";
+  | "graphite"
+  | "one-dark-pro"
+  | "mono";
 export type ColorMode = "light" | "dark";
 
 export interface ThemeColors {
@@ -18,6 +20,8 @@ export interface ThemeColors {
   strong: string;
   accentSoft: string;
   glass: string;
+  /** Optional channel colors, independent of the interface's accent color. */
+  signalColors?: readonly [string, string, string];
 }
 export interface ColorTheme {
   id: ColorThemeId;
@@ -207,6 +211,68 @@ export const THEMES: ColorTheme[] = [
       strong: "#d5dfea",
       accentSoft: "#414c5b",
       glass: "#465262",
+    },
+  },
+  {
+    id: "one-dark-pro",
+    name: "炭夜蓝紫",
+    description: "配色参考 One Dark Pro，独立适配",
+    swatches: ["#282c34", "#61afef", "#c678dd"],
+    light: {
+      background: "#eef0f4",
+      solid: "#fafbfc",
+      soft: "#e7eaf0",
+      text: "#383a42",
+      muted: "#606875",
+      faint: "#757d8b",
+      accent: "#2866a8",
+      strong: "#205389",
+      accentSoft: "#dfeaf7",
+      glass: "#d8dfe9",
+      signalColors: ["#4b7230", "#2866a8", "#9151ac"],
+    },
+    dark: {
+      background: "#282c34",
+      solid: "#2c313c",
+      soft: "#323842",
+      text: "#d7dae0",
+      muted: "#abb2bf",
+      faint: "#9199a8",
+      accent: "#61afef",
+      strong: "#86c6ff",
+      accentSoft: "#283e52",
+      glass: "#21252b",
+      signalColors: ["#98c379", "#61afef", "#c678dd"],
+    },
+  },
+  {
+    id: "mono",
+    name: "纯白 / 纯黑",
+    description: "纯色背景与实心面板，专注清晰阅读",
+    swatches: ["#ffffff", "#888888", "#000000"],
+    light: {
+      background: "#ffffff",
+      solid: "#ffffff",
+      soft: "#f1f1f1",
+      text: "#000000",
+      muted: "#555555",
+      faint: "#666666",
+      accent: "#000000",
+      strong: "#000000",
+      accentSoft: "#e9e9e9",
+      glass: "#ffffff",
+    },
+    dark: {
+      background: "#000000",
+      solid: "#000000",
+      soft: "#191919",
+      text: "#ffffff",
+      muted: "#bdbdbd",
+      faint: "#999999",
+      accent: "#ffffff",
+      strong: "#ffffff",
+      accentSoft: "#292929",
+      glass: "#000000",
     },
   },
 ];

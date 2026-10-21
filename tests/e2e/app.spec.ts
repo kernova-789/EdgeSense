@@ -7,13 +7,21 @@ test("720p 触屏按钮可操作且页面不溢出", async ({ browser }) => {
     locale: "zh-CN",
   });
   const page = await context.newPage();
-  await page.goto("http://127.0.0.1:5173/#/sensors");
-  await expect(page.getByRole("button", { name: "测试连接", exact: true })).toBeVisible();
-  const box = await page.getByRole("button", { name: "测试连接", exact: true }).boundingBox();
+  await page.goto("http://127.0.0.1:5173/#/sensors?id=sensor-1");
+  await expect(
+    page.getByRole("button", { name: "测试连接", exact: true }),
+  ).toBeVisible();
+  const box = await page
+    .getByRole("button", { name: "测试连接", exact: true })
+    .boundingBox();
   expect(box!.height).toBeGreaterThanOrEqual(44);
   await page.getByRole("button", { name: "测试连接", exact: true }).tap();
   await expect(page.getByRole("status")).toContainText("模拟通信成功");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBeTruthy();
   await context.close();
 });
 
@@ -120,11 +128,9 @@ test("采样率改变后阻止不兼容模型启用", async ({ page }) => {
   await page.getByRole("button", { name: "确认应用" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
   await page.goto("/#/diagnostics");
-  const card = page
-    .locator(".diagnostic-card")
-    .filter({
-      has: page.getByRole("heading", { name: "驱动端轴承", exact: true }),
-    });
+  const card = page.locator(".diagnostic-card").filter({
+    has: page.getByRole("heading", { name: "驱动端轴承", exact: true }),
+  });
   await expect(card.getByText("模型不兼容")).toBeVisible();
   await expect(card.getByRole("button", { name: "启用监测" })).toBeDisabled();
 });

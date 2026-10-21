@@ -81,7 +81,8 @@ body {
   overflow: hidden;
   z-index: 0;
 }
-.ambient-scene img {
+.ambient-scene img,
+.ambient-scene .scene-custom {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -156,6 +157,19 @@ main {
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.12);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.12);
 }
+/* Fast-changing telemetry stays on the browser's compositor. LiquidGL supplies
+   a translucent wallpaper/reflection layer, never a frozen copy of the charts.
+   This policy is constant for the whole detail page, including during scroll. */
+[data-glass-content="compositor"] [data-liquid-glass-layer] {
+  opacity: 0.25;
+}
+[data-glass-content="compositor"] .sidebar[data-liquid-active="true"],
+[data-glass-content="compositor"] .topbar[data-liquid-active="true"] {
+  background: var(--sidebar);
+  background: color-mix(in srgb, var(--sidebar) 65%, transparent);
+  -webkit-backdrop-filter: blur(var(--glass-fallback-blur)) saturate(1.12);
+  backdrop-filter: blur(var(--glass-fallback-blur)) saturate(1.12);
+}
 .sidebar {
   inset: 20px auto 20px 20px;
   width: var(--shell-width);
@@ -174,7 +188,7 @@ main {
 .brand {
   padding: 0 9px;
   gap: 9px;
-  font-size: 21px;
+  font-size: calc(21px * var(--ui-text-scale, 1));
   margin-bottom: 40px;
 }
 .brand-mark {
@@ -193,7 +207,7 @@ main {
 }
 .sidebar-label {
   color: var(--muted);
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   padding-left: 15px;
   margin-bottom: 14px;
 }
@@ -202,7 +216,7 @@ main {
   border-radius: 17px;
   padding: 0 14px;
   gap: 11px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
   color: var(--text);
   margin-bottom: 7px;
 }
@@ -234,7 +248,7 @@ main {
 .nav-count {
   border-radius: 7px;
   background: #4f8b9412;
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
 }
 [data-theme="dark"] .nav-count {
   background: #b0d3df13;
@@ -252,7 +266,7 @@ main {
   background: #c5e4fa0b;
 }
 .edge-device strong {
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
 }
 .topbar {
   position: fixed;
@@ -272,7 +286,7 @@ main {
   gap: 12px;
 }
 .breadcrumb {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   gap: 13px;
 }
 .breadcrumb strong {
@@ -297,7 +311,7 @@ main {
   border-radius: 20px;
   background: #ffffff3b;
   padding: 7px 11px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 [data-theme="dark"] .demo-badge {
   background: #c1ddf10c;
@@ -312,19 +326,19 @@ main {
 }
 .page-heading .eyebrow {
   letter-spacing: 2px;
-  font-size: 8px;
+  font-size: calc(8px * var(--ui-text-scale, 1));
   color: var(--muted);
 }
 h1 {
-  font-size: 30px;
+  font-size: calc(30px * var(--ui-text-scale, 1));
   letter-spacing: -1px;
   font-weight: 650;
 }
 .page-subtitle {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .local-date {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   color: var(--muted);
 }
 .glass {
@@ -390,20 +404,20 @@ h1 {
 }
 .hero-label {
   color: var(--green-dark);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 .hero-copy h2 {
-  font-size: 32px;
+  font-size: calc(32px * var(--ui-text-scale, 1));
   font-weight: 550;
   letter-spacing: 0.2px;
 }
 .hero-copy p {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
 }
 .hero-copy .button {
   min-height: 38px;
   padding: 0 15px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
   border-radius: 20px;
 }
 .hero-signal {
@@ -469,7 +483,7 @@ h1 {
   padding: 14px 0;
 }
 .summary-stat strong {
-  font-size: 27px;
+  font-size: calc(27px * var(--ui-text-scale, 1));
 }
 .summary-title {
   margin-bottom: 3px;
@@ -529,7 +543,7 @@ textarea {
   padding-top: 22px;
 }
 .glass-preference legend {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
   font-weight: 600;
   padding: 0 10px 0 0;
 }
@@ -558,13 +572,13 @@ textarea {
 }
 .material-options strong {
   display: block;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
 }
 .material-options small {
   display: block;
   margin-top: 5px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 .material-options svg {
   color: var(--green);
@@ -626,14 +640,14 @@ html[data-glass-quality="reduced"] .topbar {
     padding-top: 34px;
   }
   .nav-link {
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-text-scale, 1));
     min-height: 53px;
   }
   .hero-card {
     min-height: 280px;
   }
   .hero-copy h2 {
-    font-size: 37px;
+    font-size: calc(37px * var(--ui-text-scale, 1));
   }
   .hero-signal {
     right: 28px;
@@ -684,7 +698,7 @@ html[data-glass-quality="reduced"] .topbar {
     right: -85px;
   }
   .hero-copy h2 {
-    font-size: 28px;
+    font-size: calc(28px * var(--ui-text-scale, 1));
   }
 }
 @media (min-width: 1000px) and (max-height: 800px) {
@@ -712,7 +726,7 @@ html[data-glass-quality="reduced"] .topbar {
     padding-bottom: 22px;
   }
   .hero-copy h2 {
-    font-size: 28px;
+    font-size: calc(28px * var(--ui-text-scale, 1));
   }
   .hero-signal {
     transform: translateY(-50%) scale(0.9);
@@ -769,7 +783,7 @@ html[data-glass-quality="reduced"] .topbar {
     gap: 3px;
   }
   .demo-badge {
-    font-size: 9px;
+    font-size: calc(9px * var(--ui-text-scale, 1));
     padding: 6px 8px;
   }
   .sidebar {
@@ -815,7 +829,7 @@ html[data-glass-quality="reduced"] .topbar {
     background: #0b24363b;
   }
   .page-subtitle {
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-text-scale, 1));
   }
   .overview-top {
     grid-template-columns: 1fr;
@@ -825,7 +839,7 @@ html[data-glass-quality="reduced"] .topbar {
     padding: 23px;
   }
   .hero-copy h2 {
-    font-size: 29px;
+    font-size: calc(29px * var(--ui-text-scale, 1));
   }
   .hero-signal {
     right: -74px;
@@ -835,7 +849,7 @@ html[data-glass-quality="reduced"] .topbar {
     z-index: 4;
   }
   .hero-copy p {
-    font-size: 10px;
+    font-size: calc(10px * var(--ui-text-scale, 1));
   }
   .hero-signal .signal-tag {
     display: none;
@@ -855,10 +869,10 @@ html[data-glass-quality="reduced"] .topbar {
     box-shadow: var(--shadow);
   }
   .summary-stat p {
-    font-size: 10px;
+    font-size: calc(10px * var(--ui-text-scale, 1));
   }
   .summary-stat strong {
-    font-size: 24px;
+    font-size: calc(24px * var(--ui-text-scale, 1));
   }
   .glass-preference {
     margin-top: 22px;

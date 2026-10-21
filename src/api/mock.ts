@@ -8,11 +8,40 @@ import {
 import type { AcquisitionMode, Sensor, Snapshot } from "../domain";
 import type { EdgeApi } from "./types";
 import { createRecordId as uid } from "../utils/recordId";
+import { createMockTelemetryRuntime } from "../telemetry/mockRuntime";
+
+import {
+  submitMockSupport,
+  readMockSupport,
+  mockDeviceIdentity,
+  currentMockSupport,
+  decideMockRemote,
+  stopMockSupport,
+} from "../support/mock";
 
 const STORAGE_KEY = "edgesense-demo-v1";
 const now = () => new Date().toISOString();
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const wait = (ms = 450) => new Promise((resolve) => setTimeout(resolve, ms));
+function readDelay(signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason || new DOMException("Cancelled", "AbortError"));
+      return;
+    }
+    const cleanup = () => signal?.removeEventListener("abort", abort);
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, 40);
+    const abort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(signal?.reason || new DOMException("Cancelled", "AbortError"));
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+}
 function makeSensor(
   index: number,
   name: string,
@@ -163,13 +192,23 @@ function requireIdle(id: string) {
 function tick() {
   tickIndex++;
   data.sensors.forEach((s, i) => {
-    if (!s.online || !s.enabled || !s.type) return;
-    s.phase =
-      s.mode === "alternating"
-        ? Math.floor(tickIndex / 2) % 2
-          ? "feature"
-          : "raw"
-        : s.mode;
+    for (const route of ["raw", "feature"] as const) {
+      if (!telemetryRuntime.acquisitionAvailable(s.id, route)) {
+        s[`${route}At`] = "";
+        s[`${route}Result`] = "unknown";
+      }
+    }
+    if (
+      !s.online ||
+      !s.enabled ||
+      !s.type ||
+      !data.capabilities.some(
+        (capability) => capability.id === s.type && capability.available,
+      )
+    )
+      return;
+    s.phase = telemetryRuntime.phase(s.id);
+    if (!telemetryRuntime.acquisitionAvailable(s.id, s.phase)) return;
     if (s.phase === "feature") {
       s.temperature = +(
         38.4 +
@@ -201,7 +240,34 @@ function tick() {
     });
   return result();
 }
+const telemetryRuntime = createMockTelemetryRuntime({
+  sensor,
+  isLearning: (id) =>
+    data.jobs.some((job) => job.sensorId === id && job.state === "running"),
+  audit: log,
+  changed: () => {
+    result();
+  },
+});
 export const mockApi: EdgeApi = {
+  deviceIdentity: async () => ({ ...mockDeviceIdentity }),
+  currentSupport: currentMockSupport,
+  decideRemote: decideMockRemote,
+  stopSupport: stopMockSupport,
+  submitSupport: submitMockSupport,
+  supportTicket: readMockSupport,
+  async telemetry(id, signal) {
+    await readDelay(signal);
+    return telemetryRuntime.telemetry(id);
+  },
+  async writeIio(id, request, signal) {
+    await readDelay(signal);
+    return telemetryRuntime.write(id, request);
+  },
+  async iioOperation(id, operationId, signal) {
+    await readDelay(signal);
+    return telemetryRuntime.operation(id, operationId);
+  },
   async snapshot() {
     await wait(150);
     return result();
@@ -210,37 +276,45 @@ export const mockApi: EdgeApi = {
     const error = validateConfig(config);
     if (error) throw new Error(error);
     requireIdle(config.id);
-    await wait(850);
-    const s = sensor(config.id);
-    const changedIdentity =
-      s.type !== config.type ||
-      s.machineId !== config.machineId ||
-      s.point !== config.point;
-    const changedMachine = s.machineId !== config.machineId;
-    const changedRate = s.sampleRate !== config.sampleRate;
-    Object.assign(s, clone(config), {
-      online: config.enabled,
-      rawAt: "",
-      featureAt: "",
-    });
-    if (changedIdentity) {
-      for (const r of ["raw", "feature"] as const)
-        s.models[r] = {
-          source: "generic",
-          version: "1.0",
-          ready: true,
-          ...(r === "raw" ? { sampleRate: 5333.4 } : {}),
-        };
-      data.jobs = data.jobs.filter((j) => j.sensorId !== s.id);
-    }
-    if (changedIdentity || changedRate || !canMonitor(s)) s.monitoring = false;
-    if (changedMachine)
-      data.tasks.forEach((task) => {
-        task.sensorIds = task.sensorIds.filter((id) => id !== s.id);
-        if (!task.sensorIds.length) task.enabled = false;
+    const unlock = telemetryRuntime.beginConfig(config.id);
+    try {
+      await wait(850);
+      requireIdle(config.id);
+      const s = sensor(config.id);
+      const changedIdentity =
+        s.type !== config.type ||
+        s.machineId !== config.machineId ||
+        s.point !== config.point;
+      const changedMachine = s.machineId !== config.machineId;
+      const changedRate = s.sampleRate !== config.sampleRate;
+      Object.assign(s, clone(config), {
+        online: config.enabled,
+        rawAt: "",
+        featureAt: "",
       });
-    log(`${s.port} 配置已保存并完成模拟通信验证`);
-    return result();
+      if (changedIdentity) {
+        for (const r of ["raw", "feature"] as const)
+          s.models[r] = {
+            source: "generic",
+            version: "1.0",
+            ready: true,
+            ...(r === "raw" ? { sampleRate: 5333.4 } : {}),
+          };
+        data.jobs = data.jobs.filter((j) => j.sensorId !== s.id);
+      }
+      if (changedIdentity || changedRate || !canMonitor(s))
+        s.monitoring = false;
+      if (changedMachine)
+        data.tasks.forEach((task) => {
+          task.sensorIds = task.sensorIds.filter((id) => id !== s.id);
+          if (!task.sensorIds.length) task.enabled = false;
+        });
+      log(`${s.port} 配置已保存并完成模拟通信验证`);
+      telemetryRuntime.invalidate(s.id);
+      return result();
+    } finally {
+      unlock();
+    }
   },
   async testConnection(config) {
     const error = validateConfig(config);
@@ -257,6 +331,15 @@ export const mockApi: EdgeApi = {
     const s = sensor(id);
     if (enabled && !canMonitor(s))
       throw new Error("接口、连接或模型尚未就绪。请检查两条路线的模型兼容性。");
+    if (
+      enabled &&
+      !routes(s.mode).every((route) =>
+        telemetryRuntime.acquisitionAvailable(id, route),
+      )
+    )
+      throw new Error(
+        "监测所需的 IIO 缓冲区、完整扫描通道或特征计算尚未启用，请先恢复采集输入。",
+      );
     s.monitoring = enabled;
     log(`${s.name} ${enabled ? "已启用" : "已暂停"}监测`);
     return result();
@@ -264,9 +347,18 @@ export const mockApi: EdgeApi = {
   async startLearning(id, mode) {
     const s = sensor(id);
     requireIdle(id);
+    telemetryRuntime.assertUnlocked(id);
     if (!s.enabled || !s.online) throw new Error("请先连接并启用传感器。");
     if (mode !== s.mode)
       throw new Error("学习模式必须与当前采集模式一致，请先保存采集配置。");
+    if (
+      !routes(mode).every((route) =>
+        telemetryRuntime.acquisitionAvailable(id, route),
+      )
+    )
+      throw new Error(
+        "学习所需的 IIO 缓冲区、完整扫描通道或特征计算尚未启用，请先恢复采集输入。",
+      );
     data.jobs.unshift({
       id: uid(),
       sensorId: id,
@@ -348,6 +440,7 @@ export const mockApi: EdgeApi = {
     return result();
   },
   async resetDemo() {
+    telemetryRuntime.reset();
     data = createSeed();
     return result();
   },

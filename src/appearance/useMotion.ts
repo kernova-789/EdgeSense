@@ -67,6 +67,8 @@ export function useMotion(options: MotionOptions) {
   function animate(element: HTMLElement, kind: MotionKind, delay = 0) {
     if (reduced() || !visible(element) || running.has(element)) return;
     const className = `edge-motion-${kind}`;
+    const animationName =
+      kind === "press" ? "edge-press-settle" : `edge-${kind}-in`;
     const priorDelay = element.style.getPropertyValue("--edge-motion-delay");
     const priorPriority = element.style.getPropertyPriority(
       "--edge-motion-delay",
@@ -91,6 +93,7 @@ export function useMotion(options: MotionOptions) {
       if (!running.has(element)) return;
       running.delete(element);
       window.clearTimeout(timer);
+      element.removeEventListener("animationstart", start);
       element.removeEventListener("animationend", finish);
       element.removeEventListener("animationcancel", finish);
       element.classList.remove(className);
@@ -116,11 +119,21 @@ export function useMotion(options: MotionOptions) {
         );
       else element.style.removeProperty("--edge-motion-base-opacity");
     };
+    const matches = (event: AnimationEvent) =>
+      event.target === element &&
+      event.animationName === animationName &&
+      !event.pseudoElement;
+    const start = (event: AnimationEvent) => {
+      if (!matches(event)) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(clear, durations[kind] + 100);
+    };
     const finish = (event: AnimationEvent) => {
-      // Nested status pills and buttons have their own animation lifetimes.
-      if (event.target === element) clear();
+      // Nested content and a dialog's ::backdrop have separate lifetimes.
+      if (matches(event)) clear();
     };
     running.set(element, { kind, clear });
+    element.addEventListener("animationstart", start);
     element.addEventListener("animationend", finish);
     element.addEventListener("animationcancel", finish);
     element.style.setProperty("--edge-motion-delay", `${delay}ms`);
@@ -130,8 +143,9 @@ export function useMotion(options: MotionOptions) {
     );
     element.style.setProperty("--edge-motion-base-opacity", baseOpacity);
     element.classList.add(className);
-    // A disconnected element or an overridden stylesheet may not emit an end.
-    timer = window.setTimeout(clear, durations[kind] + delay + 100);
+    // Give a busy renderer time to dispatch the first animation frame. Once
+    // started, its normal duration/end event controls cleanup instead.
+    timer = window.setTimeout(clear, 1500 + delay);
   }
 
   function cancel(kind?: MotionKind) {

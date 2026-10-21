@@ -198,7 +198,7 @@ const markerPath = computed(
 .chart-y,
 .chart-x {
   color: var(--muted);
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   opacity: 0.8;
@@ -212,7 +212,7 @@ const markerPath = computed(
   left: 0;
   top: -17px;
   color: var(--faint);
-  font-size: 8px;
+  font-size: calc(8px * var(--ui-text-scale, 1));
   font-weight: 500;
 }
 .chart-x {

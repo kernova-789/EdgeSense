@@ -7,6 +7,7 @@ const themes = [
   ["森林绿", "forest"],
   ["琥珀金", "amber"],
   ["石墨灰", "graphite"],
+  ["炭夜蓝紫", "one-dark-pro"],
 ] as const;
 test.use({ hasTouch: true });
 
@@ -15,12 +16,15 @@ async function openAppearance(page: Page) {
   await expect(
     page.getByRole("heading", { name: "让界面，也有你的风格" }),
   ).toBeVisible();
-  await expect(page.locator(".color-theme-card")).toHaveCount(6);
+  await expect(page.locator(".color-theme-card")).toHaveCount(8);
 }
 
-test("六种完整主题的浅深版本即时生效，保留独立的玻璃与主题偏好", async ({
+test("彩色主题的浅深版本即时生效，保留独立的玻璃与主题偏好", async ({
   page,
 }) => {
+  // Multiple GPU palette changes plus reload can exceed 45s when two software
+  // renderers share a CPU; keep the per-assertion timeouts unchanged.
+  test.setTimeout(90000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await openAppearance(page);
@@ -60,7 +64,7 @@ test("六种完整主题的浅深版本即时生效，保留独立的玻璃与�
       ).toHaveCount(1);
     }
   }
-  expect(accents.size).toBe(12);
+  expect(accents.size).toBe(themes.length * 2);
   await page.getByRole("radio", { name: "海盐青", exact: true }).check();
   const glassBefore = await page.evaluate(() =>
     localStorage.getItem("edgesense-glass-appearance-v1"),
@@ -80,6 +84,85 @@ test("六种完整主题的浅深版本即时生效，保留独立的玻璃与�
   await expect(
     page.getByRole("radio", { name: "海盐青", exact: true }),
   ).toBeChecked();
+  expect(errors).toEqual([]);
+});
+
+test("炭夜蓝紫保留明暗选择、刷新恢复，并应用到真实三轴图表", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("edgesense-motion", "reduced"),
+  );
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await openAppearance(page);
+  await page.getByRole("button", { name: "炭夜蓝紫", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByRole("button", { name: "深色模式", exact: true }).click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-color-theme",
+    "one-dark-pro",
+  );
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  expect(
+    await page.evaluate(() =>
+      getComputedStyle(document.documentElement)
+        .getPropertyValue("--bg")
+        .trim(),
+    ),
+  ).toBe("#282c34");
+  await page.goto("/#/sensors/sensor-1");
+  const chart = page.locator(".signal-chart").first();
+  await chart.scrollIntoViewIfNeeded();
+  const canvas = chart.locator("canvas");
+  await expect(canvas).toHaveAttribute("aria-label", /1024 个数据点/);
+  const colors = await chart
+    .locator(".signal-chart-legend i")
+    .evaluateAll((nodes) =>
+      nodes.map((node) => getComputedStyle(node).backgroundColor),
+    );
+  expect(colors).toEqual([
+    "rgb(152, 195, 121)",
+    "rgb(97, 175, 239)",
+    "rgb(198, 120, 221)",
+  ]);
+  await expect
+    .poll(() =>
+      canvas.evaluate((node) => {
+        const c = node as HTMLCanvasElement;
+        return (
+          c.width > 1 &&
+          c
+            .getContext("2d")!
+            .getImageData(0, 0, c.width, c.height)
+            .data.some((value) => value !== 0)
+        );
+      }),
+    )
+    .toBe(true);
+  await openAppearance(page);
+  await page.getByRole("button", { name: "海盐清透", exact: true }).click();
+  expect(
+    await page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return (
+        style.getPropertyValue("--signal-1").trim() ===
+        style.getPropertyValue("--green").trim()
+      );
+    }),
+  ).toBe(true);
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.getByRole("button", { name: "炭夜蓝紫", exact: true }).tap();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-color-theme",
+    "one-dark-pro",
+  );
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -166,6 +249,10 @@ test("新增动效会触发且能完整收尾，快速切页后玻璃停止重�
     .getByRole("navigation")
     .getByRole("link", { name: "接口与传感器", exact: true })
     .click();
+  await page
+    .getByRole("link", { name: "查看驱动端轴承详情", exact: true })
+    .tap();
+  await page.getByRole("tab", { name: "接口设置", exact: true }).tap();
   await page.getByRole("button", { name: "测试连接", exact: true }).tap();
   await expect(page.getByRole("status")).toContainText("模拟通信成功");
   expect(await page.evaluate(() => (window as any).__motionEvents)).toEqual([]);

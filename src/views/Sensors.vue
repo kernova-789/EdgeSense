@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from "vue-router";
 import {
   Cable,
   Check,
-  ChevronDown,
   Radio,
   RefreshCw,
   Save,
@@ -24,22 +23,45 @@ import {
 import type { AcquisitionMode, Sensor } from "../domain";
 import StatusPill from "../components/StatusPill.vue";
 import Modal from "../components/Modal.vue";
+const props = defineProps<{ sensorId?: string; embedded?: boolean }>();
 const route = useRoute();
 const capabilities = computed(() => store.data!.capabilities);
 const sensors = computed(() => store.data!.sensors);
-const selectedId = ref(String(route.query.id || sensors.value[0]!.id));
+const selectedId = ref(
+  String(props.sensorId || route.query.id || sensors.value[0]!.id),
+);
 const selected = computed(
   () =>
     sensors.value.find((s) => s.id === selectedId.value) || sensors.value[0]!,
 );
 const draft = reactive(sensorConfig(selected.value));
-const advanced = ref(false);
 const busy = ref(false);
 const testing = ref(false);
 const testMessage = ref("");
 const confirmation = ref(false);
 const unsavedModal = ref(false);
 const pendingId = ref("");
+let resolveNavigation: ((allow: boolean) => void) | undefined;
+function navigationGuard() {
+  if (!dirty.value) return true;
+  pendingId.value = "";
+  unsavedModal.value = true;
+  return new Promise<boolean>((resolve) => {
+    resolveNavigation = resolve;
+  });
+}
+onBeforeRouteLeave(navigationGuard);
+onBeforeRouteUpdate(navigationGuard);
+function finishDiscard(discard: boolean) {
+  const resolve = resolveNavigation;
+  resolveNavigation = undefined;
+  if (discard && !resolve) selectedId.value = pendingId.value;
+  unsavedModal.value = false;
+  resolve?.(discard);
+}
+function discardModalChanged(open: boolean) {
+  if (!open && resolveNavigation) finishDiscard(false);
+}
 const capability = computed(() =>
   capabilities.value.find((c) => c.id === draft.type),
 );
@@ -89,7 +111,10 @@ watch(selectedId, () => {
 function typeChanged() {
   const cap = capability.value;
   if (cap?.available) {
-    if (!cap.baudRates.includes(draft.baudRate)) draft.baudRate = 115200;
+    if (!cap.baudRates.includes(draft.baudRate))
+      draft.baudRate = cap.baudRates.includes(128000)
+        ? 128000
+        : cap.baudRates[0]!;
     if (!cap.sampleRates.includes(draft.sampleRate)) draft.sampleRate = 5333.4;
     if (draft.name === "待配置接口") draft.name = "新传感器";
   }
@@ -132,7 +157,7 @@ function status(s: Sensor) {
 }
 </script>
 <template>
-  <div class="page-toolbar">
+  <div v-if="!embedded" class="page-toolbar">
     <div class="inline-label">
       <span class="live-dot" />
       {{ sensors.filter((s) => s.online && s.enabled).length }} 个接口在线
@@ -142,8 +167,8 @@ function status(s: Sensor) {
       ><Info :size="14" /> 传感器型号由用户手动指定</span
     >
   </div>
-  <div class="sensor-layout">
-    <div class="port-list">
+  <div class="sensor-layout" :class="{ 'sensor-config-embedded': embedded }">
+    <div v-if="!embedded" class="port-list">
       <button
         v-for="s in sensors"
         :key="s.id"
@@ -254,7 +279,10 @@ function status(s: Sensor) {
                   >
                     {{ rate.toLocaleString() }} bps
                   </option></select
-                ><small>应用后重新连接并验证通信。</small></label
+                ><small
+                  >波特率变更将保存并重启传感器；真实设备至少等待 8
+                  秒及后续验证。</small
+                ></label
               ><label
                 >采样率
                 <select
@@ -294,34 +322,6 @@ function status(s: Sensor) {
             <div v-if="draft.mode === 'alternating'" class="inline-info">
               <Repeat2 :size="15" />
               交替采集由后端调度。两条诊断路线分别保留结果与更新时间。
-            </div>
-          </div>
-          <div class="config-section advanced-section">
-            <button
-              type="button"
-              class="text-button"
-              @click="advanced = !advanced"
-            >
-              <SlidersHorizontal :size="16" /> 高级通信设置
-              <ChevronDown :size="16" :class="{ rotated: advanced }" />
-            </button>
-            <div v-if="advanced" class="form-grid">
-              <label
-                >Modbus 设备地址
-                <input
-                  v-model.number="draft.address"
-                  type="number"
-                  min="1"
-                  max="247"
-                  required /></label
-              ><label
-                >校验位
-                <select v-model="draft.parity">
-                  <option value="none">无校验</option>
-                  <option value="odd">奇校验</option>
-                  <option value="even">偶校验</option>
-                </select></label
-              >
             </div>
           </div>
         </fieldset>
@@ -402,16 +402,11 @@ function status(s: Sensor) {
     v-model="unsavedModal"
     title="当前配置尚未保存"
     description="切换接口将放弃本次未保存的修改。"
+    @update:model-value="discardModalChanged"
     ><template #footer
-      ><button class="button secondary" @click="unsavedModal = false">
+      ><button class="button secondary" @click="finishDiscard(false)">
         继续编辑</button
-      ><button
-        class="button primary"
-        @click="
-          selectedId = pendingId;
-          unsavedModal = false;
-        "
-      >
+      ><button class="button primary" @click="finishDiscard(true)">
         放弃并切换
       </button></template
     ></Modal

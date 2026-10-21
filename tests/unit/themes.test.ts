@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   THEMES,
+  getColorTheme,
   normalizeColorTheme,
   rgb,
   themeGlassOverlay,
@@ -17,6 +18,11 @@ function luminance(hex: string) {
   return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
 }
 describe("完整配色主题", () => {
+  it("提供八种互不重复的主题", () => {
+    expect(THEMES).toHaveLength(8);
+    expect(new Set(THEMES.map((theme) => theme.id)).size).toBe(8);
+  });
+
   it("不支持的存储值安全恢复默认，所有已知主题可恢复", () => {
     for (const value of [null, undefined, {}, ["iris"], "__proto__", "unknown"])
       expect(normalizeColorTheme(value)).toBe("lagoon");
@@ -40,7 +46,47 @@ describe("完整配色主题", () => {
         paths.add(path);
       }
     }
-    expect(paths.size).toBe(12);
+    expect(paths.size).toBe(16);
+  });
+
+  it("纯白纯黑主题使用纯色画布和实心面板，辅助文字与边界具有可读对比", () => {
+    const mono = getColorTheme("mono");
+    const contrast = (a: string, b: string) => {
+      const [lighter, darker] = [luminance(a), luminance(b)].sort(
+        (first, second) => second - first,
+      );
+      return (lighter! + 0.05) / (darker! + 0.05);
+    };
+    for (const mode of ["light", "dark"] as const) {
+      const colors = mono[mode];
+      const background = mode === "light" ? "#ffffff" : "#000000";
+      expect(colors.background).toBe(background);
+      expect(colors.solid).toBe(background);
+      expect(colors.glass).toBe(background);
+      expect(contrast(colors.text, background)).toBe(21);
+      expect(colors.accent).toBe(colors.text);
+      for (const surface of [colors.solid, colors.soft, colors.accentSoft]) {
+        expect(
+          contrast(colors.muted, surface),
+          `${mode} muted`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrast(colors.faint, surface),
+          `${mode} faint`,
+        ).toBeGreaterThanOrEqual(3);
+        expect(
+          contrast("#777777", surface),
+          `${mode} border`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+      const svg = readFileSync(
+        new URL(`../../public${themeWallpaper("mono", mode)}`, import.meta.url),
+        "utf8",
+      );
+      expect(svg).toContain(`fill="${background}"`);
+      expect(svg.match(/<path\b/g)).toHaveLength(1);
+      expect(svg).not.toMatch(/gradient|filter|image|pattern/i);
+    }
   });
 
   it("浅深主题的主要文字都保持足够的对比度", () => {

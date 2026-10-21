@@ -1,0 +1,191 @@
+/* Reading preferences affect native text and controls, never page zoom or the
+   optical plane's containing blocks. Defaults preserve the original layout. */
+body {
+  font-size: calc(16px * var(--ui-text-scale, 1));
+}
+
+/* Opt-in overrides cover scoped component typography as well as global copy. */
+:root[data-text-weight="bold"]
+  :is(
+    p,
+    span,
+    a,
+    button,
+    input,
+    select,
+    textarea,
+    label,
+    dt,
+    dd,
+    td,
+    th,
+    small,
+    code,
+    legend,
+    output,
+    li
+  ) {
+  font-weight: 650 !important;
+}
+:root[data-text-weight="bold"] :is(h1, h2, h3, h4, strong, b),
+:root[data-text-weight="bold"] :is(h1, h2, h3, h4, strong, b) * {
+  font-weight: 750 !important;
+}
+:root[data-text-spacing="relaxed"]
+  :is(
+    p,
+    .notice,
+    .inline-info,
+    .inline-warning,
+    .reading-option small,
+    .form-grid label,
+    .review-list,
+    .iio-description
+  ) {
+  line-height: 1.95;
+}
+:root[data-text-spacing="relaxed"] .reading-option {
+  padding-top: 22px;
+  padding-bottom: 22px;
+}
+:root[data-text-spacing="relaxed"] .form-grid {
+  row-gap: 24px;
+}
+:root[data-text-contrast="high"] {
+  --content-edge: var(--line);
+}
+:root[data-text-contrast="high"] :is(input, select, textarea) {
+  border-color: var(--line);
+}
+:root[data-text-contrast="high"] :is(.chart-x, .chart-y) {
+  opacity: 1;
+}
+
+:root[data-ui-surfaces="solid"] {
+  --surface: var(--surface-solid) !important;
+  --sidebar: var(--surface-solid) !important;
+  --content-surface: var(--surface-solid) !important;
+  --mobile-glass-veil: var(--surface-solid) !important;
+  --glass-glint: transparent !important;
+}
+:root[data-ui-surfaces="solid"]
+  :is(
+    .glass,
+    .overview-summary,
+    .sidebar,
+    .topbar,
+    .hero-card,
+    .sensor-detail-tabs,
+    .glass-effect-preview,
+    .modal,
+    .toast,
+    .telemetry-operation
+  ) {
+  background: var(--surface-solid) !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+:root[data-ui-surfaces="solid"] :is(.sidebar, .topbar)::before {
+  display: none;
+}
+:root[data-ui-surfaces="solid"] .glass-effect-preview {
+  box-shadow: none;
+  border: 1px solid var(--line);
+}
+
+/* Leave room for larger copy without scaling touch targets or chart data. */
+:root[data-text-size="large"]
+  :is(
+    .section-heading,
+    .page-toolbar,
+    .config-footer,
+    .sensor-detail-heading,
+    .sensor-hub-card-footer,
+    .glass-settings-heading,
+    .appearance-heading
+  ) {
+  flex-wrap: wrap;
+}
+:root[data-text-size="large"]
+  :is(.button, .nav-link, .settings-tabs button, .sensor-detail-tabs button) {
+  height: auto;
+  min-height: 44px;
+  white-space: normal;
+  line-height: 1.5;
+}
+:root[data-text-size="large"] .nav-link {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+:root[data-text-size="large"]
+  :is(.form-grid input, .form-grid select, .form-grid textarea) {
+  min-height: 48px;
+  height: auto;
+}
+:root[data-text-size="large"]
+  :is(
+    .brand,
+    .brand > span,
+    .nav-link > span,
+    .appearance-mode-fieldset,
+    .appearance-motion-fieldset
+  ) {
+  min-width: 0;
+}
+:root[data-text-size="large"] .brand {
+  font-size: calc(18px * var(--ui-text-scale, 1));
+}
+:root[data-text-size="large"] .hero-copy h2 {
+  overflow-wrap: anywhere;
+}
+:root[data-text-size="large"] .sensor-runtime-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (min-width: 1101px) {
+  :root[data-text-size="large"] {
+    --shell-width: 250px;
+  }
+}
+@media (max-width: 1400px) {
+  :root[data-text-size="large"]
+    :is(
+      .readability-layout,
+      .appearance-bottom-row,
+      .glass-settings-layout,
+      .diagnostics-layout,
+      .sensor-layout,
+      .feature-trend-grid
+    ) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :root[data-text-size="large"] .color-theme-options {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  :root[data-text-size="large"] .color-theme-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :root[data-text-size="large"] .sensor-runtime-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :root[data-text-size="large"]
+    :is(
+      .form-grid,
+      .mode-grid,
+      .sensor-hub-grid,
+      .sensor-hub-values,
+      .settings-panels
+    ) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :root[data-text-size="large"] :is(.page-heading, .sensor-detail-heading) {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  :root[data-text-size="large"] .breadcrumb {
+    min-width: 0;
+  }
+}

@@ -7,13 +7,28 @@ export interface LiquidGLRenderer {
     device?: { lost: Promise<unknown> };
   } | null;
   _backendReady: Promise<boolean>;
-  _contentLayers: Array<{
-    el: HTMLElement;
-    animations: number;
-    invalidate(): void;
-  }>;
+  _contentLayers: LiquidContentLayer[];
+  /** Conservative refraction/magnification/fluid sampling bounds from v3.0.0. */
+  _videoSampleAreas?: LiquidSampleArea[];
+  _prepareContentLayers(): void;
   captureSnapshot(): Promise<boolean | undefined>;
   render(): void;
+}
+
+export interface LiquidSampleArea {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface LiquidContentLayer {
+  el: HTMLElement;
+  animations: number;
+  dirty: boolean;
+  _frameRect?: DOMRect | null;
+  update(now: number): DOMRect | null;
+  invalidate(): void;
 }
 
 export interface LiquidGLLens {

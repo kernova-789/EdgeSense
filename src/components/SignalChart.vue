@@ -1,0 +1,693 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { chartNumber as number, chartTime } from "../telemetry/chartFormatting";
+
+const props = withDefaults(
+  defineProps<{
+    series: Array<{ name: string; color?: string; values: number[] }>;
+    sampleRate?: number;
+    timestamps?: number[];
+    /** Explicit FFT bins, in Hz; preferred to deriving bins from the Nyquist limit. */
+    frequencies?: number[];
+    mode?: "waveform" | "spectrum" | "history";
+    unit?: string;
+    height?: number;
+    emptyText?: string;
+  }>(),
+  { mode: "waveform", unit: "", height: 240, emptyText: "等待传感器数据" },
+);
+
+const canvas = ref<HTMLCanvasElement | null>(null);
+const width = ref(640);
+const textScale = ref(1);
+const boldText = ref(false);
+const hidden = ref(new Set<string>());
+const pointer = ref<number | null>(null);
+const chartHeight = computed(() => Math.max(160, Math.min(520, props.height)));
+const seriesWithData = computed(() =>
+  props.series.filter(
+    (series) => series.values.length > 1 && series.values.some(Number.isFinite),
+  ),
+);
+const visibleSeries = computed(() =>
+  seriesWithData.value.filter((series) => !hidden.value.has(series.name)),
+);
+const count = computed(() =>
+  Math.max(0, ...seriesWithData.value.map((series) => series.values.length)),
+);
+const hasSampleRate = computed(
+  () => Number.isFinite(props.sampleRate) && props.sampleRate! > 0,
+);
+const xValues = computed<number[]>(() => {
+  const n = count.value;
+  if (n < 2) return [];
+  if (props.mode === "history") {
+    const times = props.timestamps;
+    return times?.length === n &&
+      times.every(
+        (time, index) =>
+          Number.isFinite(time) && (index === 0 || time > times[index - 1]!),
+      )
+      ? times
+      : [];
+  }
+  if (props.mode === "spectrum" && props.frequencies) {
+    return props.frequencies.length === n &&
+      props.frequencies.every(
+        (frequency, index) =>
+          Number.isFinite(frequency) &&
+          frequency >= 0 &&
+          (index === 0 || frequency > props.frequencies![index - 1]!),
+      )
+      ? props.frequencies
+      : [];
+  }
+  if (!hasSampleRate.value) return [];
+  return Array.from({ length: n }, (_, index) =>
+    props.mode === "spectrum"
+      ? (index * props.sampleRate!) / (2 * (n - 1))
+      : (index * 1000) / props.sampleRate!,
+  );
+});
+const hasData = computed(
+  () => xValues.value.length > 1 && visibleSeries.value.length > 0,
+);
+const emptyMessage = computed(() => {
+  if (!seriesWithData.value.length) return props.emptyText;
+  if (!visibleSeries.value.length) return "点击图例，显示至少一条曲线";
+  if (props.mode === "history") return "等待带有效时间戳的特征历史";
+  if (!hasSampleRate.value && !props.frequencies) return "等待有效采样率";
+  return "数据坐标不完整，等待下一批数据";
+});
+const modeName = computed(() =>
+  props.mode === "spectrum"
+    ? "单边幅值谱"
+    : props.mode === "history"
+      ? "特征变化"
+      : "原始振动波形",
+);
+const axisName = computed(() =>
+  props.mode === "spectrum"
+    ? "频率 · Hz"
+    : props.mode === "history"
+      ? "采集时间"
+      : "相对时间 · ms",
+);
+const yDomain = computed(() => {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const series of visibleSeries.value)
+    for (const value of series.values) {
+      if (!Number.isFinite(value)) continue;
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+  if (!Number.isFinite(min)) return [0, 1] as const;
+  if (props.mode === "spectrum")
+    return [0, Math.max(max * 1.12, 0.001)] as const;
+  if (props.mode === "waveform") {
+    const bound = Math.max(Math.abs(min), Math.abs(max), 0.001) * 1.12;
+    return [-bound, bound] as const;
+  }
+  const margin = Math.max((max - min) * 0.12, Math.abs(max) * 0.02, 0.001);
+  return [min - margin, max + margin] as const;
+});
+const inset = computed(() => ({
+  left: 60 * textScale.value,
+  right: 16,
+  top: 24 * textScale.value,
+  bottom: 36 * textScale.value,
+}));
+const plotWidth = computed(() =>
+  Math.max(1, width.value - inset.value.left - inset.value.right),
+);
+const plotHeight = computed(
+  () => chartHeight.value - inset.value.top - inset.value.bottom,
+);
+const xMin = computed(() => xValues.value[0] ?? 0);
+const xMax = computed(() => xValues.value.at(-1) ?? 1);
+const xAt = (index: number) =>
+  inset.value.left +
+  ((xValues.value[index]! - xMin.value) / (xMax.value - xMin.value)) *
+    plotWidth.value;
+const yAt = (value: number) =>
+  inset.value.top +
+  (1 - (value - yDomain.value[0]) / (yDomain.value[1] - yDomain.value[0])) *
+    plotHeight.value;
+
+// Retain the minimum and maximum within each horizontal pixel, in source order.
+// This limits drawing cost while preserving short impulses in large frames.
+const paths = computed(() =>
+  visibleSeries.value.map((series) => {
+    const points: Array<[number, number] | null> = [];
+    let bucket = -1;
+    let minimum = -1;
+    let maximum = -1;
+    const flush = () => {
+      for (const index of [...new Set([minimum, maximum])]
+        .filter((index) => index >= 0)
+        .sort((a, b) => a - b)) {
+        points.push([xAt(index), yAt(series.values[index]!)]);
+      }
+    };
+    for (
+      let index = 0;
+      index < Math.min(series.values.length, xValues.value.length);
+      index++
+    ) {
+      const value = series.values[index]!;
+      if (!Number.isFinite(value)) {
+        flush();
+        points.push(null);
+        bucket = -1;
+        minimum = maximum = -1;
+        continue;
+      }
+      const nextBucket = Math.floor(xAt(index));
+      if (nextBucket !== bucket) {
+        flush();
+        bucket = nextBucket;
+        minimum = maximum = index;
+      } else {
+        if (value < series.values[minimum]!) minimum = index;
+        if (value > series.values[maximum]!) maximum = index;
+      }
+    }
+    flush();
+    return { series, points };
+  }),
+);
+
+function xLabel(value: number, precise = false) {
+  if (props.mode === "history") {
+    return chartTime(value, precise || xMax.value - xMin.value < 60000);
+  }
+  return `${number(value)}${precise ? (props.mode === "spectrum" ? " Hz" : " ms") : ""}`;
+}
+const activeIndex = computed(() => {
+  if (pointer.value === null || !hasData.value) return null;
+  const target =
+    xMin.value +
+    ((pointer.value - inset.value.left) / plotWidth.value) *
+      (xMax.value - xMin.value);
+  let low = 0;
+  let high = xValues.value.length - 1;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (xValues.value[mid]! < target) low = mid + 1;
+    else high = mid;
+  }
+  return low > 0 &&
+    target - xValues.value[low - 1]! < xValues.value[low]! - target
+    ? low - 1
+    : low;
+});
+const tooltipWidth = computed(() =>
+  Math.min(width.value - 8, 176 * textScale.value),
+);
+const tooltipLeft = computed(() =>
+  Math.max(
+    4,
+    Math.min(width.value - tooltipWidth.value - 4, (pointer.value ?? 0) + 14),
+  ),
+);
+const tooltipValues = computed(() =>
+  activeIndex.value === null
+    ? []
+    : visibleSeries.value.map((series) => ({
+        name: series.name,
+        value: series.values[activeIndex.value!],
+        color: colorFor(series),
+      })),
+);
+function colorFor(series: { name: string; color?: string }) {
+  return (
+    series.color ??
+    [
+      "var(--signal-1)",
+      "var(--signal-2)",
+      "var(--signal-3)",
+      "#b18bd3",
+      "#d982a0",
+    ][
+      Math.max(
+        0,
+        props.series.findIndex((item) => item.name === series.name),
+      ) % 5
+    ]!
+  );
+}
+function toggle(name: string) {
+  const next = new Set(hidden.value);
+  if (next.has(name)) next.delete(name);
+  else next.add(name);
+  hidden.value = next;
+}
+function onPointer(event: PointerEvent) {
+  const bounds = canvas.value?.getBoundingClientRect();
+  if (!bounds || !hasData.value) return;
+  pointer.value = Math.max(
+    inset.value.left,
+    Math.min(width.value - inset.value.right, event.clientX - bounds.left),
+  );
+}
+
+let resizeObserver: ResizeObserver | undefined;
+let themeObserver: MutationObserver | undefined;
+let intersectionObserver: IntersectionObserver | undefined;
+let inViewport = false;
+let frame = 0;
+let destroyed = false;
+function syncTypography() {
+  const root = document.documentElement;
+  const scale = Number.parseFloat(
+    getComputedStyle(root).getPropertyValue("--ui-text-scale"),
+  );
+  textScale.value = Number.isFinite(scale)
+    ? Math.max(1, Math.min(1.5, scale))
+    : 1;
+  boldText.value = root.dataset.textWeight === "bold";
+}
+function scheduleDraw() {
+  if (frame || destroyed || !inViewport || document.hidden) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    if (inViewport && !document.hidden) {
+      if (draw()) {
+        // Canvas pixels don't create DOM mutations. Notify after every actual
+        // paint, including clearing old data, so the optical cache sees the
+        // final pixels of data, pointer and typography updates. The glass
+        // adapter coalesces notifications from charts sharing the same frame.
+        canvas.value?.dispatchEvent(
+          new Event("edgesense:chart-painted", { bubbles: true }),
+        );
+      }
+    }
+  });
+}
+function releaseBitmap() {
+  // CSS controls layout size. Discard only the offscreen backing store so a
+  // trip through all 29 Retina charts does not keep every bitmap resident.
+  const element = canvas.value;
+  if (element && (element.width !== 1 || element.height !== 1)) {
+    element.width = 1;
+    element.height = 1;
+  }
+}
+function draw() {
+  const element = canvas.value;
+  const context = element?.getContext("2d");
+  if (!element || !context) return false;
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  const pixelWidth = Math.round(width.value * ratio);
+  const pixelHeight = Math.round(chartHeight.value * ratio);
+  if (element.width !== pixelWidth || element.height !== pixelHeight) {
+    element.width = pixelWidth;
+    element.height = pixelHeight;
+  }
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.clearRect(0, 0, width.value, chartHeight.value);
+  if (!hasData.value) return true;
+  const css = getComputedStyle(element);
+  const variable = (name: string, fallback: string) =>
+    css.getPropertyValue(name).trim() || fallback;
+  const resolveColor = (color: string) =>
+    color.replace(/var\((--[\w-]+)\)/g, (_, name: string) =>
+      variable(name, "#4b989a"),
+    );
+  const muted = variable("--muted", "#738594");
+  const line = variable("--line", "#dfe7eb");
+  context.font = `${boldText.value ? 650 : 400} ${11 * textScale.value}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  context.textBaseline = "middle";
+  context.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = inset.value.top + (i / 4) * plotHeight.value;
+    context.strokeStyle = line;
+    context.setLineDash([3, 5]);
+    context.beginPath();
+    context.moveTo(inset.value.left, y);
+    context.lineTo(width.value - inset.value.right, y);
+    context.stroke();
+    context.setLineDash([]);
+    context.fillStyle = muted;
+    context.textAlign = "right";
+    context.fillText(
+      number(
+        yDomain.value[1] - (i / 4) * (yDomain.value[1] - yDomain.value[0]),
+      ),
+      inset.value.left - 10 * textScale.value,
+      y,
+    );
+  }
+  const tickCount = width.value < 420 * textScale.value ? 2 : 4;
+  for (let i = 0; i <= tickCount; i++) {
+    const x = inset.value.left + (i / tickCount) * plotWidth.value;
+    context.fillStyle = muted;
+    context.textAlign = i === 0 ? "left" : i === tickCount ? "right" : "center";
+    context.fillText(
+      xLabel(xMin.value + (i / tickCount) * (xMax.value - xMin.value)),
+      x,
+      chartHeight.value - 15 * textScale.value,
+    );
+  }
+  context.textAlign = "left";
+  context.fillText(props.unit || "幅值", 8, 10 * textScale.value);
+  context.save();
+  context.beginPath();
+  context.rect(
+    inset.value.left,
+    inset.value.top - 1,
+    plotWidth.value,
+    plotHeight.value + 2,
+  );
+  context.clip();
+  for (const { series, points } of paths.value) {
+    context.strokeStyle = resolveColor(colorFor(series));
+    context.lineWidth = 1.65;
+    context.lineJoin = "round";
+    context.beginPath();
+    let drawing = false;
+    for (const point of points) {
+      if (!point) {
+        drawing = false;
+        continue;
+      }
+      if (drawing) context.lineTo(point[0], point[1]);
+      else context.moveTo(point[0], point[1]);
+      drawing = true;
+    }
+    context.stroke();
+  }
+  if (activeIndex.value !== null) {
+    const x = xAt(activeIndex.value);
+    context.setLineDash([4, 4]);
+    context.strokeStyle = muted;
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(x, inset.value.top);
+    context.lineTo(x, chartHeight.value - inset.value.bottom);
+    context.stroke();
+    context.setLineDash([]);
+    for (const series of visibleSeries.value) {
+      const value = series.values[activeIndex.value];
+      if (value === undefined || !Number.isFinite(value)) continue;
+      context.fillStyle = resolveColor(colorFor(series));
+      context.beginPath();
+      context.arc(x, yAt(value), 3, 0, Math.PI * 2);
+      context.fill();
+    }
+  }
+  context.restore();
+  return true;
+}
+
+watch(
+  [
+    () => props.series,
+    () => props.sampleRate,
+    () => props.timestamps,
+    () => props.frequencies,
+    () => props.mode,
+    () => props.unit,
+    chartHeight,
+    width,
+    hidden,
+    pointer,
+    textScale,
+    boldText,
+  ],
+  scheduleDraw,
+);
+// Telemetry is an immutable snapshot. Watching array identities avoids walking
+// every sample on every pointer move or clock update, including offscreen plots.
+const onVisibility = () => {
+  if (document.hidden) {
+    cancelAnimationFrame(frame);
+    frame = 0;
+  } else scheduleDraw();
+};
+onMounted(() => {
+  const element = canvas.value!;
+  releaseBitmap();
+  syncTypography();
+  width.value = Math.max(160, element.clientWidth);
+  resizeObserver = new ResizeObserver(([entry]) => {
+    width.value = Math.max(160, entry!.contentRect.width);
+    scheduleDraw();
+  });
+  resizeObserver.observe(element);
+  if (typeof IntersectionObserver === "undefined") inViewport = true;
+  else {
+    intersectionObserver = new IntersectionObserver(
+      ([entry]) => {
+        inViewport = entry?.isIntersecting ?? false;
+        if (inViewport) {
+          scheduleDraw();
+        } else {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pointer.value = null;
+          releaseBitmap();
+        }
+      },
+      { rootMargin: "120px 0px" },
+    );
+    intersectionObserver.observe(element);
+  }
+  document.addEventListener("visibilitychange", onVisibility);
+  themeObserver = new MutationObserver(() => {
+    syncTypography();
+    scheduleDraw();
+  });
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: [
+      "data-theme",
+      "data-color-theme",
+      "data-text-weight",
+      "data-text-contrast",
+      "style",
+    ],
+  });
+  scheduleDraw();
+});
+onBeforeUnmount(() => {
+  destroyed = true;
+  resizeObserver?.disconnect();
+  intersectionObserver?.disconnect();
+  themeObserver?.disconnect();
+  document.removeEventListener("visibilitychange", onVisibility);
+  cancelAnimationFrame(frame);
+});
+</script>
+
+<template>
+  <figure class="signal-chart" :aria-label="modeName">
+    <div class="signal-chart-key">
+      <div class="signal-chart-legends" aria-label="显示的曲线">
+        <button
+          v-for="series in props.series"
+          :key="series.name"
+          type="button"
+          class="signal-chart-legend"
+          :class="{ 'is-hidden': hidden.has(series.name) }"
+          :aria-pressed="!hidden.has(series.name)"
+          @click="toggle(series.name)"
+        >
+          <i :style="{ background: colorFor(series) }" />
+          <span>{{ series.name }}</span>
+        </button>
+      </div>
+      <span class="signal-axis-name">{{ axisName }}</span>
+    </div>
+    <div class="signal-chart-plot" :style="{ height: `${chartHeight}px` }">
+      <canvas
+        ref="canvas"
+        :style="{ height: `${chartHeight}px` }"
+        role="img"
+        :aria-label="`${modeName}，${hasData ? `${count} 个数据点，纵轴单位 ${unit || '幅值'}` : emptyMessage}`"
+        @pointermove="onPointer"
+        @pointerdown="onPointer"
+        @pointerleave="pointer = null"
+        @pointercancel="pointer = null"
+      />
+      <div v-if="!hasData" class="signal-chart-empty" role="status">
+        <svg
+          width="46"
+          height="30"
+          viewBox="0 0 46 30"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M1 16h10l5-12 9 23 6-17 4 6h10"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span>{{ emptyMessage }}</span>
+      </div>
+      <div
+        v-else-if="activeIndex !== null"
+        class="signal-chart-tooltip"
+        :style="{ left: `${tooltipLeft}px`, maxWidth: `${tooltipWidth}px` }"
+        aria-hidden="true"
+      >
+        <strong>{{ xLabel(xValues[activeIndex]!, true) }}</strong>
+        <div v-for="item in tooltipValues" :key="item.name">
+          <i :style="{ background: item.color }" /><span>{{ item.name }}</span
+          ><b>{{ number(item.value!) }} {{ unit }}</b>
+        </div>
+      </div>
+    </div>
+    <figcaption class="signal-chart-caption">
+      {{
+        hasData
+          ? `${count.toLocaleString()} 点${mode === "waveform" ? ` · ${number(sampleRate!)} Hz 采样` : ""} · 轻触图表查看数值`
+          : "收到有效数据后显示曲线"
+      }}
+    </figcaption>
+  </figure>
+</template>
+
+<style scoped>
+.signal-chart {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+}
+.signal-chart-key {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  margin-bottom: 5px;
+}
+.signal-chart-legends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+}
+.signal-chart-legend {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 5px 3px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: calc(12px * var(--ui-text-scale, 1));
+  cursor: pointer;
+  border-radius: 8px;
+}
+.signal-chart-legend i,
+.signal-chart-tooltip i {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.signal-chart-legend.is-hidden {
+  opacity: 0.38;
+  text-decoration: line-through;
+}
+.signal-chart-legend:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+.signal-axis-name {
+  color: var(--muted);
+  font-size: calc(11px * var(--ui-text-scale, 1));
+  white-space: nowrap;
+}
+.signal-chart-plot {
+  position: relative;
+  min-width: 0;
+}
+canvas {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  touch-action: pan-y;
+}
+.signal-chart-empty {
+  position: absolute;
+  inset: 0 0 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 13px;
+  border: 1px dashed var(--line);
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--surface-soft) 40%, transparent);
+  color: var(--muted);
+  font-size: calc(13px * var(--ui-text-scale, 1));
+  text-align: center;
+  padding: 18px;
+}
+.signal-chart-empty svg {
+  color: var(--green);
+  opacity: 0.65;
+}
+.signal-chart-tooltip {
+  position: absolute;
+  top: 25px;
+  z-index: 2;
+  max-width: 176px;
+  min-width: 142px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface-solid);
+  box-shadow: 0 6px 22px #142c4114;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.signal-chart-tooltip strong {
+  display: block;
+  font-size: calc(12px * var(--ui-text-scale, 1));
+  font-weight: 600;
+  margin-bottom: 9px;
+}
+.signal-chart-tooltip > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
+}
+.signal-chart-tooltip b {
+  margin-left: auto;
+  padding-left: 8px;
+  font-weight: 550;
+}
+.signal-chart-caption {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: calc(11px * var(--ui-text-scale, 1));
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+@media (max-width: 480px) {
+  .signal-chart-key {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0;
+  }
+  .signal-axis-name {
+    margin-bottom: 8px;
+  }
+  .signal-chart-caption {
+    font-size: calc(10px * var(--ui-text-scale, 1));
+  }
+}
+</style>

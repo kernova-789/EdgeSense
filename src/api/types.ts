@@ -7,10 +7,50 @@ import type {
   SensorConfig,
   Snapshot,
 } from "../domain";
+import type {
+  IioOperation,
+  IioWriteRequest,
+  SensorTelemetry,
+} from "../telemetry/types";
+
+import type {
+  DeviceIdentity,
+  SupportSubmission,
+  SupportTicket,
+} from "../support/types";
 
 /** Transport contract. C++ service integration is documented in docs/API.md. */
 export interface EdgeApi {
   snapshot(): Promise<Snapshot>;
+  deviceIdentity(signal?: AbortSignal): Promise<DeviceIdentity>;
+  currentSupport(
+    deviceId: string,
+    signal?: AbortSignal,
+  ): Promise<SupportTicket | null>;
+  decideRemote(
+    id: string,
+    deviceId: string,
+    sessionId: string,
+    decision: "allow" | "decline",
+  ): Promise<SupportTicket>;
+  stopSupport(id: string, deviceId: string): Promise<SupportTicket>;
+  submitSupport(input: SupportSubmission): Promise<SupportTicket>;
+  supportTicket(
+    id: string,
+    deviceId: string,
+    signal?: AbortSignal,
+  ): Promise<SupportTicket>;
+  telemetry(sensorId: string, signal?: AbortSignal): Promise<SensorTelemetry>;
+  writeIio(
+    sensorId: string,
+    request: IioWriteRequest,
+    signal?: AbortSignal,
+  ): Promise<IioOperation>;
+  iioOperation(
+    sensorId: string,
+    operationId: string,
+    signal?: AbortSignal,
+  ): Promise<IioOperation>;
   saveSensor(config: SensorConfig): Promise<Snapshot>;
   testConnection(
     config: SensorConfig,
