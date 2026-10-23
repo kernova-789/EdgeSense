@@ -21,9 +21,12 @@ export function resolveGlassPixelRatio(
 }
 
 export function glassPixelRatio() {
+  // This runs at eleven hot call sites in LiquidGL, often more than once per
+  // frame. clientWidth/clientHeight can flush pending layout after scrolling;
+  // the window's layout viewport is enough for the fixed optical canvas.
   return resolveGlassPixelRatio(
-    document.documentElement.clientWidth || innerWidth,
-    Math.max(document.documentElement.clientHeight, innerHeight),
+    innerWidth,
+    innerHeight,
     window.devicePixelRatio || 1,
   );
 }

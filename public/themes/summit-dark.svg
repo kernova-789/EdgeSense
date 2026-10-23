@@ -1,0 +1,63 @@
+<!-- Original EdgeSense artwork: layered ridgelines and a summit route, dusk edition. -->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="1600"
+  height="1100"
+  viewBox="0 0 1600 1100"
+  fill="none"
+>
+  <defs>
+    <linearGradient id="sky" x2="900" y2="1100" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#263234" />
+      <stop offset="1" stop-color="#152229" />
+    </linearGradient>
+    <linearGradient
+      id="rock"
+      x1="1200"
+      y1="220"
+      x2="800"
+      y2="1100"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop stop-color="#9bb699" stop-opacity=".2" />
+      <stop offset="1" stop-color="#52726a" stop-opacity=".38" />
+    </linearGradient>
+  </defs>
+  <path d="M0 0h1600v1100H0Z" fill="url(#sky)" />
+  <circle cx="1283" cy="206" r="183" fill="#cca169" opacity=".15" />
+  <path
+    d="M-130 1020 270 350 520 678 1020 67 1390 557 1700 270V1150H-130Z"
+    fill="url(#rock)"
+  />
+  <path
+    d="m748 400 272-333 255 338-175-84-78 45-71-75-203 109Z"
+    fill="#d3e2d4"
+    opacity=".19"
+  />
+  <path
+    d="M-70 1120 354 666 565 865 932 425 1402 904 1700 633V1150H-70Z"
+    fill="#567b6f"
+    opacity=".35"
+  />
+  <path
+    d="M-80 1190 278 928 555 1063 970 732 1270 1052 1690 845V1200H-80Z"
+    fill="#0e2025"
+    opacity=".38"
+  />
+  <g stroke="#a3c7b1" stroke-width="1.3" opacity=".15">
+    <path d="m-60 1050 389-398 228 204 372-459 491 503 250-280" />
+    <path d="m-60 1078 389-398 228 204 372-459 491 503 250-280" />
+    <path d="m-60 1106 389-398 228 204 372-459 491 503 250-280" />
+  </g>
+  <path
+    d="m650 1180 91-200 151-40 77-208-70-151 82-187 39-327"
+    stroke="#e5bc82"
+    stroke-width="2"
+    stroke-dasharray="4 12"
+    opacity=".4"
+  />
+  <g stroke="#aac7b9" opacity=".24">
+    <path d="M1020 67V35m0 0 34 11-34 10M89 217h183m-120 17h78M1330 81h182" />
+    <circle cx="969" cy="732" r="10" />
+  </g>
+</svg>

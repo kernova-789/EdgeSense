@@ -4,9 +4,13 @@ import { motionPreference } from "./preferences";
 interface MotionOptions {
   route: () => string;
   ready: () => boolean;
+  section?: () => string;
 }
 
 type MotionKind =
+  | "panel"
+  | "content"
+  | "reveal"
   | "surface"
   | "selection"
   | "press"
@@ -20,6 +24,9 @@ interface RunningMotion {
 }
 
 const durations: Record<MotionKind, number> = {
+  panel: 260,
+  content: 220,
+  reveal: 260,
   surface: 360,
   selection: 240,
   press: 180,
@@ -42,6 +49,11 @@ export function useMotion(options: MotionOptions) {
   let pageFrame = 0;
   let pageVersion = 0;
   let pageScheduled = false;
+  let selectionFrame = 0;
+  let selectionVersion = 0;
+  let revealObserver: IntersectionObserver | undefined;
+  const pendingReveals = new Set<HTMLElement>();
+  const seenReveals = new WeakSet<HTMLElement>();
 
   function reduced() {
     return (
@@ -66,6 +78,12 @@ export function useMotion(options: MotionOptions) {
 
   function animate(element: HTMLElement, kind: MotionKind, delay = 0) {
     if (reduced() || !visible(element) || running.has(element)) return;
+    if (
+      ["surface", "panel", "dialog", "reveal"].includes(kind) &&
+      document.activeElement?.matches("input, select, textarea") &&
+      element.contains(document.activeElement)
+    )
+      return;
     const className = `edge-motion-${kind}`;
     const animationName =
       kind === "press" ? "edge-press-settle" : `edge-${kind}-in`;
@@ -154,11 +172,59 @@ export function useMotion(options: MotionOptions) {
     }
   }
 
+  function revealLocal(
+    element: HTMLElement,
+    kind: "reveal" | "content" = "reveal",
+    delay = 0,
+  ) {
+    if (!element.isConnected || reduced() || pageScheduled) return;
+    // A local cue must not compound an enclosing page/dialog entrance or turn
+    // a long form / multi-canvas panel into a large animated texture.
+    for (
+      let parent = element.parentElement;
+      parent;
+      parent = parent.parentElement
+    )
+      if (running.has(parent)) return;
+    const box = element.getBoundingClientRect();
+    if (
+      box.height > Math.min(320, innerHeight * 0.65) ||
+      box.width * box.height > innerWidth * innerHeight * 0.45
+    )
+      return;
+    animate(element, kind, delay);
+  }
+
+  function registerReveal(element: HTMLElement) {
+    if (seenReveals.has(element) || !element.isConnected) return;
+    seenReveals.add(element);
+    if (!revealObserver) {
+      revealLocal(element);
+      return;
+    }
+    pendingReveals.add(element);
+    revealObserver.observe(element);
+  }
+
+  function releaseRemoved(root: HTMLElement) {
+    for (const element of pendingReveals)
+      if (root === element || root.contains(element)) {
+        revealObserver?.unobserve(element);
+        pendingReveals.delete(element);
+        seenReveals.delete(element);
+      }
+    for (const [element, motion] of running)
+      if (root === element || root.contains(element)) motion.clear();
+  }
+
   function stopPendingPage() {
     pageVersion++;
     cancelAnimationFrame(pageFrame);
     pageFrame = 0;
     pageScheduled = false;
+    selectionVersion++;
+    cancelAnimationFrame(selectionFrame);
+    selectionFrame = 0;
   }
 
   function topLevelSurfaces(root: ParentNode) {
@@ -168,6 +234,7 @@ export function useMotion(options: MotionOptions) {
       (element) =>
         !element.parentElement?.closest(".glass, .overview-summary") &&
         !element.closest("dialog") &&
+        !element.closest("[data-motion-local]") &&
         visible(element),
     );
   }
@@ -175,6 +242,8 @@ export function useMotion(options: MotionOptions) {
   async function enterPage() {
     stopPendingPage();
     cancel("surface");
+    cancel("content");
+    cancel("reveal");
     if (reduced() || !options.ready()) return;
     pageScheduled = true;
     const version = pageVersion;
@@ -203,8 +272,8 @@ export function useMotion(options: MotionOptions) {
   }
 
   function observeChanges(records: MutationRecord[]) {
-    if (reduced()) return;
     const newElements = new Set<HTMLElement>();
+    let localCount = 0;
     for (const record of records) {
       if (
         record.type === "attributes" &&
@@ -217,24 +286,45 @@ export function useMotion(options: MotionOptions) {
         )
           animate(element, "dialog");
         if (
+          record.attributeName === "open" &&
+          element.matches("details[open][data-motion-details]")
+        ) {
+          const selector = element.dataset.motionDetails!;
+          let count = 0;
+          for (const child of element.querySelectorAll<HTMLElement>(selector)) {
+            if (!visible(child)) continue;
+            revealLocal(child, "reveal", count * 24);
+            if (++count === 3) break;
+          }
+        }
+        if (
+          record.attributeName === "data-motion-key" &&
+          record.oldValue !== element.dataset.motionKey &&
+          localCount++ < 6
+        )
+          revealLocal(element, "content");
+        if (
           record.attributeName === "class" &&
           element.matches(".status-pill") &&
           statusTone(record.oldValue) !== statusTone(element.className)
         )
           animate(element, "pill");
       }
+      for (const node of record.removedNodes)
+        if (node instanceof HTMLElement) releaseRemoved(node);
       for (const node of record.addedNodes) {
         if (!(node instanceof HTMLElement)) continue;
         newElements.add(node);
         node
           .querySelectorAll<HTMLElement>(
-            ".toast, dialog.modal[open], .status-pill, .glass, .overview-summary",
+            ".toast, dialog.modal[open], .status-pill, .glass, .overview-summary, .notice, [data-motion-enter], [data-motion-reveal]",
           )
           .forEach((element) => newElements.add(element));
       }
     }
     let surfaceIndex = 0;
     for (const element of newElements) {
+      if (element.matches("[data-motion-reveal]")) registerReveal(element);
       if (element.matches(".toast")) animate(element, "toast");
       else if (element.matches("dialog.modal[open]"))
         animate(element, "dialog");
@@ -243,11 +333,84 @@ export function useMotion(options: MotionOptions) {
         !pageScheduled &&
         options.ready() &&
         element.matches(".glass, .overview-summary") &&
+        !element.closest("[data-motion-local]") &&
+        !element.closest("#sensor-detail-panel") &&
         element.closest("#workspace-content") &&
         !element.parentElement?.closest(".glass, .overview-summary")
       )
         animate(element, "surface", Math.min(100, surfaceIndex++ * 22));
+      else if (
+        element.matches(".notice, [data-motion-enter]") &&
+        localCount++ < 6
+      )
+        revealLocal(element);
     }
+  }
+
+  async function revealSelection(root: HTMLElement) {
+    const selector = root.dataset.selectionReveal;
+    if (!selector) return;
+    const version = ++selectionVersion;
+    cancelAnimationFrame(selectionFrame);
+    cancel("content");
+    await nextTick();
+    if (version !== selectionVersion || !root.isConnected || reduced()) return;
+    selectionFrame = requestAnimationFrame(() => {
+      selectionFrame = 0;
+      if (version !== selectionVersion || !root.isConnected || reduced())
+        return;
+      let count = 0;
+      for (const element of document.querySelectorAll<HTMLElement>(selector)) {
+        if (!visible(element)) continue;
+        const box = element.getBoundingClientRect();
+        // Fade two small content regions, never a long results list or a
+        // multi-canvas telemetry panel. The new data is already interactive.
+        if (
+          box.height > Math.min(360, innerHeight * 0.65) ||
+          box.width * box.height > innerWidth * innerHeight * 0.5
+        )
+          continue;
+        animate(element, "content");
+        if (++count === 2) break;
+      }
+    });
+  }
+
+  function onSelectionChange(event: Event) {
+    if (event.target instanceof HTMLElement && !reduced())
+      void revealSelection(event.target);
+  }
+
+  function onControlFocus(event: FocusEvent) {
+    if (
+      !(event.target instanceof Element) ||
+      !event.target.matches("input, select, textarea")
+    )
+      return;
+    // Finish decorative entrance before positioning a popup or editing a
+    // field. Delayed page motion must not move a control under the user's hand.
+    for (const [element, motion] of running)
+      if (
+        ["surface", "panel", "dialog", "reveal"].includes(motion.kind) &&
+        element.contains(event.target)
+      )
+        motion.clear();
+  }
+
+  function onControlChange(event: Event) {
+    // Range input can fire on every pointer pixel. Feedback runs only on the
+    // committed change, and only on its small numeric readout.
+    if (
+      !(event.target instanceof HTMLInputElement) ||
+      event.target.type !== "range"
+    )
+      return;
+    const output = event.target
+      .closest(
+        ".glass-slider-control, .reading-size-control, .background-range",
+      )
+      ?.querySelector<HTMLElement>("output");
+    if (output) revealLocal(output, "content");
   }
 
   function onClick(event: MouseEvent) {
@@ -266,6 +429,7 @@ export function useMotion(options: MotionOptions) {
     const chromeIcon = control.closest(".sidebar, .topbar")
       ? control.querySelector<HTMLElement>("svg")
       : null;
+    if (control.closest("[data-selection-rail]")) return;
     if (chromeIcon) return; // CSS handles icon feedback in the fixed chrome.
     const selection = control.closest(
       ".segmented, .settings-tabs, .theme-options, .color-theme-card, .appearance-modes, .appearance-motion-options, .material-options, .glass-presets, [role='tablist']",
@@ -297,6 +461,40 @@ export function useMotion(options: MotionOptions) {
   watch([options.route, options.ready], () => void enterPage(), {
     flush: "post",
   });
+  if (options.section)
+    watch(
+      options.section,
+      async () => {
+        cancel("panel");
+        await nextTick();
+        const panel = document.getElementById("sensor-detail-panel");
+        if (!panel) return;
+        // A feature panel can contain 29 canvases and be thousands of pixels
+        // tall. Animate two small visible surfaces, never that entire layer.
+        const targets: HTMLElement[] = [];
+        for (const element of panel.querySelectorAll<HTMLElement>(
+          ".section-heading, .signal-panel, .feature-trend-card, .config-section",
+        )) {
+          if (
+            targets.some((parent) => parent.contains(element)) ||
+            !visible(element)
+          )
+            continue;
+          const box = element.getBoundingClientRect();
+          if (
+            box.height > window.innerHeight ||
+            box.width * box.height > window.innerWidth * window.innerHeight
+          )
+            continue;
+          targets.push(element);
+          if (targets.length === 2) break;
+        }
+        targets.forEach((element, index) =>
+          animate(element, "panel", index * 30),
+        );
+      },
+      { flush: "post" },
+    );
   watch(motionPreference, onPreferenceChange, { flush: "post" });
 
   onMounted(() => {
@@ -304,12 +502,31 @@ export function useMotion(options: MotionOptions) {
     query = matchMedia("(prefers-reduced-motion: reduce)");
     query.addEventListener("change", onPreferenceChange);
     onPreferenceChange();
+    if (typeof IntersectionObserver !== "undefined")
+      revealObserver = new IntersectionObserver(
+        (entries) => {
+          let count = 0;
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const element = entry.target as HTMLElement;
+            revealObserver?.unobserve(element);
+            pendingReveals.delete(element);
+            // A first visible heading can arrive with its enclosing page card;
+            // six short cues per batch is enough even in dense settings pages.
+            if (count < 6) revealLocal(element, "reveal", count++ * 24);
+          }
+        },
+        { threshold: 0.15 },
+      );
+    document
+      .querySelectorAll<HTMLElement>("[data-motion-reveal]")
+      .forEach(registerReveal);
     bodyObserver = new MutationObserver(observeChanges);
     bodyObserver.observe(document.body, {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["open", "class"],
+      attributeFilter: ["open", "class", "data-motion-key"],
       attributeOldValue: true,
     });
     preferenceObserver = new MutationObserver(onPreferenceChange);
@@ -318,6 +535,9 @@ export function useMotion(options: MotionOptions) {
       attributeFilter: ["data-motion"],
     });
     document.addEventListener("click", onClick, { passive: true });
+    document.addEventListener("focusin", onControlFocus);
+    document.addEventListener("change", onControlChange);
+    document.addEventListener("edgesense:selection-change", onSelectionChange);
     document.addEventListener("visibilitychange", onVisibility);
     onVisibility();
     void enterPage();
@@ -327,10 +547,18 @@ export function useMotion(options: MotionOptions) {
     mounted = false;
     stopPendingPage();
     bodyObserver?.disconnect();
+    revealObserver?.disconnect();
+    pendingReveals.clear();
     preferenceObserver?.disconnect();
     cancel();
     query?.removeEventListener("change", onPreferenceChange);
     document.removeEventListener("click", onClick);
+    document.removeEventListener("focusin", onControlFocus);
+    document.removeEventListener("change", onControlChange);
+    document.removeEventListener(
+      "edgesense:selection-change",
+      onSelectionChange,
+    );
     document.removeEventListener("visibilitychange", onVisibility);
     delete document.documentElement.dataset.motionPaused;
   });

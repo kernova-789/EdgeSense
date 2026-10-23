@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from "vue";
+import { vSelectionRail } from "../appearance/selectionRail";
 import {
   Check,
   ChevronRight,
@@ -85,7 +86,13 @@ function formatted(d: IioDefinition) {
         </p>
       </div>
     </div>
-    <div class="iio-category-tabs" role="tablist" aria-label="IIO 配置分类">
+    <div
+      class="iio-category-tabs"
+      role="tablist"
+      aria-label="IIO 配置分类"
+      v-selection-rail="{ value: category, selector: 'button.selected' }"
+      data-selection-reveal="#iio-tab-panel .iio-attribute-description"
+    >
       <button
         v-for="item in categories"
         :id="`iio-tab-${item.id}`"
@@ -121,7 +128,7 @@ function formatted(d: IioDefinition) {
         class="iio-attribute-row"
         :data-iio-key="d.key"
       >
-        <div class="iio-attribute-description">
+        <div class="iio-attribute-description" data-motion-reveal>
           <div>
             <strong>{{ d.label }}</strong
             ><span class="tiny-tag">{{

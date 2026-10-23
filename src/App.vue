@@ -23,12 +23,19 @@ import { ref } from "vue";
 import { initialize, isMock, setTheme, store } from "./store";
 import Modal from "./components/Modal.vue";
 import SupportRequestDialog from "./components/SupportRequestDialog.vue";
+import CompanyMark from "./components/CompanyMark.vue";
+import { company } from "./company";
 import { useLiquidGlass } from "./liquid-glass/useLiquidGlass";
 import { colorTheme } from "./appearance/preferences";
 import { themeWallpaper } from "./appearance/themes";
 import { useMotion } from "./appearance/useMotion";
+import { useAnimatedSelect } from "./appearance/useAnimatedSelect";
 import { backgroundActive, useBackgroundCanvas } from "./appearance/background";
+import { vSelectionRail } from "./appearance/selectionRail";
+import { iconUrl, resetInvalidIcon } from "./appearance/icons";
+import { navigationError, retryNavigation } from "./navigation";
 const route = useRoute();
+useAnimatedSelect(() => route.fullPath);
 const wallpaperCanvas = ref<HTMLCanvasElement | null>(null);
 const { fit: backgroundFit, revision: backgroundRevision } =
   useBackgroundCanvas(
@@ -43,7 +50,11 @@ useLiquidGlass({
   background: () => backgroundRevision.value,
   ready: () => Boolean(store.data),
 });
-useMotion({ route: () => route.path, ready: () => Boolean(store.data) });
+useMotion({
+  route: () => route.path,
+  ready: () => Boolean(store.data) || route.path === "/company",
+  section: () => String(route.query.tab || ""),
+});
 const lightWallpaper = computed(() =>
   themeWallpaper(colorTheme.value, "light"),
 );
@@ -110,9 +121,14 @@ onMounted(initialize);
       data-liquid-glass
       data-liquid-kind="navigation"
     >
-      <div class="sidebar-content" data-liquid-content>
+      <div
+        class="sidebar-content"
+        data-liquid-content
+        v-selection-rail="{ value: route.path, selector: '.nav-link.active' }"
+      >
         <RouterLink to="/" class="brand" aria-label="EdgeSense 首页"
-          ><span class="brand-mark"><Activity :size="24" /></span
+          ><span class="brand-mark brand-mark-image"
+            ><img :src="iconUrl" alt="" @error="resetInvalidIcon" /></span
           ><span
             >Edge<span class="brand-light">Sense</span
             ><small>边缘智能监测</small></span
@@ -223,21 +239,34 @@ onMounted(initialize);
               class="icon-button notification"
               aria-label="查看告警"
               ><Bell :size="19" /><i v-if="unread" /></RouterLink
-            ><span class="avatar">ES</span>
+            ><RouterLink
+              to="/company"
+              class="icon-button company-entry"
+              aria-label="公司介绍"
+              :title="`${company.shortName} · 公司介绍`"
+              ><CompanyMark
+            /></RouterLink>
           </div>
         </div>
       </header>
+      <div
+        v-if="navigationError"
+        class="route-load-error"
+        role="alert"
+        data-liquid-ignore
+      >
+        <span>“{{ navigationError.title }}”加载失败，请检查连接后重试。</span>
+        <button class="button secondary" @click="retryNavigation">
+          <RefreshCw :size="16" />重新加载此页面
+        </button>
+      </div>
       <main
         id="workspace-content"
         :class="{ 'sensor-detail-page': route.path.startsWith('/sensors/') }"
         :data-glass-theme="store.theme"
         :data-glass-palette="colorTheme"
-        :data-liquid-compositor="
-          route.path.startsWith('/sensors/') ? '' : undefined
-        "
-        :data-liquid-ignore="
-          route.path.startsWith('/sensors/') ? '' : undefined
-        "
+        data-liquid-compositor
+        data-liquid-ignore
       >
         <div class="page-heading">
           <div>
@@ -265,7 +294,8 @@ onMounted(initialize);
             }).format(new Date())
           }}</span>
         </div>
-        <div v-if="store.loading" class="empty-state glass">
+        <RouterView v-if="route.path === '/company'" />
+        <div v-else-if="store.loading" class="empty-state glass">
           <RefreshCw class="spin" :size="28" />
           <h3>正在连接工作空间</h3>
           <p>加载设备与监测配置…</p>

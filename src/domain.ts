@@ -1,4 +1,5 @@
 import { BAUD_RATES } from "./telemetry/iio";
+import type { DiagnosticReport, FaultType } from "./diagnostics/types";
 
 export type AcquisitionMode = "raw" | "feature" | "alternating";
 export type Route = "raw" | "feature";
@@ -97,6 +98,8 @@ export interface Snapshot {
   capabilities: SensorCapability[];
   updatedAt: string;
   jointAvailable: boolean;
+  diagnosticReports?: DiagnosticReport[];
+  faultTypes?: FaultType[];
 }
 export interface SensorCapability {
   id: string;
@@ -214,10 +217,12 @@ export function sensorHealth(
   if (!transportHealthy || !s.enabled || !s.online || !s.monitoring)
     return "unknown";
   const active = routes(s.mode);
-  const fresh = (r: Route) =>
-    isModelCompatible(s, r) &&
-    !!s[`${r}At`] &&
-    now - new Date(s[`${r}At`]).getTime() < 15000;
+  const fresh = (r: Route) => {
+    const age = now - new Date(s[`${r}At`]).getTime();
+    return (
+      isModelCompatible(s, r) && !!s[`${r}At`] && age >= -3000 && age < 15000
+    );
+  };
   if (active.some((r) => fresh(r) && s[`${r}Result`] === "warning"))
     return "warning";
   if (active.every((r) => fresh(r) && s[`${r}Result`] === "normal"))

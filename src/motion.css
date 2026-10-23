@@ -8,6 +8,31 @@
   animation: edge-surface-in 360ms var(--motion-ease)
     var(--edge-motion-delay, 0ms) both;
 }
+.edge-motion-content {
+  animation: edge-content-in 220ms ease-out both;
+}
+.edge-motion-reveal {
+  animation: edge-reveal-in 260ms var(--motion-ease)
+    var(--edge-motion-delay, 0ms) both;
+}
+@keyframes edge-reveal-in {
+  from {
+    opacity: calc(var(--edge-motion-base-opacity, 1) * 0.55);
+    transform: translateY(6px) var(--edge-motion-base-transform);
+  }
+  to {
+    opacity: var(--edge-motion-base-opacity, 1);
+    transform: var(--edge-motion-base-transform);
+  }
+}
+@keyframes edge-content-in {
+  from {
+    opacity: calc(var(--edge-motion-base-opacity, 1) * 0.45);
+  }
+  to {
+    opacity: var(--edge-motion-base-opacity, 1);
+  }
+}
 .edge-motion-selection {
   animation: edge-selection-in 240ms var(--motion-spring)
     var(--edge-motion-delay, 0ms) both;
@@ -159,6 +184,26 @@ input.switch::before {
 .progress-track > span {
   transition: width 650ms var(--motion-ease);
 }
+.option-check,
+.theme-selection > svg,
+.preset-check {
+  animation: edge-check-in 220ms var(--motion-ease);
+}
+@keyframes edge-check-in {
+  from {
+    opacity: 0;
+    scale: 0.7;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+.alarm-results {
+  display: flow-root;
+  min-height: 320px;
+  overflow-anchor: none;
+}
 /* The observer supplies the new toast's motion; replace the earlier animation. */
 .toast:not(.edge-motion-toast) {
   animation: none;
@@ -197,6 +242,219 @@ html:not([data-motion="reduced"]):not([data-motion-paused="true"])
     box-shadow:
       inset 0 1px 0 #ffffff42,
       0 7px 16px color-mix(in srgb, var(--green) 22%, transparent);
+  }
+}
+
+/* Small symbols carry the extra motion; cards, charts and glass lenses keep
+   their layout. These cues run once per selection, never per telemetry tick. */
+.learning-mode,
+.mode-option,
+.icon-preset,
+.fault-type-card,
+.diagnosis-finding,
+.glass-tint-options label,
+.reading-step,
+.checkbox-list > label,
+.signal-chart-legend {
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease;
+}
+.learning-mode .radio-indicator,
+.mode-option .radio-indicator,
+.theme-selection,
+.glass-tint-options .tint-dot {
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+:is(.learning-mode, .mode-option) .radio-indicator > svg,
+.mode-option > i > svg,
+.icon-preset-check {
+  animation: edge-check-in 220ms var(--motion-spring);
+}
+:is(
+    .option-check,
+    .preset-check,
+    .icon-preset-check,
+    .radio-indicator > svg,
+    .mode-option > i > svg
+  )
+  path {
+  stroke-dasharray: 32;
+  animation: edge-check-draw 260ms var(--motion-ease);
+}
+@keyframes edge-check-draw {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.learning-mode.selected .card-top > svg,
+.mode-option.selected > svg,
+.machine-select-card.selected .machine-icon > svg,
+.fault-type-card.selected .fault-type-icon,
+.icon-preset[aria-pressed="true"] > img,
+.glass-presets button.selected .preset-gem,
+.appearance-modes button.selected > svg:first-child {
+  animation: edge-symbol-in 320ms var(--motion-spring);
+}
+@keyframes edge-symbol-in {
+  0% {
+    scale: 0.82;
+    rotate: -9deg;
+  }
+  65% {
+    scale: 1.06;
+    rotate: 2deg;
+  }
+  100% {
+    scale: 1;
+    rotate: 0deg;
+  }
+}
+.color-theme-card.selected .scene-orb {
+  animation: edge-orb-in 360ms var(--motion-spring);
+}
+@keyframes edge-orb-in {
+  from {
+    scale: 0.85;
+    translate: 0 5px;
+  }
+  to {
+    scale: 1;
+    translate: 0 0;
+  }
+}
+.learning-stages > span {
+  position: relative;
+  border-radius: 7px;
+  padding: 3px 7px;
+}
+.learning-stages {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.learning-stages > span.active {
+  color: var(--green);
+  background: var(--green-soft);
+  animation: edge-stage-in 300ms var(--motion-ease);
+}
+@keyframes edge-stage-in {
+  from {
+    opacity: 0.4;
+    translate: 0 3px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+.job-icon {
+  transition:
+    background-color 240ms ease,
+    color 240ms ease;
+}
+.job-card[data-job-state="completed"] .job-icon {
+  background: var(--green-soft);
+  color: var(--green);
+}
+.signal-chart-legend i {
+  transition:
+    opacity 180ms ease,
+    scale 180ms var(--motion-spring);
+}
+.signal-chart-legend.is-hidden i {
+  opacity: 0.3;
+  scale: 0.75;
+}
+.signal-chart-tooltip {
+  animation: edge-tooltip-in 120ms ease-out;
+}
+@keyframes edge-tooltip-in {
+  from {
+    opacity: 0;
+    translate: 0 3px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+.signal-chart-legend:focus-visible,
+.icon-preset:focus-visible,
+.fault-type-card:focus-visible,
+.diagnosis-finding:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+.sensor-hub-footer svg,
+.machine-card .machine-card-bottom svg,
+.point-row > svg:last-child,
+.diagnosis-finding > svg:last-child,
+.color-theme-card .scene-orb,
+.icon-preset > img {
+  transition:
+    translate 200ms var(--motion-ease),
+    scale 200ms var(--motion-spring),
+    rotate 200ms var(--motion-ease);
+}
+.checkbox-list > label:has(input:checked) {
+  background-color: var(--green-soft);
+  border-color: color-mix(in srgb, var(--green) 45%, var(--line));
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    input[type="range"]::-webkit-slider-thumb {
+    transition: scale 160ms var(--motion-spring);
+  }
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    input[type="range"]:active::-webkit-slider-thumb {
+    scale: 1.12;
+  }
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    input[type="range"]::-moz-range-thumb {
+    transition: scale 160ms var(--motion-spring);
+  }
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    input[type="range"]:active::-moz-range-thumb {
+    scale: 1.12;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    :is(.sensor-hub-card, .machine-card):hover
+    :is(.sensor-hub-footer, .machine-card-bottom)
+    svg,
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    .point-row:hover
+    > svg:last-child,
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    .diagnosis-finding:hover
+    > svg:last-child {
+    translate: 2px -2px;
+  }
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    .color-theme-card:hover
+    .scene-orb {
+    translate: 0 -4px;
+  }
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    .icon-preset:hover
+    > img {
+    scale: 1.09;
+    rotate: -3deg;
+  }
+  .sensor-hub-card:hover,
+  .point-row:hover,
+  .diagnosis-finding:hover,
+  .reading-step:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--green) 55%, var(--line));
   }
 }
 
@@ -276,5 +534,19 @@ html[data-motion-paused="true"]
     scale: none !important;
     translate: none !important;
     rotate: none !important;
+  }
+}
+
+.edge-motion-panel {
+  animation: edge-panel-in 260ms var(--motion-ease) both;
+}
+@keyframes edge-panel-in {
+  from {
+    opacity: 0.6;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }

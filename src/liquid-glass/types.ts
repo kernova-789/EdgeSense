@@ -11,6 +11,16 @@ export interface LiquidGLRenderer {
   /** Conservative refraction/magnification/fluid sampling bounds from v3.0.0. */
   _videoSampleAreas?: LiquidSampleArea[];
   _prepareContentLayers(): void;
+  lenses?: LiquidGLLens[];
+  _needsFrame?(lower: LiquidGLRenderer[]): boolean;
+  _fluidPointer?: {
+    active: boolean;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    time: number;
+  } | null;
   captureSnapshot(): Promise<boolean | undefined>;
   render(): void;
 }
@@ -34,6 +44,7 @@ export interface LiquidContentLayer {
 export interface LiquidGLLens {
   el: HTMLElement;
   renderer: LiquidGLRenderer | null;
+  rectPx?: LiquidSampleArea | null;
   options: Pick<
     LiquidGLOptions,
     | "refraction"

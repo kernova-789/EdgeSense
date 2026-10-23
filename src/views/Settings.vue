@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSelectionRail } from "../appearance/selectionRail";
 import { computed, ref } from "vue";
 import { useRoute } from "vue-router";
 import {
@@ -19,6 +20,7 @@ import GlassSettings from "../components/GlassSettings.vue";
 import AppearanceSettings from "../components/AppearanceSettings.vue";
 import ReadabilitySettings from "../components/ReadabilitySettings.vue";
 import BackgroundSettings from "../components/BackgroundSettings.vue";
+import IconSettings from "../components/IconSettings.vue";
 const route = useRoute();
 const tab = ref(String(route.query.tab || "alarms"));
 const filter = ref("all");
@@ -46,7 +48,11 @@ async function resetData() {
 }
 </script>
 <template>
-  <div class="settings-tabs">
+  <div
+    class="settings-tabs"
+    v-selection-rail="{ value: tab, selector: 'button.active' }"
+    data-selection-reveal=".alarm-results .section-heading, .table-wrap th, .readability-heading"
+  >
     <button :class="{ active: tab === 'alarms' }" @click="tab = 'alarms'">
       <Bell :size="17" />告警记录 <span>{{ data.alarms.length }}</span></button
     ><button
@@ -60,7 +66,13 @@ async function resetData() {
   </div>
   <template v-if="tab === 'alarms'"
     ><div class="page-toolbar">
-      <div class="segmented">
+      <div
+        class="segmented"
+        role="group"
+        aria-label="告警状态筛选"
+        v-selection-rail="{ value: filter, selector: 'button.selected' }"
+        data-selection-reveal=".alarm-results .section-heading, .alarm-results .empty-state > h3"
+      >
         <button
           v-for="f in [
             { id: 'all', label: '全部' },
@@ -69,6 +81,7 @@ async function resetData() {
           ]"
           :key="f.id"
           :class="{ selected: filter === f.id }"
+          :aria-pressed="filter === f.id"
           @click="filter = f.id"
         >
           {{ f.label }}
@@ -86,38 +99,40 @@ async function resetData() {
         <Download :size="16" />导出记录
       </button>
     </div>
-    <div v-if="!alarms.length" class="glass empty-state">
-      <Check :size="30" />
-      <h3>没有符合条件的告警</h3>
-      <p>新的异常提醒会显示在这里。</p>
-    </div>
-    <article v-for="alarm in alarms" :key="alarm.id" class="glass alarm-card">
-      <span class="alarm-icon"><TriangleAlert :size="25" /></span>
-      <div class="grow">
-        <div class="section-heading">
-          <h3>{{ alarm.title }}</h3>
-          <StatusPill :tone="alarm.acknowledged ? 'unknown' : 'warning'">{{
-            alarm.acknowledged ? "已确认" : "待确认"
-          }}</StatusPill>
-        </div>
-        <p>{{ alarm.detail }}</p>
-        <div class="alarm-meta">
-          <span>{{ formatTime(alarm.at, true) }}</span
-          ><span>{{ alarm.source }}</span
-          ><RouterLink :to="`/sensors?id=${alarm.sensorId}`"
-            >{{ data.sensors.find((s) => s.id === alarm.sensorId)?.port }}
-            <ArrowUpRight :size="12"
-          /></RouterLink>
-        </div>
-        <button
-          v-if="!alarm.acknowledged"
-          class="button secondary"
-          @click="acknowledge(alarm.id)"
-        >
-          <Check :size="15" />确认已查看
-        </button>
+    <div class="alarm-results" data-motion-local>
+      <div v-if="!alarms.length" class="glass empty-state">
+        <Check :size="30" />
+        <h3>没有符合条件的告警</h3>
+        <p>新的异常提醒会显示在这里。</p>
       </div>
-    </article>
+      <article v-for="alarm in alarms" :key="alarm.id" class="glass alarm-card">
+        <span class="alarm-icon"><TriangleAlert :size="25" /></span>
+        <div class="grow">
+          <div class="section-heading">
+            <h3>{{ alarm.title }}</h3>
+            <StatusPill :tone="alarm.acknowledged ? 'unknown' : 'warning'">{{
+              alarm.acknowledged ? "已确认" : "待确认"
+            }}</StatusPill>
+          </div>
+          <p>{{ alarm.detail }}</p>
+          <div class="alarm-meta">
+            <span>{{ formatTime(alarm.at, true) }}</span
+            ><span>{{ alarm.source }}</span
+            ><RouterLink :to="`/sensors?id=${alarm.sensorId}`"
+              >{{ data.sensors.find((s) => s.id === alarm.sensorId)?.port }}
+              <ArrowUpRight :size="12"
+            /></RouterLink>
+          </div>
+          <button
+            v-if="!alarm.acknowledged"
+            class="button secondary"
+            @click="acknowledge(alarm.id)"
+          >
+            <Check :size="15" />确认已查看
+          </button>
+        </div>
+      </article>
+    </div>
     <div class="inline-info">
       确认告警仅标记为已查看，不会清除实时异常状态。
     </div></template
@@ -163,10 +178,11 @@ async function resetData() {
   <div v-if="tab === 'system'" class="settings-panels">
     <ReadabilitySettings />
     <AppearanceSettings />
+    <IconSettings />
     <BackgroundSettings />
     <GlassSettings />
     <section class="glass settings-panel">
-      <h2>设备与连接</h2>
+      <h2 data-motion-reveal>设备与连接</h2>
       <dl class="review-list">
         <div>
           <dt>产品</dt>
@@ -206,7 +222,7 @@ async function resetData() {
       </div>
     </section>
     <section v-if="isMock" class="glass settings-panel">
-      <h2>演示数据</h2>
+      <h2 data-motion-reveal>演示数据</h2>
       <p class="muted">
         恢复初始机器、接口配置和示例告警。此操作只影响当前浏览器中的模拟数据。
       </p>

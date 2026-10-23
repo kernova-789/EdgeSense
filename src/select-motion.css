@@ -1,0 +1,103 @@
+.select-popup {
+  --select-entry-shift: -4px;
+  --select-exit-shift: -2px;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  z-index: 150;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow:
+    0 12px 36px #10202e29,
+    inset 0 1px 0 var(--glass-edge);
+  transform-origin: center top;
+}
+.select-popup[data-direction="up"] {
+  transform-origin: center bottom;
+  --select-entry-shift: 4px;
+  --select-exit-shift: 2px;
+}
+.select-popup::backdrop {
+  background: transparent;
+}
+.select-popup-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 36px 10px 12px;
+  border-radius: 10px;
+  line-height: 1.5;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.select-popup-option[data-active="true"] {
+  background: var(--green-soft);
+  color: var(--green-dark);
+}
+.select-popup-option[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  right: 15px;
+  width: 6px;
+  height: 11px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  rotate: 45deg;
+}
+.select-popup-option[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.select-popup-enter {
+  animation: edge-select-in 160ms var(--motion-ease);
+}
+.select-popup-leave {
+  animation: edge-select-out 120ms ease-in both;
+}
+@keyframes edge-select-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--select-entry-shift)) scaleY(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes edge-select-out {
+  to {
+    opacity: 0;
+    transform: translateY(var(--select-exit-shift)) scaleY(0.98);
+  }
+}
+select[data-select-open="true"] {
+  border-color: var(--green);
+}
+details > summary {
+  cursor: pointer;
+}
+details > summary svg {
+  transition: rotate 180ms var(--motion-ease);
+}
+details[open] > summary > svg:last-child {
+  rotate: 180deg;
+}
+:root[data-color-theme="mono"] .select-popup {
+  border-color: var(--text);
+  box-shadow: none;
+}
+:root[data-color-theme="mono"] .select-popup-option[data-active="true"] {
+  background: var(--surface-soft);
+  color: var(--text);
+}

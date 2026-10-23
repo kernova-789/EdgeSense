@@ -127,7 +127,7 @@ test("29 图通透模式不复制图表纹理，滚轮中原生玻璃背景持�
   ).toBe(true);
 });
 
-test("时间提示更新复用29张图的数据，离开详情后恢复光学正文层", async ({
+test("时间提示更新复用29张图的数据，跨页面始终原生合成正文", async ({
   page,
 }) => {
   await ready(page);
@@ -165,17 +165,16 @@ test("时间提示更新复用29张图的数据，离开详情后恢复光学正
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute(
     "data-glass-content",
-    "optical",
+    "compositor",
   );
   await expect
     .poll(() =>
       page.evaluate(
-        () =>
-          !!(window as any).__liquidGLRenderer__?._contentLayers[0]?.version,
+        () => (window as any).__liquidGLRenderer__?._contentLayers.length,
       ),
     )
-    .toBe(true);
-  await expect(page.locator("main")).not.toHaveAttribute("data-liquid-ignore");
+    .toBe(0);
+  await expect(page.locator("main")).toHaveAttribute("data-liquid-ignore", "");
   await expect(page.locator("canvas[data-liquid-glass-renderer]")).toHaveCount(
     1,
   );

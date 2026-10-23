@@ -1,0 +1,182 @@
+:where([data-selection-rail]) {
+  position: relative;
+  isolation: isolate;
+}
+.selection-rail {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: -1;
+  border-radius: 16px;
+  border: 1px solid var(--glass-edge, var(--line));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--green-soft) 80%, var(--surface-solid)),
+    var(--surface-soft)
+  );
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    0 3px 9px #163c4910;
+}
+.selection-rail[data-ready="true"] {
+  transition:
+    transform 320ms cubic-bezier(0.22, 0.8, 0.25, 1),
+    width 280ms var(--motion-ease),
+    height 280ms var(--motion-ease);
+}
+.selection-rail::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 15%,
+    var(--glass-glint, #ffffff38) 50%,
+    transparent 85%
+  );
+}
+.selection-rail[data-moving="true"]::after {
+  animation: edge-rail-light 340ms ease-out;
+}
+@keyframes edge-rail-light {
+  0% {
+    opacity: 0;
+    transform: translateX(-65%);
+  }
+  35% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(65%);
+  }
+}
+html [data-selection-rail] .nav-link.active,
+html [data-selection-rail].sensor-detail-tabs button.selected,
+html [data-selection-rail].settings-tabs button.active,
+html [data-selection-rail].segmented button.selected,
+html [data-selection-rail].iio-category-tabs button.selected {
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+}
+[data-selection-rail].sensor-detail-tabs .selection-rail,
+[data-selection-rail].settings-tabs .selection-rail,
+[data-selection-rail].iio-category-tabs .selection-rail,
+[data-selection-rail].background-source-options .selection-rail {
+  border-radius: 11px;
+  background: var(--green-soft);
+  border-color: var(--line);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+[data-selection-rail].segmented .selection-rail {
+  border-radius: 11px;
+  background: var(--surface-solid);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    0 2px 6px #324a5812;
+}
+html [data-selection-rail].segmented button {
+  border-color: transparent;
+}
+[data-selection-rail]:is(.sensor-detail-tabs, .iio-category-tabs) {
+  overflow-y: hidden;
+}
+[data-selection-rail]:is(.sensor-detail-tabs, .iio-category-tabs) button {
+  border-radius: 11px;
+  flex-shrink: 0;
+  /* Selecting a label never changes its width or its neighbours' position. */
+  font-weight: 600;
+}
+html [data-selection-rail] :is(button, .nav-link):active:not(:disabled) {
+  scale: none;
+}
+html [data-selection-rail].background-source-options {
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--surface-soft);
+}
+html [data-selection-rail].background-source-options button,
+html [data-selection-rail].background-source-options button.selected {
+  background: transparent;
+  border-color: transparent;
+  border-radius: 11px;
+}
+[data-selection-rail] .nav-link > svg,
+[data-selection-rail].sensor-detail-tabs button > svg {
+  transition:
+    scale 220ms var(--motion-ease),
+    color 200ms ease;
+}
+@media (hover: hover) {
+  [data-selection-rail] .nav-link:hover > svg,
+  [data-selection-rail].sensor-detail-tabs button:hover > svg {
+    scale: 1.08;
+  }
+}
+:root[data-color-theme="mono"][data-theme]
+  [data-selection-rail]
+  .nav-link.active,
+:root[data-color-theme="mono"][data-theme]
+  [data-selection-rail]:is(
+    .sensor-detail-tabs,
+    .iio-category-tabs,
+    .segmented,
+    .background-source-options
+  )
+  button.selected {
+  background: transparent;
+  border-color: transparent;
+}
+html
+  [data-selection-rail]
+  :is(.nav-link.active, button.selected, button.active)
+  > svg:not(.option-check) {
+  animation: edge-nav-icon-in 260ms var(--motion-ease);
+}
+@keyframes edge-nav-icon-in {
+  from {
+    opacity: 0.5;
+    rotate: -8deg;
+  }
+  to {
+    opacity: 1;
+    rotate: 0deg;
+  }
+}
+:root[data-color-theme="mono"] .selection-rail {
+  background: var(--surface-soft);
+  border-color: var(--text);
+  box-shadow: none;
+}
+:root[data-color-theme="mono"] .sidebar-content > .selection-rail {
+  background: var(--text);
+}
+html[data-motion="reduced"] .selection-rail,
+html[data-motion-paused="true"] .selection-rail {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .selection-rail {
+    transition: none !important;
+  }
+}
+
+html .brand-mark-image {
+  width: 39px;
+  height: 39px;
+  flex: 0 0 39px;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+.brand-mark-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}

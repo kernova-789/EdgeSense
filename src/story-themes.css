@@ -1,0 +1,190 @@
+/* Scenery, geometry and local detail: fixed LiquidGL lens geometry stays put. */
+.story-theme-card {
+  grid-column: span 2;
+}
+.color-theme-card.story-theme-card .color-theme-scene {
+  height: 116px;
+}
+.story-theme-wallpaper {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.story-theme-caption {
+  position: absolute;
+  left: 14px;
+  bottom: 10px;
+  font-size: calc(9px * var(--ui-text-scale, 1));
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  color: #173e44;
+  padding: 5px 8px;
+  background: #f7fbf1db;
+  border-radius: 5px;
+}
+[data-theme="dark"] .story-theme-caption {
+  color: #e4f1e9;
+  background: #172b33de;
+}
+.story-hero .hero-copy {
+  position: relative;
+  z-index: 1;
+}
+.hero-landscape {
+  position: absolute;
+  right: -10px;
+  bottom: 0;
+  width: 53%;
+  max-width: 360px;
+  height: 100%;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+}
+.theme-landscape {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.hero-landscape .theme-landscape {
+  /* Fade the small illustration's edge; never mask the scrolling content. */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 28%);
+  mask-image: linear-gradient(90deg, transparent, #000 28%);
+}
+.hero-landscape-caption {
+  position: absolute;
+  bottom: 18px;
+  right: 26px;
+  font-size: calc(8px * var(--ui-text-scale, 1));
+  color: var(--muted);
+  letter-spacing: 0.09em;
+}
+:root[data-color-theme="confluence"]
+  :is(
+    .sensor-hub-card,
+    .settings-panel,
+    .diagnostic-card,
+    .machine-card,
+    .company-direction
+  ) {
+  border-radius: 28px;
+}
+:root[data-color-theme="confluence"] .hero-card.story-hero {
+  border-radius: 28px 28px 64px 28px;
+  background: linear-gradient(
+    105deg,
+    var(--surface-solid) 12%,
+    var(--theme-hero-to)
+  );
+}
+:root[data-color-theme="confluence"] .hero-landscape {
+  right: -20px;
+  width: 58%;
+}
+:root[data-color-theme="confluence"] .page-heading > div {
+  border-left: 2px solid var(--green);
+  padding-left: 16px;
+}
+:root[data-color-theme="confluence"] .page-heading h1 {
+  letter-spacing: 0.015em;
+}
+:root[data-color-theme="confluence"]
+  :is(.machine-icon, .stat-icon, .sensor-detail-icon) {
+  border-radius: 42% 58% 56% 44%;
+}
+:root[data-color-theme="confluence"] .summary-title {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+:root[data-color-theme="confluence"] .overview-summary {
+  border-radius: 28px;
+}
+:root[data-color-theme="confluence"] .chart-card {
+  border-radius: 28px 28px 44px 28px;
+}
+:root[data-color-theme="confluence"]
+  :is(.machine-card-bottom, .sensor-hub-footer) {
+  border-top-style: dashed;
+}
+:root[data-color-theme="summit"]
+  :is(
+    .sensor-hub-card,
+    .settings-panel,
+    .diagnostic-card,
+    .machine-card,
+    .signal-panel,
+    .company-direction
+  ) {
+  border-radius: 14px 24px 14px 14px;
+}
+:root[data-color-theme="summit"] .hero-card.story-hero {
+  border-radius: 16px;
+  border-top: 2px solid var(--story-secondary);
+  background: linear-gradient(
+    110deg,
+    var(--surface-solid) 15%,
+    var(--theme-hero-to)
+  );
+}
+:root[data-color-theme="summit"] .page-heading > div {
+  position: relative;
+  padding-left: 18px;
+  border-left: 2px solid var(--story-secondary);
+}
+:root[data-color-theme="summit"] .page-heading .eyebrow {
+  letter-spacing: 0.19em;
+}
+:root[data-color-theme="summit"]
+  :is(.machine-icon, .stat-icon, .sensor-detail-icon) {
+  border-radius: 10px 3px 10px 3px;
+}
+:root[data-color-theme="summit"] :is(.sensor-hub-footer, .machine-card-bottom) {
+  border-top-style: dashed;
+}
+:root[data-color-theme="summit"]
+  :is(.config-section > h3, .feature-trend-card h3) {
+  border-left: 2px solid var(--story-secondary);
+  padding-left: 10px;
+}
+:root[data-color-theme="summit"] .chart-card {
+  border-radius: 14px;
+  border-top: 2px solid var(--story-secondary);
+}
+:root[data-color-theme="summit"] .company-large-mark {
+  border-radius: 18px 4px 18px 4px;
+}
+:root[data-color-theme="summit"] .overview-summary {
+  border-radius: 14px;
+}
+:root[data-color-theme="summit"] .summary-stat {
+  position: relative;
+  border-left: 1px dashed var(--line);
+  margin-left: 6px;
+  padding-left: 14px;
+}
+:root[data-color-theme="summit"] .summary-stat::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--story-secondary);
+}
+@media (max-width: 720px) {
+  .hero-landscape {
+    opacity: 0.4;
+    width: 64%;
+    right: -32px;
+  }
+  .hero-landscape-caption {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .story-theme-card {
+    grid-column: 1 / -1;
+  }
+}

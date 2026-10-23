@@ -45,7 +45,7 @@ function updateToggle(
     class="glass settings-panel readability-settings-panel"
     aria-labelledby="readability-title"
   >
-    <div class="section-heading readability-heading">
+    <div class="section-heading readability-heading" data-motion-reveal>
       <div>
         <div class="readability-eyebrow"><Type :size="15" />阅读偏好</div>
         <h2 id="readability-title">阅读与可读性</h2>
@@ -143,7 +143,12 @@ function updateToggle(
         </label>
       </div>
       <aside class="reading-preview" aria-label="阅读效果预览">
-        <div class="reading-preview-label"><Check :size="14" />实时预览</div>
+        <div
+          class="reading-preview-label"
+          :data-motion-key="`${preferences.boldText}:${preferences.highContrast}:${preferences.relaxedSpacing}`"
+        >
+          <Check :size="14" />实时预览
+        </div>
         <h3>让每一条信息，都清晰可读。</h3>
         <p>在此调整字号、字重与对比度，找到适合触屏和电脑的阅读方式。</p>
         <div class="reading-preview-sample">

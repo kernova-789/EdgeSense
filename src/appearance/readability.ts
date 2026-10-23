@@ -1,5 +1,6 @@
 import { computed, readonly, ref } from "vue";
 import { rgb, rgba, type ThemeColors } from "./themes";
+import { contrastRatio } from "./contrast";
 
 export interface ReadabilityPreferences {
   version: 1;
@@ -74,9 +75,24 @@ export function readabilityColors(
       )
       .join("")}`;
   };
+  const readableMix = (initial: number) => {
+    let amount = initial,
+      color = mix(amount);
+    while (
+      amount < 1 &&
+      Math.min(
+        contrastRatio(color, colors.solid),
+        contrastRatio(color, colors.soft),
+      ) < 4.5
+    ) {
+      amount = Math.min(1, amount + 0.02);
+      color = mix(amount);
+    }
+    return color;
+  };
   return {
-    "--muted": enhanced ? mix(0.85) : colors.muted,
-    "--faint": enhanced ? mix(0.76) : colors.faint,
+    "--muted": enhanced ? readableMix(0.85) : colors.muted,
+    "--faint": enhanced ? readableMix(0.76) : colors.faint,
     "--line": rgba(colors.text, enhanced ? 0.36 : dark ? 0.12 : 0.1),
   };
 }

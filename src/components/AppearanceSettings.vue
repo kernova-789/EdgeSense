@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Check, Moon, Palette, Sparkles, Sun, Wind } from "lucide-vue-next";
-import { THEMES } from "../appearance/themes";
+import { THEMES, themeWallpaper } from "../appearance/themes";
 import {
   colorTheme,
   motionPreference,
@@ -8,6 +8,23 @@ import {
   setMotionPreference,
 } from "../appearance/preferences";
 import { setTheme, store } from "../store";
+const themeGroups = [
+  {
+    id: "landscapes",
+    label: "场景皮肤",
+    themes: THEMES.filter((theme) => theme.landscape),
+  },
+  {
+    id: "balanced",
+    label: "经典配色 · 60 / 30 / 10",
+    themes: THEMES.filter((theme) => theme.composition === "balanced"),
+  },
+  {
+    id: "basic",
+    label: "基础主题",
+    themes: THEMES.filter((theme) => !theme.landscape && !theme.composition),
+  },
+];
 </script>
 
 <template>
@@ -16,7 +33,7 @@ import { setTheme, store } from "../store";
     :class="{ 'reduced-motion': motionPreference === 'reduced' }"
     aria-labelledby="appearance-settings-title"
   >
-    <div class="section-heading appearance-heading">
+    <div class="section-heading appearance-heading" data-motion-reveal>
       <div>
         <div class="appearance-eyebrow"><Palette :size="14" />APPEARANCE</div>
         <h2 id="appearance-settings-title">让界面，也有你的风格</h2>
@@ -32,52 +49,94 @@ import { setTheme, store } from "../store";
         纯黑”采用不透明纯色面板，浅深模式分别显示白底黑字与黑底白字。“炭夜蓝紫”为本项目独立适配，配色参考
         One Dark Pro，并非其官方主题。
       </p>
-      <div class="color-theme-options" aria-label="主题色彩">
-        <button
-          v-for="item in THEMES"
-          :key="item.id"
-          type="button"
-          class="color-theme-card"
-          :class="{
-            selected: colorTheme === item.id,
-            'monochrome-theme-card': item.id === 'mono',
-          }"
-          :aria-label="item.name"
-          :aria-pressed="colorTheme === item.id"
-          :style="{
-            '--swatch-a': item.swatches[0],
-            '--swatch-b': item.swatches[1],
-            '--swatch-c': item.swatches[2],
-          }"
-          @click="setColorTheme(item.id)"
+      <p class="appearance-help composition-help">
+        带有 60 / 30 / 10
+        标识的主题，以安静的背景和清晰的面板承载内容，用少量强调色突出操作。
+      </p>
+      <section
+        v-for="group in themeGroups"
+        :key="group.id"
+        class="appearance-theme-group"
+        :aria-label="group.label"
+      >
+        <h3 class="appearance-group-title" data-motion-reveal>
+          {{ group.label }}
+        </h3>
+        <div
+          class="color-theme-options"
+          :class="{ 'balanced-theme-options': group.id === 'balanced' }"
         >
-          <span class="color-theme-scene" aria-hidden="true">
-            <span class="scene-orbit" />
-            <span class="scene-rail"><i /><i /><i /></span>
-            <span class="scene-window"><i /><i /><i /></span>
-            <span class="scene-orb" />
-          </span>
-          <span class="color-theme-name">
-            <strong>{{ item.name }}</strong>
-            <span class="theme-selection" aria-hidden="true">
-              <Check v-if="colorTheme === item.id" :size="12" />
+          <button
+            v-for="item in group.themes"
+            :key="item.id"
+            type="button"
+            class="color-theme-card"
+            :class="{
+              selected: colorTheme === item.id,
+              'monochrome-theme-card': item.id === 'mono',
+              'story-theme-card': !!item.landscape,
+              'balanced-theme-card': item.composition === 'balanced',
+            }"
+            :aria-label="item.name"
+            :aria-pressed="colorTheme === item.id"
+            :style="{
+              '--swatch-a': item.swatches[0],
+              '--swatch-b': item.swatches[1],
+              '--swatch-c': item.swatches[2],
+            }"
+            @click="setColorTheme(item.id)"
+          >
+            <span class="color-theme-scene" aria-hidden="true">
+              <template v-if="item.landscape || item.artwork"
+                ><img
+                  class="story-theme-wallpaper"
+                  :src="themeWallpaper(item.id, store.theme)"
+                  alt=""
+                /><span class="story-theme-caption">{{
+                  item.artwork
+                    ? "60 / 30 / 10"
+                    : item.landscape === "confluence"
+                      ? "CONFLUENCE / 汇流成海"
+                      : "ASCENT / 步步向上"
+                }}</span></template
+              >
+              <template v-else>
+                <span class="scene-orbit" />
+                <span class="scene-rail"><i /><i /><i /></span>
+                <span class="scene-window"><i /><i /><i /></span>
+                <span class="scene-orb" />
+              </template>
             </span>
-          </span>
-          <span class="color-theme-description">{{ item.description }}</span>
-          <span class="theme-swatches" aria-hidden="true">
-            <i
-              v-for="(swatch, index) in item.swatches"
-              :key="`${item.id}-${index}`"
-              :style="{ background: swatch }"
-            />
-          </span>
-        </button>
-      </div>
+            <span
+              v-if="item.composition === 'balanced'"
+              class="palette-ratio"
+              aria-hidden="true"
+              ><i :style="{ background: item[store.theme].background }" /><i
+                :style="{ background: item[store.theme].solid }" /><i
+                :style="{ background: item[store.theme].accent }"
+            /></span>
+            <span class="color-theme-name">
+              <strong>{{ item.name }}</strong>
+              <span class="theme-selection" aria-hidden="true">
+                <Check v-if="colorTheme === item.id" :size="12" />
+              </span>
+            </span>
+            <span class="color-theme-description">{{ item.description }}</span>
+            <span class="theme-swatches" aria-hidden="true">
+              <i
+                v-for="(swatch, index) in item.swatches"
+                :key="`${item.id}-${index}`"
+                :style="{ background: swatch }"
+              />
+            </span>
+          </button>
+        </div>
+      </section>
     </fieldset>
 
     <div class="appearance-bottom-row">
       <fieldset class="appearance-fieldset appearance-mode-fieldset">
-        <legend>显示模式</legend>
+        <legend data-motion-reveal>显示模式</legend>
         <p class="appearance-help">为白天与夜间，选择舒适的明暗。</p>
         <div class="appearance-modes">
           <button
@@ -110,7 +169,7 @@ import { setTheme, store } from "../store";
       </fieldset>
 
       <fieldset class="appearance-fieldset appearance-motion-fieldset">
-        <legend>界面动效</legend>
+        <legend data-motion-reveal>界面动效</legend>
         <p class="appearance-help">跟随操作的轻盈反馈，或更安静的显示。</p>
         <div class="appearance-motion-options">
           <button

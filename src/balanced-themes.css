@@ -1,0 +1,90 @@
+/* 60 / 30 / 10 is a hierarchy of visual weight, not a fixed viewport layout. */
+.appearance-theme-group + .appearance-theme-group {
+  margin-top: 24px;
+}
+.appearance-group-title {
+  font-size: calc(13px * var(--ui-text-scale, 1));
+  font-weight: 600;
+  color: var(--text);
+  margin: 18px 0 12px;
+}
+.appearance-settings-panel .color-theme-options.balanced-theme-options {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.palette-ratio {
+  display: grid;
+  grid-template-columns: 6fr 3fr 1fr;
+  height: 5px;
+  margin: 7px 3px -4px;
+  overflow: hidden;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+}
+.palette-ratio i {
+  display: block;
+}
+.theme-pattern {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.balanced-hero-art {
+  opacity: 0.8;
+}
+:root[data-theme-composition="balanced"] .hero-card.story-hero {
+  background: var(--surface-solid);
+  border-radius: 22px;
+}
+:root[data-theme-composition="balanced"]
+  :is(
+    .settings-panel,
+    .sensor-hub-card,
+    .diagnostic-card,
+    .machine-card,
+    .company-direction
+  ) {
+  border-radius: 22px;
+  border-color: var(--line);
+}
+:root[data-theme-composition="balanced"] .button.primary {
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    0 3px 8px var(--line);
+}
+:root[data-theme-composition="balanced"] .page-heading > div {
+  border-left: 2px solid var(--green);
+  padding-left: 16px;
+}
+:root[data-color-theme="classic-blue"] :is(.hero-card.story-hero, .chart-card) {
+  border-radius: 18px;
+}
+:root[data-color-theme="obsidian-gold"] .hero-card.story-hero {
+  border-top: 2px solid var(--green);
+  border-radius: 14px;
+}
+:root[data-color-theme="cream-mocha"]
+  :is(.hero-card.story-hero, .settings-panel, .machine-card) {
+  border-radius: 30px;
+}
+:root[data-color-theme="forest-calm"] :is(.machine-icon, .sensor-detail-icon) {
+  border-radius: 9px 20px 9px 20px;
+}
+:root[data-color-theme="sakura"]
+  :is(.hero-card.story-hero, .settings-panel, .machine-card) {
+  border-radius: 28px;
+}
+:root[data-color-theme="cyber-aurora"]
+  :is(.hero-card.story-hero, .settings-panel, .machine-card) {
+  border-radius: 14px 28px 14px 14px;
+}
+:root[data-color-theme="cyber-aurora"] .page-heading > div {
+  border-left-color: var(--story-secondary);
+}
+@media (max-width: 720px) {
+  .appearance-settings-panel .color-theme-options.balanced-theme-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .balanced-hero-art {
+    opacity: 0.25;
+  }
+}

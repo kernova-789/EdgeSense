@@ -68,7 +68,7 @@ function display(control: GlassControl) {
     class="glass settings-panel glass-settings-panel"
     aria-labelledby="glass-settings-title"
   >
-    <div class="section-heading glass-settings-heading">
+    <div class="section-heading glass-settings-heading" data-motion-reveal>
       <div>
         <div class="glass-settings-eyebrow">
           <SlidersHorizontal :size="14" />PERSONALIZE
@@ -103,7 +103,7 @@ function display(control: GlassControl) {
           <span class="preview-caption">MADE OF LIGHT</span>
         </div>
         <div class="glass-preview-description">
-          <span class="glass-preview-label"
+          <span class="glass-preview-label" :data-motion-key="preset"
             ><Sparkles :size="14" />实时材质预览</span
           >
           <span class="tiny-tag">{{
@@ -240,7 +240,7 @@ function display(control: GlassControl) {
                 !gpuAvailable && !cssControls.has(control.key),
             }"
           >
-            <div class="glass-slider-heading">
+            <div class="glass-slider-heading" data-motion-reveal>
               <label :for="`glass-${control.key}`">{{ control.label }}</label
               ><output :for="`glass-${control.key}`">{{
                 display(control)
@@ -263,7 +263,10 @@ function display(control: GlassControl) {
           </div>
         </div>
 
-        <details class="glass-advanced">
+        <details
+          class="glass-advanced"
+          data-motion-details=".glass-slider-heading"
+        >
           <summary>
             <span><SlidersHorizontal :size="15" />高级光学与交互</span
             ><ChevronDown :size="16" />
@@ -463,6 +466,14 @@ function display(control: GlassControl) {
   background: transparent;
   backdrop-filter: blur(var(--glass-blur));
   -webkit-backdrop-filter: blur(var(--glass-blur));
+}
+:global(
+  [data-glass-content="compositor"]
+    .glass-effect-preview[data-liquid-active="true"]
+) {
+  background: color-mix(in srgb, var(--sidebar) 65%, transparent);
+  backdrop-filter: blur(var(--glass-fallback-blur));
+  -webkit-backdrop-filter: blur(var(--glass-fallback-blur));
 }
 .preview-caption {
   position: absolute;
@@ -732,9 +743,6 @@ legend {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.glass-advanced[open] summary > svg {
-  transform: rotate(180deg);
 }
 .glass-advanced .glass-slider-grid {
   margin-top: 4px;

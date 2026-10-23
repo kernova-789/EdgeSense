@@ -210,7 +210,7 @@ function status(s: Sensor) {
       <form @submit.prevent="reviewSave">
         <fieldset :disabled="busy || learning">
           <div class="config-section">
-            <div class="section-heading">
+            <div class="section-heading" data-motion-reveal>
               <h3>基本信息</h3>
               <label class="switch-label"
                 >启用接口
@@ -301,7 +301,7 @@ function status(s: Sensor) {
             </div>
           </div>
           <div class="config-section">
-            <h3>采集模式</h3>
+            <h3 data-motion-reveal>采集模式</h3>
             <div class="mode-grid">
               <label
                 v-for="mode in modes"
@@ -319,7 +319,11 @@ function status(s: Sensor) {
                 ><i v-if="draft.mode === mode.value"><Check :size="12" /></i
               ></label>
             </div>
-            <div v-if="draft.mode === 'alternating'" class="inline-info">
+            <div
+              v-if="draft.mode === 'alternating'"
+              class="inline-info"
+              data-motion-enter
+            >
               <Repeat2 :size="15" />
               交替采集由后端调度。两条诊断路线分别保留结果与更新时间。
             </div>

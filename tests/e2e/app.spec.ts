@@ -1,13 +1,14 @@
 import { test, expect } from "@playwright/test";
 
-test("720p 触屏按钮可操作且页面不溢出", async ({ browser }) => {
+test("720p 触屏按钮可操作且页面不溢出", async ({ browser, baseURL }) => {
   const context = await browser.newContext({
+    baseURL,
     viewport: { width: 1280, height: 720 },
     hasTouch: true,
     locale: "zh-CN",
   });
   const page = await context.newPage();
-  await page.goto("http://127.0.0.1:5173/#/sensors?id=sensor-1");
+  await page.goto("/#/sensors?id=sensor-1");
   await expect(
     page.getByRole("button", { name: "测试连接", exact: true }),
   ).toBeVisible();

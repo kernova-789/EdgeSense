@@ -11,8 +11,24 @@ import {
   LockKeyhole,
   Check,
   Pencil,
+  Activity,
+  ArrowRight,
+  ChartNoAxesCombined,
+  ChevronDown,
+  CircleAlert,
+  CircleCheck,
+  Clock3,
+  SlidersHorizontal,
+  Thermometer,
+  Zap,
 } from "lucide-vue-next";
-import { api, perform, store } from "../store";
+import { api, isMock, perform, store } from "../store";
+import { vSelectionRail } from "../appearance/selectionRail";
+import {
+  currentDiagnosticReport,
+  diagnosticFaultTypes,
+} from "../diagnostics/presentation";
+import type { DiagnosticFinding, FaultType } from "../diagnostics/types";
 import {
   canMonitor,
   formatTime,
@@ -32,6 +48,109 @@ const sensors = computed(() =>
 );
 const open = ref(false);
 const busy = ref("");
+const view = ref("all");
+const faultFilter = ref("");
+const reports = computed(
+  () =>
+    new Map(
+      sensors.value.map((sensor) => [
+        sensor.id,
+        currentDiagnosticReport(sensor, data.value, store.syncing),
+      ]),
+    ),
+);
+const faultTypes = computed(() => diagnosticFaultTypes(data.value));
+const reported = computed(() =>
+  [...reports.value.values()].filter(
+    (report) => report && report.state !== "pending",
+  ),
+);
+const affected = computed(() =>
+  sensors.value.filter(
+    (sensor) => !!reports.value.get(sensor.id)?.findings.length,
+  ),
+);
+const waiting = computed(() => sensors.value.length - reported.value.length);
+const visibleSensors = computed(() =>
+  sensors.value.filter((sensor) => {
+    const report = reports.value.get(sensor.id);
+    return (
+      (view.value === "all" ||
+        (report?.findings.length ?? 0) > 0 ||
+        sensorHealth(sensor, Date.now(), store.syncing) === "warning") &&
+      (!faultFilter.value ||
+        report?.findings.some((finding) => finding.code === faultFilter.value))
+    );
+  }),
+);
+const inspected = ref<{ sensorId: string; findingId: string } | null>(null);
+const detailOpen = computed({
+  get: () => !!inspected.value,
+  set: (value: boolean) => {
+    if (!value) inspected.value = null;
+  },
+});
+const detailSensor = computed(() =>
+  sensors.value.find((sensor) => sensor.id === inspected.value?.sensorId),
+);
+const detailReport = computed(() =>
+  inspected.value ? reports.value.get(inspected.value.sensorId) : undefined,
+);
+const detailFinding = computed(() =>
+  detailReport.value?.findings.find(
+    (finding) => finding.id === inspected.value?.findingId,
+  ),
+);
+function faultName(finding: DiagnosticFinding) {
+  return (
+    finding.label ||
+    faultTypes.value.find((type) => type.code === finding.code)?.label ||
+    finding.code
+  );
+}
+function sourceLabels(finding: DiagnosticFinding) {
+  return finding.sources.map((source) => routeLabels[source]).join(" / ");
+}
+function faultCount(code: string) {
+  return affected.value.filter((sensor) =>
+    reports.value
+      .get(sensor.id)
+      ?.findings.some((finding) => finding.code === code),
+  ).length;
+}
+function faultIcon(type: FaultType) {
+  return type.group === "temperature"
+    ? Thermometer
+    : type.code.includes("impact")
+      ? Zap
+      : type.group === "stability"
+        ? ChartNoAxesCombined
+        : type.group === "vibration"
+          ? Activity
+          : CircleAlert;
+}
+function reportTone(sensor: Sensor) {
+  const report = reports.value.get(sensor.id);
+  return report?.state === "normal"
+    ? "normal"
+    : report?.findings.length ||
+        sensorHealth(sensor, Date.now(), store.syncing) === "warning"
+      ? "warning"
+      : "unknown";
+}
+function reportLabel(sensor: Sensor) {
+  if (!store.syncing) return "连接中断";
+  if (!sensor.online) return "设备离线";
+  if (!sensor.monitoring) return "监测暂停";
+  const report = reports.value.get(sensor.id);
+  return report?.state === "normal"
+    ? "未见异常"
+    : report?.findings.length
+      ? `${report.findings.length} 项异常`
+      : sensorHealth(sensor, Date.now(), store.syncing) === "warning"
+        ? "异常待分类"
+        : "等待结果";
+}
 const draft = reactive<DiagnosticTask>({
   id: "",
   name: "",
@@ -89,9 +208,9 @@ async function model(s: Sensor, r: Route, e: Event) {
       ),
     "模型已切换",
   );
-  (e.target as HTMLSelectElement).value = data.value.sensors.find(
-    (x) => x.id === s.id,
-  )!.models[r].source;
+  const control = e.target as HTMLSelectElement;
+  const latest = data.value.sensors.find((x) => x.id === s.id);
+  if (latest && control.isConnected) control.value = latest.models[r].source;
   busy.value = "";
 }
 function hasDedicated(s: Sensor, r: Route) {
@@ -121,82 +240,292 @@ function taskHealth(task: DiagnosticTask) {
 }
 </script>
 <template>
-  <div class="page-toolbar">
-    <p class="muted">
-      {{ sensors.filter((s) => s.monitoring).length }} 个测点正在监测 ·
-      模型按采集路线独立配置
-    </p>
+  <section class="glass diagnosis-overview" aria-label="诊断概况">
+    <div class="diagnosis-overview-copy">
+      <h2>
+        诊断概况<span class="tiny-tag">{{
+          isMock ? "故障分类演示" : "设备诊断结果"
+        }}</span>
+      </h2>
+      <p class="small muted">查看每个测点的异常类型与依据。</p>
+    </div>
+    <dl class="diagnosis-stats">
+      <div>
+        <dt>已启用监测</dt>
+        <dd>
+          {{ sensors.filter((sensor) => sensor.monitoring).length
+          }}<small> 个</small>
+        </dd>
+      </div>
+      <div :class="{ 'has-findings': affected.length }">
+        <dt>异常测点</dt>
+        <dd>{{ affected.length }}<small> 个</small></dd>
+      </div>
+      <div>
+        <dt>等待分类结果</dt>
+        <dd>{{ waiting }}<small> 个</small></dd>
+      </div>
+    </dl>
     <RouterLink to="/learning" class="button secondary"
-      ><BrainCircuit :size="17" />学习专用模型</RouterLink
+      ><BrainCircuit :size="17" />学习正常工况</RouterLink
     >
-  </div>
-  <div class="diagnostic-grid">
-    <article v-for="s in sensors" :key="s.id" class="glass diagnostic-card">
-      <div class="section-heading">
-        <div>
-          <h3>{{ s.name }}</h3>
-          <p class="small muted">{{ s.port }} · {{ modeLabels[s.mode] }}</p>
-        </div>
-        <StatusPill :tone="sensorHealth(s, Date.now(), store.syncing)">{{
-          !s.monitoring
-            ? "监测暂停"
-            : healthLabels[sensorHealth(s, Date.now(), store.syncing)]
-        }}</StatusPill>
+  </section>
+  <section
+    class="diagnosis-types-section"
+    aria-labelledby="diagnosis-types-title"
+  >
+    <div class="section-heading">
+      <div>
+        <h2 id="diagnosis-types-title">异常类型</h2>
+        <p class="small muted">按类型查看已报告的异常</p>
       </div>
-      <div v-for="r in routes(s.mode)" :key="r" class="model-route">
-        <div class="section-heading">
-          <strong>{{ routeLabels[r] }}</strong
-          ><span v-if="!isModelCompatible(s, r)" class="small text-amber"
-            >模型不兼容</span
-          ><span v-else class="small muted">v{{ s.models[r].version }}</span>
-        </div>
-        <select
-          :value="s.models[r].source"
-          :disabled="busy === s.id"
-          :aria-label="`${s.name}${routeLabels[r]}模型`"
-          @change="model(s, r, $event)"
+      <button v-if="faultFilter" class="text-button" @click="faultFilter = ''">
+        清除类型筛选
+      </button>
+      <span v-else class="tiny-tag">{{ faultTypes.length }} 类</span>
+    </div>
+    <div class="fault-type-grid">
+      <button
+        v-for="type in faultTypes"
+        :key="type.code"
+        class="fault-type-card"
+        :class="{
+          selected: faultFilter === type.code,
+          'has-findings': faultCount(type.code) > 0,
+        }"
+        :aria-label="`筛选${type.label}`"
+        :aria-pressed="faultFilter === type.code"
+        @click="faultFilter = faultFilter === type.code ? '' : type.code"
+      >
+        <span class="fault-type-icon"
+          ><span v-if="type.axis" class="fault-axis">{{ type.axis }}</span
+          ><component v-else :is="faultIcon(type)" :size="19"
+        /></span>
+        <strong>{{ type.label }}</strong>
+        <span class="fault-type-count"
+          ><b>{{ reported.length ? faultCount(type.code) : "—" }}</b
+          ><small>{{ reported.length ? "个测点" : "等待结果" }}</small></span
         >
-          <option value="generic">
-            通用模型{{ r === "raw" ? " · 5,333.4 Hz" : "" }}
-          </option>
-          <option value="dedicated" :disabled="!hasDedicated(s, r)">
-            专用模型{{ !hasDedicated(s, r) ? " · 尚未学习" : " · 已就绪" }}
-          </option>
-        </select>
-        <div class="route-status">
-          <span>{{
-            !s.monitoring
-              ? "已暂停"
-              : s.phase === r
-                ? "正在采集"
-                : "等待下一次采集"
-          }}</span
-          ><span>{{
-            isModelCompatible(s, r) && s[`${r}At`]
-              ? `${healthLabels[s[`${r}Result`]]} · ${formatTime(s[`${r}At`])}`
-              : "暂无有效诊断结果"
-          }}</span>
-        </div>
-      </div>
-      <div class="diagnostic-footer">
-        <RouterLink :to="`/learning?sensor=${s.id}`" class="text-button"
-          >学习正常工况 <ArrowUpRight :size="14" /></RouterLink
-        ><button
-          class="button small-button"
-          :class="s.monitoring ? 'secondary' : 'primary'"
-          :disabled="busy === s.id || (!s.monitoring && !canMonitor(s))"
-          @click="toggle(s)"
-        >
-          <Pause v-if="s.monitoring" :size="15" /><Play v-else :size="15" />{{
-            s.monitoring ? "暂停" : "启用监测"
+        <Check
+          v-if="faultFilter === type.code"
+          class="option-check"
+          :size="14"
+        />
+      </button>
+    </div>
+  </section>
+  <section
+    class="diagnosis-results-section"
+    aria-labelledby="diagnosis-results-title"
+  >
+    <div class="section-heading diagnosis-results-heading">
+      <div>
+        <h2 id="diagnosis-results-title">测点诊断</h2>
+        <p class="small muted">
+          {{
+            faultFilter
+              ? faultTypes.find((type) => type.code === faultFilter)?.label
+              : "独立分析每个测点，保留机器整体视角"
           }}
+        </p>
+      </div>
+      <div
+        class="segmented"
+        role="group"
+        aria-label="诊断结果筛选"
+        v-selection-rail="{ value: view, selector: 'button.selected' }"
+        data-selection-reveal=".diagnosis-results .diagnosis-sensor-heading"
+      >
+        <button
+          :class="{ selected: view === 'all' }"
+          :aria-pressed="view === 'all'"
+          @click="view = 'all'"
+        >
+          全部测点
+        </button>
+        <button
+          :class="{ selected: view === 'attention' }"
+          :aria-pressed="view === 'attention'"
+          @click="view = 'attention'"
+        >
+          仅看异常
         </button>
       </div>
-      <p v-if="!canMonitor(s)" class="small text-amber">
-        连接或模型未就绪，请检查配置后启用监测。
-      </p>
-    </article>
-  </div>
+    </div>
+    <div class="diagnostic-grid diagnosis-results" data-motion-local>
+      <article
+        v-for="s in visibleSensors"
+        :key="s.id"
+        class="glass diagnostic-card diagnosis-result-card"
+        :class="{ 'has-findings': reports.get(s.id)?.findings.length }"
+      >
+        <div
+          class="section-heading diagnosis-sensor-heading"
+          :data-motion-key="`${view}:${faultFilter}`"
+          data-motion-reveal
+        >
+          <div>
+            <h3>{{ s.name }}</h3>
+            <p class="small muted">
+              {{ s.port }} ·
+              {{
+                data.machines.find((machine) => machine.id === s.machineId)
+                  ?.name || "未分配机器"
+              }}
+            </p>
+          </div>
+          <StatusPill :tone="reportTone(s)">{{ reportLabel(s) }}</StatusPill>
+        </div>
+        <div
+          v-if="reports.get(s.id)?.findings.length"
+          class="diagnosis-findings"
+        >
+          <button
+            v-for="finding in reports.get(s.id)!.findings"
+            :key="finding.id"
+            class="diagnosis-finding"
+            :class="finding.severity"
+            @click="inspected = { sensorId: s.id, findingId: finding.id }"
+          >
+            <span class="finding-mark"><CircleAlert :size="16" /></span>
+            <span class="grow"
+              ><strong>{{ faultName(finding) }}</strong
+              ><small
+                >{{ finding.severity === "critical" ? "重点关注" : "需关注" }} ·
+                {{ sourceLabels(finding) }}</small
+              ></span
+            >
+            <ArrowUpRight :size="15" />
+          </button>
+        </div>
+        <div
+          v-else
+          class="diagnosis-no-findings"
+          :class="{ normal: reports.get(s.id)?.state === 'normal' }"
+        >
+          <CircleCheck
+            v-if="reports.get(s.id)?.state === 'normal'"
+            :size="25"
+          /><Clock3 v-else :size="25" />
+          <strong>{{
+            reports.get(s.id)?.state === "normal"
+              ? "当前未报告异常类型"
+              : !store.syncing
+                ? "连接恢复后更新诊断"
+                : !s.monitoring
+                  ? "启用监测后查看结果"
+                  : !canMonitor(s)
+                    ? "请先检查连接和模型"
+                    : "等待新的分类结果"
+          }}</strong>
+          <p>
+            {{
+              reports.get(s.id)?.state === "normal"
+                ? "持续关注设备的正常工况。"
+                : "已有的历史结果不会作为当前正常状态。"
+            }}
+          </p>
+        </div>
+        <div class="diagnosis-route-chips" aria-label="当前分析模型">
+          <span
+            v-for="r in routes(s.mode)"
+            :key="r"
+            :class="{ incompatible: !isModelCompatible(s, r) }"
+            >{{ routeLabels[r] }} ·
+            {{
+              !isModelCompatible(s, r)
+                ? "模型不兼容"
+                : s.models[r].source === "generic"
+                  ? "通用"
+                  : "专用"
+            }}</span
+          >
+        </div>
+        <details
+          class="diagnosis-model-settings"
+          data-motion-details=".diagnosis-model-row"
+        >
+          <summary>
+            <SlidersHorizontal :size="15" /><span>模型与采集状态</span
+            ><ChevronDown :size="15" />
+          </summary>
+          <div class="diagnosis-model-content">
+            <p class="small muted">
+              {{ modeLabels[s.mode] }} ·
+              {{
+                s.monitoring ? `当前采集${routeLabels[s.phase]}` : "监测已暂停"
+              }}
+            </p>
+            <div
+              v-for="r in routes(s.mode)"
+              :key="r"
+              class="diagnosis-model-row"
+            >
+              <label :for="`diagnosis-model-${s.id}-${r}`"
+                >{{ routeLabels[r]
+                }}<small>v{{ s.models[r].version }}</small></label
+              >
+              <select
+                :id="`diagnosis-model-${s.id}-${r}`"
+                :value="s.models[r].source"
+                :disabled="busy === s.id"
+                :aria-label="`${s.name}${routeLabels[r]}模型`"
+                @change="model(s, r, $event)"
+              >
+                <option value="generic">
+                  通用模型{{ r === "raw" ? " · 5,333.4 Hz" : "" }}
+                </option>
+                <option value="dedicated" :disabled="!hasDedicated(s, r)">
+                  专用模型{{
+                    !hasDedicated(s, r) ? " · 尚未学习" : " · 已就绪"
+                  }}
+                </option>
+              </select>
+            </div>
+          </div>
+        </details>
+        <div class="diagnostic-footer">
+          <RouterLink :to="`/sensors/${s.id}`" class="text-button"
+            >信号与趋势 <ArrowRight :size="14"
+          /></RouterLink>
+          <button
+            class="button small-button"
+            :class="s.monitoring ? 'secondary' : 'primary'"
+            :disabled="busy === s.id || (!s.monitoring && !canMonitor(s))"
+            @click="toggle(s)"
+          >
+            <Pause v-if="s.monitoring" :size="15" /><Play v-else :size="15" />{{
+              s.monitoring ? "暂停" : "启用监测"
+            }}
+          </button>
+        </div>
+        <p v-if="!canMonitor(s)" class="small text-amber">
+          连接或模型未就绪，请检查配置后启用监测。
+        </p>
+      </article>
+    </div>
+    <div
+      v-if="!visibleSensors.length"
+      class="glass empty-state"
+      data-motion-local
+    >
+      <CircleCheck :size="29" />
+      <h3>没有符合筛选条件的测点</h3>
+      <p>切换类型或查看全部测点。</p>
+      <button
+        class="button secondary"
+        @click="
+          view = 'all';
+          faultFilter = '';
+        "
+      >
+        查看全部测点
+      </button>
+    </div>
+    <p v-if="isMock" class="small muted diagnosis-demo-note">
+      当前故障类型和诊断依据为界面演示，不代表已运行故障分类模型。
+    </p>
+  </section>
   <section class="section-block">
     <div class="section-heading">
       <div>
@@ -252,6 +581,73 @@ function taskHealth(task: DiagnosticTask) {
     </div>
   </section>
   <Modal
+    v-model="detailOpen"
+    title="诊断详情"
+    scroll-body
+    :description="
+      detailSensor ? `${detailSensor.name} · ${detailSensor.port}` : '当前测点'
+    "
+  >
+    <div v-if="detailFinding && detailReport" class="diagnosis-detail">
+      <div class="diagnosis-detail-title" :class="detailFinding.severity">
+        <CircleAlert :size="25" />
+        <div>
+          <h3>{{ faultName(detailFinding) }}</h3>
+          <p>
+            {{ detailFinding.severity === "critical" ? "重点关注" : "需关注" }}
+          </p>
+        </div>
+      </div>
+      <p class="diagnosis-detail-summary">{{ detailFinding.summary }}</p>
+      <dl class="diagnosis-evidence">
+        <div v-for="(evidence, i) in detailFinding.evidence || []" :key="i">
+          <dt>{{ evidence.label }}</dt>
+          <dd>
+            {{ evidence.value
+            }}<small v-if="evidence.reference"
+              >参考：{{ evidence.reference }}</small
+            >
+          </dd>
+        </div>
+        <div>
+          <dt>分析来源</dt>
+          <dd>
+            {{ sourceLabels(detailFinding) }}
+          </dd>
+        </div>
+        <div>
+          <dt>结果时间</dt>
+          <dd>{{ formatTime(detailReport.at, true) }}</dd>
+        </div>
+      </dl>
+      <section v-if="detailFinding.advice?.length" class="diagnosis-advice">
+        <h3>建议查看</h3>
+        <ul>
+          <li v-for="advice in detailFinding.advice" :key="advice">
+            {{ advice }}
+          </li>
+        </ul>
+      </section>
+      <p v-if="detailReport.simulated" class="notice">
+        这是演示诊断，实际分类、判断依据与建议由后续模型和服务提供。
+      </p>
+    </div>
+    <div v-else class="empty-state">
+      <Clock3 :size="27" />
+      <h3>此结果已不再是当前结果</h3>
+      <p>监测暂停、连接中断或配置改变后，请等待新的有效诊断。</p>
+    </div>
+    <template #footer
+      ><button class="button secondary" @click="detailOpen = false">关闭</button
+      ><RouterLink
+        v-if="detailSensor"
+        :to="`/sensors/${detailSensor.id}`"
+        class="button primary"
+        @click="detailOpen = false"
+        >查看信号 <ArrowUpRight :size="15" /></RouterLink
+    ></template>
+  </Modal>
+  <Modal
     v-model="open"
     :title="draft.id ? '编辑诊断任务' : '创建诊断任务'"
     description="将同一台机器的测点组织为一个诊断分组。"
@@ -265,6 +661,7 @@ function taskHealth(task: DiagnosticTask) {
       ><label
         >所属机器<select
           v-model="draft.machineId"
+          aria-label="所属机器"
           @change="draft.sensorIds = []"
         >
           <option v-for="m in data.machines" :key="m.id" :value="m.id">

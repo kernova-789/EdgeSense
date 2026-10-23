@@ -77,6 +77,44 @@ h2,
   padding: 25px 0 22px;
   line-height: 1.6;
 }
+.route-load-error {
+  position: fixed;
+  top: 94px;
+  right: 24px;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  max-width: min(640px, calc(100% - 32px));
+  padding: 14px 18px;
+  border: 1px solid var(--amber);
+  border-radius: 16px;
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.settings-tabs {
+  width: max-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: var(--content-surface);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.settings-tabs button {
+  flex: 0 0 auto;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  line-height: 1.4;
+}
 
 /* Crisp native controls stay above LiquidGL. */
 .brand {

@@ -16,6 +16,7 @@ import {
 import { themeGlassOverlay, themeGlassTint } from "../appearance/themes";
 import { runningAnimations, synchronizeContentLayers } from "./liveContent";
 import { glassPixelRatio } from "./renderBudget";
+import { limitFluidPointerFrames } from "./interactionFrames";
 import type {
   GlassRenderer,
   LiquidGLFactory,
@@ -42,6 +43,12 @@ interface Surface {
   source: HTMLElement;
   proxy: HTMLDivElement;
   ignoredBefore: string | null;
+  geometry?: {
+    bounds: DOMRect;
+    visible: boolean;
+    radius: string;
+    fixed: boolean;
+  };
 }
 
 let instanceSequence = 0;
@@ -51,9 +58,9 @@ export const glassRenderer = readonly(activeRenderer);
 /**
  * A single optical plane shared by all navigation surfaces. Empty lenses render
  * below the actual Vue controls; text, focus rings and touch targets stay native
- * DOM. A single cached content layer follows the scrolling main element every
- * frame; the fixed wallpaper is captured separately. The optical plane is
- * clipped to the lenses so cached text never replaces the native page.
+ * DOM. The app keeps live content in the native browser compositor and samples
+ * only the fixed wallpaper in the optical layer. Optional non-compositor hosts
+ * retain the guarded content-layer path below.
  *
  * liquid-gl is pinned to 3.0.0. Its renderer's captureSnapshot and backend-ready
  * promise are isolated here because upstream has no public SPA refresh API yet.
@@ -131,6 +138,9 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
 
   function opticalOptions() {
     const value = glassAppearance.value;
+    const liveMonitoring = document
+      .querySelector(options.content ?? "#workspace-content")
+      ?.classList.contains("sensor-detail-page");
     return {
       refraction: value.refraction,
       aberration: value.aberration,
@@ -140,12 +150,10 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       // Live monitoring keeps decorative light/fluid static. A pointer moving
       // across 29 plots must not schedule a GPU wallpaper frame for each event.
       specular:
-        value.specular &&
-        motionPreference.value === "full" &&
-        !compositorContent,
+        value.specular && motionPreference.value === "full" && !liveMonitoring,
       magnify: value.magnify,
       interaction:
-        value.fluid && motionPreference.value === "full" && !compositorContent
+        value.fluid && motionPreference.value === "full" && !liveMonitoring
           ? ("fluid" as const)
           : ("none" as const),
       interactionStrength:
@@ -243,22 +251,43 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
     setStatus("css", reason);
   }
 
-  function syncGeometry() {
+  function syncGeometry(scroller?: Node) {
+    if (geometryFrame) scroller = undefined;
     cancelAnimationFrame(geometryFrame);
     geometryFrame = 0;
     const paths: string[] = [];
     // Read all native geometry before changing proxy styles. Interleaving
     // reads and writes forces repeated layout during a single scroll event.
-    const geometry = surfaces.map(({ source, proxy }) => {
+    const geometry = surfaces.map((surface) => {
+      const { source, proxy } = surface;
+      // Fixed chrome keeps its viewport rectangle even when nested inside
+      // the workspace. Re-measure it on resize, preferences and route changes;
+      // only a preview inside the scroller moves with this event.
+      if (
+        scroller &&
+        surface.geometry &&
+        (surface.geometry.fixed || !scroller.contains(source))
+      )
+        return { proxy, ...surface.geometry };
       const bounds = source.getBoundingClientRect();
       const style = getComputedStyle(source);
       const visible =
         source.isConnected &&
         bounds.width > 0 &&
         bounds.height > 0 &&
+        bounds.left < innerWidth &&
+        bounds.right > 0 &&
+        bounds.top < innerHeight &&
+        bounds.bottom > 0 &&
         style.visibility !== "hidden" &&
         style.display !== "none";
-      return { proxy, bounds, visible, radius: style.borderRadius };
+      surface.geometry = {
+        bounds,
+        visible,
+        radius: style.borderRadius,
+        fixed: style.position === "fixed",
+      };
+      return { proxy, ...surface.geometry };
     });
     for (const { proxy, bounds, visible, radius: borderRadius } of geometry) {
       const display = visible ? "block" : "none";
@@ -296,7 +325,7 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
 
   function queueGeometry() {
     if (!geometryFrame && host)
-      geometryFrame = requestAnimationFrame(syncGeometry);
+      geometryFrame = requestAnimationFrame(() => syncGeometry());
   }
 
   async function capture() {
@@ -370,7 +399,7 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
   }
 
   function queueMotionSync() {
-    if (motionSyncFrame || !host || disposed) return;
+    if (motionSyncFrame || !host || disposed || compositorContent) return;
     motionSyncFrame = requestAnimationFrame(() => {
       motionSyncFrame = 0;
       syncContentMotion();
@@ -540,6 +569,7 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       const activeRenderers = renderers();
       for (const renderer of activeRenderers) {
         rendererCleanups.push(synchronizeContentLayers(renderer));
+        rendererCleanups.push(limitFluidPointerFrames(renderer));
         renderer.canvas.dataset.liquidGlassRenderer = "";
         renderer.canvas.setAttribute("aria-hidden", "true");
         const onContextLost = () => {
@@ -598,7 +628,9 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       return;
     }
     queueGeometry();
-    invalidateContent();
+    // The native-content policy is constant across routes. Monitoring pages
+    // still suppress decorative continuous motion without rebuilding chrome.
+    applyAppearance();
   }
 
   if (options.route)
@@ -644,7 +676,8 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       if (!host || status.value === "css") return;
       // Scroll events precede RAF callbacks. Move the preview proxy now so
       // LiquidGL's already-queued frame sees the current lens geometry.
-      syncGeometry();
+      syncGeometry(event.target instanceof Node ? event.target : undefined);
+      if (compositorContent) return;
       syncContentMotion();
       // Reconcile once more after LiquidGL refreshes a moving preview's
       // conservative sample bounds; fixed chrome is already current above.
@@ -683,7 +716,12 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
         queueContentPaint();
     };
     const onPaintState = (event: Event) => {
-      if (!host || status.value === "css" || !(event.target instanceof Element))
+      if (
+        !host ||
+        compositorContent ||
+        status.value === "css" ||
+        !(event.target instanceof Element)
+      )
         return;
       const content = document.querySelector(
         options.content ?? "#workspace-content",

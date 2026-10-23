@@ -70,6 +70,7 @@ async function save() {
         v-for="m in data.machines"
         :key="m.id"
         class="glass machine-select-card"
+        data-motion-reveal
         :class="{ selected: selectedId === m.id }"
         @click="selectedId = m.id"
       >
@@ -88,7 +89,7 @@ async function save() {
     </div>
     <div v-if="machine" class="glass machine-detail">
       <div class="panel-header">
-        <div>
+        <div :data-motion-key="selectedId">
           <span class="eyebrow">MACHINE PROFILE</span>
           <h2>{{ machine.name }}</h2>
           <p class="muted small">{{ machine.kind }} · {{ machine.location }}</p>
@@ -97,7 +98,7 @@ async function save() {
           <Pencil :size="15" />编辑信息
         </button>
       </div>
-      <div class="machine-detail-summary">
+      <div class="machine-detail-summary" :data-motion-key="selectedId">
         <div>
           <span>关联测点</span
           ><strong>{{ members.length }}<small> 个</small></strong>
@@ -120,7 +121,7 @@ async function save() {
         </div>
       </div>
       <div class="config-section">
-        <div class="section-heading">
+        <div class="section-heading" data-motion-reveal>
           <h3>安装测点</h3>
           <RouterLink to="/sensors" class="text-button"
             >分配传感器 <ArrowUpRight :size="15"
@@ -136,6 +137,7 @@ async function save() {
           :key="s.id"
           :to="`/sensors?id=${s.id}`"
           class="point-row"
+          data-motion-reveal
           ><span class="stat-icon mint"><Cable :size="19" /></span>
           <div>
             <strong>{{ s.name }}</strong>
@@ -149,7 +151,7 @@ async function save() {
         /></RouterLink>
       </div>
       <div class="config-section">
-        <h3>诊断方式</h3>
+        <h3 data-motion-reveal>诊断方式</h3>
         <p class="muted">
           每个测点独立诊断，机器状态由测点结果汇总。可以在 AI
           诊断中创建自定义分组。

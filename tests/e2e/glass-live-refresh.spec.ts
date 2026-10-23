@@ -1,9 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-async function opticalReady(
-  page: import("@playwright/test").Page,
-  cachedContent = true,
-) {
+async function opticalReady(page: import("@playwright/test").Page) {
   await expect(page.locator("html")).toHaveAttribute(
     "data-glass-renderer",
     /^(webgl2?|webgpu)$/,
@@ -11,19 +8,20 @@ async function opticalReady(
   );
   await expect
     .poll(() =>
-      page.evaluate((cachedContent) => {
+      page.evaluate(() => {
         const renderer = (window as any).__liquidGLRenderer__;
         return (
           !!renderer &&
-          (!cachedContent || !!renderer._contentLayers[0]?.version) &&
+          !!renderer._output?.version &&
+          renderer._contentLayers.length === 0 &&
           !renderer._capturing
         );
-      }, cachedContent),
+      }),
     )
     .toBe(true);
 }
 
-test("长设置页连续滚动保持三处玻璃材质，GPU 即时更新且不重拍壁纸", async ({
+test("长设置页连续滚动保持三处玻璃材质，不重拍壁纸或生成正文遮罩", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -40,7 +38,7 @@ test("长设置页连续滚动保持三处玻璃材质，GPU 即时更新且不�
   await page.waitForTimeout(250);
   const motion = await page.evaluate(async () => {
     const renderer = (window as any).__liquidGLRenderer__;
-    const layer = renderer._contentLayers[0];
+    const main = document.querySelector<HTMLElement>("main")!;
     const workspace = document.querySelector<HTMLElement>(".workspace")!;
     const version = renderer._output.version;
     const capture = renderer.captureSnapshot;
@@ -66,7 +64,11 @@ test("长设置页连续滚动保持三处玻璃材质，GPU 即时更新且不�
             backdrop: style.backdropFilter,
             active: element.dataset.liquidActive,
             clipped:
-              clip.match(/M /g)?.length === 3 &&
+              // Offscreen preview proxies intentionally leave the clip union.
+              bounds.right <= 0 ||
+              bounds.left >= innerWidth ||
+              bounds.bottom <= 0 ||
+              bounds.top >= innerHeight ||
               context.isPointInPath(
                 path,
                 bounds.left + bounds.width / 2,
@@ -77,7 +79,7 @@ test("长设置页连续滚动保持三处玻璃材质，GPU 即时更新且不�
       );
     };
     const baseline = material();
-    const mask = getComputedStyle(layer.el).maskImage;
+    const mask = getComputedStyle(main).maskImage;
     const states = [];
     for (let index = 0; index < 8; index++) {
       workspace.dispatchEvent(
@@ -90,10 +92,9 @@ test("长设置页连续滚动保持三处玻璃材质，GPU 即时更新且不�
       states.push({
         mode: document.documentElement.dataset.glassScroll,
         version: renderer._output.version,
-        mask: getComputedStyle(layer.el).maskImage,
+        mask: getComputedStyle(main).maskImage,
         material: material(),
-        cachedTop: layer._frameRect.top,
-        actualTop: layer.el.getBoundingClientRect().top,
+        layers: renderer._contentLayers.length,
       });
     }
     renderer.captureSnapshot = capture;
@@ -111,36 +112,30 @@ test("长设置页连续滚动保持三处玻璃材质，GPU 即时更新且不�
   expect(motion.baseline.every((surface) => surface.active === "true")).toBe(
     true,
   );
+  expect(motion.mask).toBe("none");
   let previousVersion = motion.version;
   for (const state of motion.states) {
     expect(state.mode).toBeUndefined();
-    expect(state.version).toBeGreaterThan(previousVersion);
+    expect(state.version).toBeGreaterThanOrEqual(previousVersion);
     previousVersion = state.version;
-    expect(state.mask).toBe(motion.mask);
+    expect(state.mask).toBe("none");
     expect(state.material).toEqual(motion.baseline);
     expect(state.material.every((surface) => surface.clipped)).toBe(true);
-    expect(state.cachedTop).toBeCloseTo(state.actualTop, 2);
+    expect(state.layers).toBe(0);
   }
   await expect(page.locator("html")).not.toHaveAttribute(
     "data-glass-scroll",
     "native",
   );
-  const settled = await page.evaluate(() => {
-    const layer = (window as any).__liquidGLRenderer__._contentLayers[0];
-    return {
-      cached: layer._frameRect.top,
-      actual: layer.el.getBoundingClientRect().top,
-      dirty: layer.dirty,
-    };
-  });
-  expect(settled.cached).toBeCloseTo(settled.actual, 2);
-  expect(settled.dirty).toBe(false);
+  expect(
+    await page.locator("main").evaluate((el) => getComputedStyle(el).maskImage),
+  ).toBe("none");
   await expect(page.locator("canvas[data-liquid-glass-renderer]")).toHaveCount(
     1,
   );
 });
 
-test("Canvas 只有像素变化时也刷新光学纹理，焦点与悬停的无过渡样式同步", async ({
+test("Canvas 像素和焦点悬停直接更新原生画面，不等待正文光学纹理", async ({
   page,
 }) => {
   await page.addInitScript(() =>
@@ -171,25 +166,8 @@ test("Canvas 只有像素变化时也刷新光学纹理，焦点与悬停的无�
       "position:absolute;top:190px;left:80px;width:100px;height:60px;z-index:2";
     main.appendChild(button);
   });
-  const pixel = (selector: string) =>
-    page.evaluate((selector) => {
-      const layer = (window as any).__liquidGLRenderer__._contentLayers[0];
-      const rect = document.querySelector(selector)!.getBoundingClientRect();
-      const root = layer.el.getBoundingClientRect();
-      return Array.from(
-        layer.canvas
-          .getContext("2d")
-          .getImageData(
-            Math.round((rect.left - root.left + 10) * layer.scale),
-            Math.round((rect.top - root.top + 10) * layer.scale),
-            1,
-            1,
-          ).data,
-      );
-    }, selector);
-  await expect
-    .poll(() => pixel("#optical-pixel-fixture"))
-    .toEqual([255, 0, 0, 255]);
+  const canvas = page.locator("#optical-pixel-fixture");
+  const red = await canvas.screenshot();
   await page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>(
       "#optical-pixel-fixture",
@@ -201,24 +179,20 @@ test("Canvas 只有像素变化时也刷新光学纹理，焦点与悬停的无�
       new Event("edgesense:chart-painted", { bubbles: true }),
     );
   });
-  await expect
-    .poll(() => pixel("#optical-pixel-fixture"))
-    .toEqual([0, 0, 255, 255]);
-  await expect
-    .poll(() => pixel(".optical-focus-fixture"))
-    .toEqual([255, 0, 0, 255]);
-  await page.locator(".optical-focus-fixture").focus();
-  await expect
-    .poll(() => pixel(".optical-focus-fixture"))
-    .toEqual([0, 0, 255, 255]);
-  await page.locator(".optical-focus-fixture").blur();
-  await expect
-    .poll(() => pixel(".optical-focus-fixture"))
-    .toEqual([255, 0, 0, 255]);
-  await page.locator(".optical-focus-fixture").hover();
-  await expect
-    .poll(() => pixel(".optical-focus-fixture"))
-    .toEqual([0, 0, 255, 255]);
+  expect((await canvas.screenshot()).equals(red)).toBe(false);
+  const button = page.locator(".optical-focus-fixture");
+  await expect(button).toHaveCSS("background-color", "rgb(255, 0, 0)");
+  await button.focus();
+  await expect(button).toHaveCSS("background-color", "rgb(0, 0, 255)");
+  await button.blur();
+  await expect(button).toHaveCSS("background-color", "rgb(255, 0, 0)");
+  await button.hover();
+  await expect(button).toHaveCSS("background-color", "rgb(0, 0, 255)");
+  expect(
+    await page.evaluate(
+      () => (window as any).__liquidGLRenderer__._contentLayers.length,
+    ),
+  ).toBe(0);
 });
 
 test.describe("高 DPI 触屏", () => {
@@ -265,6 +239,7 @@ test.describe("高 DPI 触屏", () => {
       return sample();
     });
     const protocol = await context.newCDPSession(page);
+    expect(initial.clipCount).toBe(2);
     await protocol.send("Input.dispatchTouchEvent", {
       type: "touchStart",
       touchPoints: [{ x: 900, y: 620 }],
@@ -292,9 +267,9 @@ test.describe("高 DPI 触屏", () => {
     for (const frame of frames) {
       expect(frame.mode).toBeUndefined();
       expect(frame.material).toEqual(initial.material);
-      expect(frame.clipCount).toBe(3);
+      expect(frame.clipCount).toBe(initial.clipCount);
     }
-    expect(frames.at(-1)!.version).toBeGreaterThan(initial.version);
+    expect(frames.at(-1)!.version).toBeGreaterThanOrEqual(initial.version);
     await expect(page.locator("html")).not.toHaveAttribute(
       "data-glass-scroll",
       "native",
@@ -305,7 +280,7 @@ test.describe("高 DPI 触屏", () => {
     const after = await page.locator(".sidebar").boundingBox();
     expect(after).toEqual(before);
     await page.goto("/#/sensors/sensor-1");
-    await opticalReady(page, false);
+    await opticalReady(page);
     await expect(page.locator(".sensor-detail-tabs")).toHaveAttribute(
       "data-liquid-ignore",
       "",
@@ -327,74 +302,102 @@ test.describe("高 DPI 触屏", () => {
   });
 });
 
-test("真实滚轮移动时顶部玻璃像素随 GPU 更新，材质无需等待滚动结束恢复", async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
-    localStorage.setItem("edgesense-motion", "reduced");
-    localStorage.setItem("edgesense-theme", "dark");
-  });
-  await page.goto("/#/settings?tab=system");
-  await opticalReady(page);
-  await page.waitForTimeout(250);
-  const toolbar = (await page.locator(".topbar").boundingBox())!;
-  const clip = { x: toolbar.x + 180, y: toolbar.y + 8, width: 100, height: 12 };
-  await page.evaluate(() => {
-    const main = document.querySelector("main")!;
-    const fixture = document.createElement("div");
-    fixture.style.cssText =
-      "position:absolute;inset:0;z-index:10;pointer-events:none;background:repeating-linear-gradient(to bottom,#ff2040 0px,#ff2040 96px,#20ed90 96px,#20ed90 192px)";
-    fixture.setAttribute("aria-hidden", "true");
-    main.appendChild(fixture);
-  });
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () => !(window as any).__liquidGLRenderer__._contentLayers[0].dirty,
-      ),
-    )
-    .toBe(true);
-  const initial = await page.locator(".topbar").evaluate((element) => {
-    const style = getComputedStyle(element);
-    return {
-      background: style.backgroundColor,
-      backdrop: style.backdropFilter,
+for (const path of ["/", "/settings?tab=system"]) {
+  test(`${path} 光学帧停滞时顶栏仍实时透视，快速上滚不留下遮罩横条`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("edgesense-motion", "reduced");
+      localStorage.setItem("edgesense-theme", "dark");
+      localStorage.setItem("edgesense-color-theme", "one-dark-pro");
+      localStorage.setItem(
+        "edgesense-readability-v1",
+        JSON.stringify({ fontScale: 1.5 }),
+      );
+    });
+    await page.goto(`/#${path}`);
+    await opticalReady(page);
+    await page.evaluate(() => {
+      const fixture = document.createElement("div");
+      fixture.style.cssText =
+        "position:absolute;inset:0;z-index:10;pointer-events:none;background:repeating-linear-gradient(to bottom,#ff2040 0px,#ff2040 96px,#20ed90 96px,#20ed90 192px)";
+      document.querySelector("main")!.appendChild(fixture);
+      document.querySelector<HTMLElement>(".workspace")!.scrollTop = 900;
+    });
+    await page.waitForTimeout(350);
+    const toolbar = (await page.locator(".topbar").boundingBox())!;
+    const clip = {
+      x: toolbar.x + 320,
+      y: toolbar.y + 10,
+      width: 80,
+      height: 12,
     };
+    const before = await page.screenshot({ clip });
+    const startTop = await page
+      .locator(".workspace")
+      .evaluate((el) => el.scrollTop);
+    expect(startTop).toBeGreaterThan(288);
+    // Hold the complete optical pipeline, including its old mask updates.
+    // Native scrolling must remain correct even when that frame is delayed.
+    await page.evaluate(() => {
+      const renderer = (window as any).__liquidGLRenderer__;
+      renderer.render = () => {};
+    });
+    await page.mouse.move(900, 620);
+    await page.mouse.wheel(0, -288);
+    await expect
+      .poll(() => page.locator(".workspace").evaluate((el) => el.scrollTop))
+      .toBe(startTop - 288);
+    expect((await page.screenshot({ clip })).equals(before)).toBe(false);
+    // A stale toolbar-shaped SVG hole used to move down into this row when
+    // scrolling upwards. The same full-width fixture must paint at both x's.
+    const y = toolbar.y + 288 + toolbar.height / 2;
+    const frame = await page.screenshot();
+    const pixel = await page.evaluate(
+      async ({ data, x, y }) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${data}`;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext("2d")!;
+        context.drawImage(image, 0, 0);
+        const scale = image.width / innerWidth;
+        return [
+          ...context.getImageData(
+            Math.floor(x * scale),
+            Math.floor(y * scale),
+            1,
+            1,
+          ).data,
+        ];
+      },
+      { data: frame.toString("base64"), x: toolbar.x + 320, y },
+    );
+    // The fixture fills this row. A stale mask hole would expose the dark
+    // wallpaper instead of either of its two opaque stripe colours.
+    expect(
+      Math.min(
+        ...[
+          [255, 32, 64],
+          [32, 237, 144],
+        ].map((color) =>
+          Math.max(
+            ...color.map((value, index) => Math.abs(value - pixel[index]!)),
+          ),
+        ),
+      ),
+    ).toBeLessThan(3);
+    expect(
+      await page
+        .locator("main")
+        .evaluate((el) => getComputedStyle(el).maskImage),
+    ).toBe("none");
+    expect(
+      await page.evaluate(
+        () => (window as any).__liquidGLRenderer__._contentLayers.length,
+      ),
+    ).toBe(0);
   });
-  await page.mouse.move(900, 620);
-  await page.mouse.wheel(0, 96);
-  await expect
-    .poll(() =>
-      page.locator(".workspace").evaluate((element) => element.scrollTop),
-    )
-    .toBe(96);
-  const first = await page.screenshot({ clip });
-  const version = await page.evaluate(
-    () => (window as any).__liquidGLRenderer__._output.version,
-  );
-  await page.mouse.wheel(0, 96);
-  await expect
-    .poll(() =>
-      page.locator(".workspace").evaluate((element) => element.scrollTop),
-    )
-    .toBe(192);
-  await expect
-    .poll(() =>
-      page.evaluate(() => (window as any).__liquidGLRenderer__._output.version),
-    )
-    .toBeGreaterThan(version);
-  expect((await page.screenshot({ clip })).equals(first)).toBe(false);
-  expect(
-    await page.locator(".topbar").evaluate((element) => {
-      const style = getComputedStyle(element);
-      return {
-        background: style.backgroundColor,
-        backdrop: style.backdropFilter,
-      };
-    }),
-  ).toEqual(initial);
-  await expect(page.locator("html")).not.toHaveAttribute(
-    "data-glass-scroll",
-    "native",
-  );
-});
+}

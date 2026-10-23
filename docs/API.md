@@ -44,6 +44,8 @@ interface Snapshot {
   capabilities: SensorCapability[];
   updatedAt: string;
   jointAvailable: boolean;
+  diagnosticReports?: DiagnosticReport[];
+  faultTypes?: FaultType[];
 }
 ```
 
@@ -68,6 +70,45 @@ interface Snapshot {
 更换采样率需要重新验证原始振动模型。更换型号或安装测点需要重新评估专用模型。改变采集方式后，停用不参与的新路线，保留模型资产与历史记录。
 
 修改波特率时由后端执行传感器改参、串口重新配置、必要的设备保存/重启、连接校验。后端必须返回实际生效结果；前端不能仅在本地改下拉框后宣布真实通信成功。
+
+## 多类型诊断结果
+
+AI 诊断页的展示契约为可选字段，不改变原有监测与模型选择接口。完整类型在 `src/diagnostics/types.ts`，页面说明见 [DIAGNOSTICS.md](DIAGNOSTICS.md)。
+
+```typescript
+diagnosticReports: [
+  {
+    sensorId: "sensor-1",
+    at: "2026-10-23T00:00:00Z", // 实际诊断输入对应的时间，不用轮询时间续期
+    mode: "alternating",
+    sampleRate: 5333.4,
+    state: "attention", // normal / attention / critical / pending
+    simulated: false,
+    findings: [
+      {
+        id: "finding-1",
+        code: "vibration.x.high", // 字符串，可继续扩展
+        label: "X 轴振动超标", // 可选；否则从 faultTypes 目录查找
+        severity: "attention", // attention / critical
+        summary: "X 轴振动幅度偏离已学习的正常工况。",
+        sources: ["raw"], // 当前配置中的有效输入路线
+        evidence: [
+          {
+            label: "判断依据",
+            value: "由后端提供的物理量或比较结果",
+            reference: "正常工况基线",
+          },
+        ],
+        advice: ["由后端提供与实际结果匹配的建议。"],
+      },
+    ],
+  },
+];
+```
+
+`faultTypes?: FaultType[]` 可提供 `{ code, label, description, group, axis? }`，`group` 为 `vibration / temperature / stability / other`，`axis` 可为 `X / Y / Z`。未在目录中的代码仍显示结果名称或代码。正常与等待状态的 `findings` 为空；异常状态应带至少一项结果。暂未提供分类时省略报告，前端显示等待分类，不将既有的 `Health` 异常标记自动解释为某种具体故障。
+
+当前前端拒绝超过 15 秒、远期超过 3 秒、模式或采样率不匹配、输入路线不再有效及结构不完整的报告。正式接入需继续扩展配置修订和模型身份校验，并按设备采集周期定义有效期。具体异常类型、阈值、推理算法和分类模型尚未实现；模拟模式只提供界面示例。
 
 ## 正常工况学习
 
@@ -165,19 +206,18 @@ interface Snapshot {
 
 当前固件操作明确未开放。服务也应拒绝 `sensor_firmware_update`，直到镜像来源、上传与校验、型号匹配、独占升级及恢复方案已完成联调。
 
-
 ## 硬件部门远程协助
 
 客户无需登录账号。协助申请绑定 C++ 服务提供的**终端固定身份**，技术支持据此定位实体开发板，再由客户确认限时的网页操作会话。当前仅实现客户侧前端、演示和 HTTP 接口，生产设备注册、通知、公司工作台及远程转发通道仍待实现。
 
-| 方法 | 路径 | 请求 | 成功响应 |
-| --- | --- | --- | --- |
-| GET | `/device/identity` | 无 | `DeviceIdentity` |
-| GET | `/support/requests/current` | 无 | 本终端最近的 `SupportTicket` 或 JSON `null` |
-| POST | `/support/requests` | `SupportSubmission` | `SupportTicket` |
-| GET | `/support/requests/:id` | 无 | `SupportTicket` |
-| POST | `/support/requests/:id/remote-sessions/:sessionId/decision` | `{ deviceId, decision: "allow" \| "decline" }` | `SupportTicket` |
-| POST | `/support/requests/:id/stop` | `{ deviceId }` | 已撤销授权并关闭的 `SupportTicket` |
+| 方法 | 路径                                                        | 请求                                           | 成功响应                                    |
+| ---- | ----------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------- |
+| GET  | `/device/identity`                                          | 无                                             | `DeviceIdentity`                            |
+| GET  | `/support/requests/current`                                 | 无                                             | 本终端最近的 `SupportTicket` 或 JSON `null` |
+| POST | `/support/requests`                                         | `SupportSubmission`                            | `SupportTicket`                             |
+| GET  | `/support/requests/:id`                                     | 无                                             | `SupportTicket`                             |
+| POST | `/support/requests/:id/remote-sessions/:sessionId/decision` | `{ deviceId, decision: "allow" \| "decline" }` | `SupportTicket`                             |
+| POST | `/support/requests/:id/stop`                                | `{ deviceId }`                                 | 已撤销授权并关闭的 `SupportTicket`          |
 
 完整类型见 `src/support/types.ts`，接线见 `src/api/http.ts`。提交必填 `deviceId / assistance / clientRequestId`，其中 `assistance` 是 `remote_console / contact`。`deviceId` 来自设备服务，不是客户浏览器生成；后端根据可信本机配置绑定并核对，不能直接信任客户端任意填写的目标编号。幂等范围按设备确定，不能要求客户先有账号。
 

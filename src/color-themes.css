@@ -1,5 +1,6 @@
 /* Full palettes change accents and materials; status colours stay semantic. */
-:root[data-color-theme]:not([data-color-theme="lagoon"]) .brand-mark {
+:root[data-color-theme]:not([data-color-theme="lagoon"])
+  .brand-mark:not(.brand-mark-image) {
   background: linear-gradient(
     145deg,
     var(--theme-brand-start),

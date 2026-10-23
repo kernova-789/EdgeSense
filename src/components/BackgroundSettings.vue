@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from "vue";
+import { vSelectionRail } from "../appearance/selectionRail";
 import {
   ImagePlus,
   RotateCcw,
@@ -83,7 +84,7 @@ onMounted(paintPreview);
     class="glass settings-panel background-settings-panel"
     aria-labelledby="background-settings-title"
   >
-    <div class="section-heading background-heading">
+    <div class="section-heading background-heading" data-motion-reveal>
       <div>
         <span class="background-eyebrow"
           ><ImageIcon :size="14" /> BACKGROUND</span
@@ -115,7 +116,9 @@ onMounted(paintPreview);
             :src="themeWallpaper(colorTheme, store.theme)"
             alt=""
           />
-          <span class="background-preview-label"
+          <span
+            class="background-preview-label"
+            :data-motion-key="preferences.source"
             ><Check :size="12" />{{
               backgroundProcessing ? "正在处理…" : "当前显示"
             }}</span
@@ -123,6 +126,10 @@ onMounted(paintPreview);
         </div>
         <div
           class="background-source-options"
+          v-selection-rail="{
+            value: preferences.source,
+            selector: 'button.selected',
+          }"
           role="group"
           aria-label="背景来源"
         >
@@ -191,7 +198,7 @@ onMounted(paintPreview);
         </p>
       </div>
       <div class="background-filter-side">
-        <div class="background-filter-heading">
+        <div class="background-filter-heading" data-motion-reveal>
           <h3>背景滤镜</h3>
           <button class="text-button" @click="resetBackgroundFilters">
             <RotateCcw :size="14" />重置滤镜

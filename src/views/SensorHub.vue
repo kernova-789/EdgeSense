@@ -53,7 +53,7 @@ const online = computed(
       >
     </div>
   </div>
-  <div class="section-heading sensor-hub-heading">
+  <div class="section-heading sensor-hub-heading" data-motion-reveal>
     <div>
       <h2>所有传感器</h2>
       <p class="small muted">选择一个接口，查看实时信号、频谱和 IIO 配置。</p>
@@ -66,6 +66,7 @@ const online = computed(
       :key="s.id"
       :to="`/sensors/${encodeURIComponent(s.id)}${s.type ? '' : '?tab=config'}`"
       class="glass sensor-hub-card"
+      data-motion-reveal
       :aria-label="`查看${s.name}详情`"
     >
       <div class="card-top">

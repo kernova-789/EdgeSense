@@ -203,7 +203,7 @@ test("手动玻璃偏好切换释放画布、刷新保留设置并可恢复 GPU"
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/#/settings?tab=system");
   await expectGpuGlass(page);
-  await expect(page.locator("#workspace-content")).toHaveAttribute(
+  await expect(page.locator("#workspace-content")).not.toHaveAttribute(
     "data-liquidgl-content",
     /\d+/,
   );
@@ -260,12 +260,12 @@ test("手动玻璃偏好切换释放画布、刷新保留设置并可恢复 GPU"
         (window as unknown as GlassProbeWindow).__liquidGLRenderer__
           ._contentLayers.length,
     ),
-  ).toBe(1);
+  ).toBe(0);
   expect(errors).toEqual([]);
 });
 
 for (const theme of ["light", "dark"] as const) {
-  test(`960px ${theme} 滚轮滚动始终保持玻璃并更新光学帧，不重拍壁纸`, async ({
+  test(`960px ${theme} 滚轮中原生玻璃持续更新，不重拍壁纸`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 960, height: 800 });
@@ -294,12 +294,10 @@ for (const theme of ["light", "dark"] as const) {
     await page.waitForFunction(() => {
       const renderer = (window as unknown as GlassProbeWindow)
         .__liquidGLRenderer__;
-      const layer = renderer?._contentLayers[0];
       return (
-        renderer?._contentLayers.length === 1 &&
+        renderer?._contentLayers.length === 0 &&
         !renderer._capturing &&
-        layer?.version &&
-        !layer.dirty
+        renderer._output?.version
       );
     });
     // Finish the library's one-time resize observer before counting captures.
@@ -384,57 +382,29 @@ for (const theme of ["light", "dark"] as const) {
         "data-glass-scroll",
         "native",
       );
-      await expect
-        .poll(() =>
-          page.evaluate(
-            () =>
-              (window as unknown as GlassProbeWindow).__liquidGLRenderer__
-                ._output?.version ?? 0,
-          ),
-        )
-        .toBeGreaterThan(before);
       const frame = await page.evaluate(() => {
         const renderer = (window as unknown as GlassProbeWindow)
           .__liquidGLRenderer__;
         const workspace = document.querySelector<HTMLElement>(".workspace")!;
         const main = document.querySelector("#workspace-content")!;
         const contentBounds = main.getBoundingClientRect();
-        // LiquidGL updateMask only hides native content where a textured lens
-        // intersects it. A header that initially sits above main legitimately
-        // starts without a mask and gains one when content scrolls beneath it.
-        const lensOverlapsContent = [
-          ...document.querySelectorAll<HTMLElement>("[data-liquid-lens]"),
-        ].some((lens) => {
-          const bounds = lens.getBoundingClientRect();
-          return (
-            bounds.left < contentBounds.right &&
-            bounds.right > contentBounds.left &&
-            bounds.top < contentBounds.bottom &&
-            bounds.bottom > contentBounds.top
-          );
-        });
         return {
           after: renderer._output?.version ?? 0,
           layerCount: renderer._contentLayers.length,
-          layerTop: renderer._contentLayers[0]?._frameRect?.top,
           mainTop: contentBounds.top,
           mask: getComputedStyle(main).maskImage,
-          lensOverlapsContent,
           scrollTop: workspace.scrollTop,
           pageScroll: window.scrollY,
         };
       });
       expect(frame.scrollTop).toBe(top);
       expect(frame.pageScroll).toBe(0);
-      expect(frame.layerCount).toBe(1);
-      expect(frame.layerTop).toBeCloseTo(frame.mainTop, 2);
-      expect(frame.after).toBeGreaterThan(before);
-      if (frame.lensOverlapsContent)
-        expect(frame.mask).toMatch(/^url\(["']?#liquidgl-mask-\d+["']?\)$/);
-      else expect(frame.mask).toBe("none");
+      expect(frame.layerCount).toBe(0);
+      expect(frame.after).toBeGreaterThanOrEqual(before);
+      expect(frame.mask).toBe("none");
       const newSidebarPixels = await page.screenshot({ clip: sidebarClip });
       const newToolbarPixels = await page.screenshot({ clip: toolbarClip });
-      expect(newSidebarPixels.equals(sidebarPixels)).toBe(false);
+      expect(newSidebarPixels.equals(sidebarPixels)).toBe(true);
       expect(newToolbarPixels.equals(toolbarPixels)).toBe(false);
       sidebarPixels = newSidebarPixels;
       toolbarPixels = newToolbarPixels;

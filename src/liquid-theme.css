@@ -157,9 +157,10 @@ main {
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.12);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.12);
 }
-/* Fast-changing telemetry stays on the browser's compositor. LiquidGL supplies
-   a translucent wallpaper/reflection layer, never a frozen copy of the charts.
-   This policy is constant for the whole detail page, including during scroll. */
+/* Live page content stays on the browser's scroll compositor. A JS-driven
+   content texture and its moving SVG mask cannot follow asynchronous scroll
+   when a GPU frame is late. LiquidGL supplies wallpaper optics underneath the
+   native material; no cached page or mask is moved over the live content. */
 [data-glass-content="compositor"] [data-liquid-glass-layer] {
   opacity: 0.25;
 }

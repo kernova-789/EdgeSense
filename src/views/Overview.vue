@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { vSelectionRail } from "../appearance/selectionRail";
 import {
   ArrowUpRight,
   ArrowRight,
@@ -13,6 +14,10 @@ import {
   Clock3,
 } from "lucide-vue-next";
 import { store } from "../store";
+import { colorTheme } from "../appearance/preferences";
+import { getColorTheme } from "../appearance/themes";
+import ThemeLandscape from "../components/ThemeLandscape.vue";
+import ThemePattern from "../components/ThemePattern.vue";
 import {
   formatTime,
   healthLabels,
@@ -23,6 +28,8 @@ import {
 import StatusPill from "../components/StatusPill.vue";
 import TrendChart from "../components/TrendChart.vue";
 const data = computed(() => store.data!);
+const landscape = computed(() => getColorTheme(colorTheme.value).landscape);
+const artwork = computed(() => getColorTheme(colorTheme.value).artwork);
 const online = computed(() =>
   data.value.sensors.filter((s) => s.enabled && s.online),
 );
@@ -40,10 +47,19 @@ const current = computed(
 </script>
 <template>
   <section class="overview-top">
-    <div class="hero-card glass">
+    <div
+      class="hero-card glass"
+      :class="{ 'story-hero': landscape || artwork }"
+    >
       <div class="hero-copy">
         <span class="hero-label"><span class="live-dot" /> 设备监测进行中</span>
-        <h2>感知变化，<br />让运行更<span>从容。</span></h2>
+        <h2 v-if="landscape === 'confluence'">
+          汇聚每个信号，<br /><span>看见运行全貌。</span>
+        </h2>
+        <h2 v-else-if="landscape === 'summit'">
+          步步洞察，<br /><span>向稳健攀登。</span>
+        </h2>
+        <h2 v-else>感知变化，<br />让运行更<span>从容。</span></h2>
         <p>
           {{ data.machines.length }} 台机器已纳入监测 ·
           {{ online.length }} 个传感器在线
@@ -52,7 +68,33 @@ const current = computed(
           >查看诊断 <ArrowUpRight :size="16"
         /></RouterLink>
       </div>
-      <div class="hero-signal" aria-hidden="true">
+      <div
+        v-if="landscape"
+        class="hero-landscape"
+        :data-landscape="landscape"
+        aria-hidden="true"
+      >
+        <ThemeLandscape :variant="landscape" /><span
+          class="hero-landscape-caption"
+          >{{
+            landscape === "confluence"
+              ? "CONFLUENCE / 海纳百川"
+              : "ASCENT / 勇攀高峰"
+          }}</span
+        >
+      </div>
+      <div
+        v-else-if="artwork"
+        class="hero-landscape balanced-hero-art"
+        :data-artwork="artwork"
+        aria-hidden="true"
+      >
+        <ThemePattern :variant="artwork" /><span
+          class="hero-landscape-caption"
+          >{{ getColorTheme(colorTheme).name }}</span
+        >
+      </div>
+      <div v-else class="hero-signal" aria-hidden="true">
         <div class="signal-ring ring-1" />
         <div class="signal-ring ring-2" />
         <div class="signal-ring ring-3" />
@@ -100,7 +142,7 @@ const current = computed(
     </div>
   </section>
   <section class="section-block">
-    <div class="section-heading">
+    <div class="section-heading" data-motion-reveal>
       <h2>
         机器状态 <span class="count-label">{{ data.machines.length }}</span>
       </h2>
@@ -114,7 +156,7 @@ const current = computed(
         :key="machine.id"
         :to="`/machines?id=${machine.id}`"
         class="machine-card glass"
-        ><div class="card-top">
+        ><div class="card-top" data-motion-reveal>
           <div class="machine-identity">
             <span class="machine-icon"><Factory :size="21" /></span>
             <div>
@@ -146,18 +188,25 @@ const current = computed(
   </section>
   <section class="overview-bottom">
     <div class="glass chart-card">
-      <div class="section-heading">
+      <div class="section-heading" data-motion-reveal>
         <div>
           <h2>实时振动趋势</h2>
           <p class="small muted">
             加速度有效值 · g <span class="chart-demo-label">模拟趋势</span>
           </p>
         </div>
-        <div class="segmented compact-tabs">
+        <div
+          class="segmented compact-tabs"
+          role="group"
+          aria-label="振动趋势时间范围"
+          v-selection-rail="{ value: range, selector: 'button.selected' }"
+          data-selection-reveal=".chart-card > .trend-chart"
+        >
           <button
             v-for="r in ['1h', '6h', '24h']"
             :key="r"
             :class="{ selected: range === r }"
+            :aria-pressed="range === r"
             @click="range = r"
           >
             {{ r }}
@@ -169,7 +218,7 @@ const current = computed(
           <option v-for="s in online" :key="s.id" :value="s.id">
             {{ s.name }} · {{ s.port }}
           </option></select
-        ><span class="chart-current"
+        ><span class="chart-current" :data-motion-key="selected"
           >{{ current.rms.toFixed(2) }} <small>g</small></span
         >
       </div>
@@ -182,7 +231,7 @@ const current = computed(
       />
     </div>
     <div class="glass event-card">
-      <div class="section-heading">
+      <div class="section-heading" data-motion-reveal>
         <h2>最新动态</h2>
         <RouterLink to="/settings" class="text-button"
           ><ArrowUpRight :size="17"
@@ -208,6 +257,7 @@ const current = computed(
         v-for="op in data.operations.slice(0, 1)"
         :key="op.id"
         class="event-item"
+        data-motion-enter
       >
         <span class="event-icon blue"><Clock3 :size="16" /></span>
         <div>
@@ -218,7 +268,7 @@ const current = computed(
     </div>
   </section>
   <section class="section-block">
-    <div class="section-heading">
+    <div class="section-heading" data-motion-reveal>
       <h2>测点速览</h2>
       <RouterLink to="/sensors" class="text-button"
         >全部传感器 <ArrowRight :size="15"

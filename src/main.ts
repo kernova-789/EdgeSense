@@ -1,6 +1,7 @@
 import { createApp } from "vue";
 import { createRouter, createWebHashHistory } from "vue-router";
 import App from "./App.vue";
+import { installNavigationRecovery } from "./navigation";
 import "./style.css";
 import "./liquid-theme.css";
 import "./color-themes.css";
@@ -10,6 +11,12 @@ import "./interface.css";
 import "./telemetry.css";
 import "./readability.css";
 import "./monochrome.css";
+import "./selection-motion.css";
+import "./select-motion.css";
+import "./diagnostics.css";
+import "./story-themes.css";
+import "./balanced-themes.css";
+import "./company.css";
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -58,6 +65,11 @@ const router = createRouter({
       meta: { title: "数据与训练", subtitle: "学习正常工况，发现细微变化。" },
     },
     {
+      path: "/company",
+      component: () => import("./views/Company.vue"),
+      meta: { title: "公司介绍", subtitle: "了解这份产品背后的理念与方向。" },
+    },
+    {
       path: "/settings",
       component: () => import("./views/Settings.vue"),
       meta: { title: "记录与设置", subtitle: "追溯每次变化，按你的习惯工作。" },
@@ -65,4 +77,5 @@ const router = createRouter({
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],
 });
+installNavigationRecovery(router);
 createApp(App).use(router).mount("#app");

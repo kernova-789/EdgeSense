@@ -9,6 +9,7 @@ import type { AcquisitionMode, Sensor, Snapshot } from "../domain";
 import type { EdgeApi } from "./types";
 import { createRecordId as uid } from "../utils/recordId";
 import { createMockTelemetryRuntime } from "../telemetry/mockRuntime";
+import { mockDiagnosticReports } from "../diagnostics/mock";
 
 import {
   submitMockSupport,
@@ -64,7 +65,7 @@ function makeSensor(
     parity: "none",
     online: index !== 4,
     monitoring: index !== 4,
-    phase: "raw",
+    phase: mode === "feature" ? "feature" : "raw",
     temperature: 38.4 + index * 2.1,
     rms: index === 3 ? 3.42 : 1.1 + index * 0.22,
     sound: 46.2 + index * 2.4,
@@ -171,10 +172,15 @@ function persist() {
     /* Session-only fallback. */
   }
 }
-function result() {
+function result(save = true) {
   data.updatedAt = now();
-  persist();
-  return clone(data);
+  if (save) persist();
+  const snapshot = clone(data);
+  snapshot.diagnosticReports = mockDiagnosticReports(
+    snapshot.sensors,
+    snapshot.updatedAt,
+  );
+  return snapshot;
 }
 function log(message: string) {
   data.operations.unshift({ id: uid(), at: now(), message });
@@ -190,6 +196,7 @@ function requireIdle(id: string) {
     throw new Error("该传感器正在学习，请先取消学习再修改配置。");
 }
 function tick() {
+  let completed = false;
   tickIndex++;
   data.sensors.forEach((s, i) => {
     for (const route of ["raw", "feature"] as const) {
@@ -235,10 +242,13 @@ function tick() {
       job.progress = Math.min(100, job.progress + 4);
       if (job.progress === 100) {
         job.state = "completed";
+        completed = true;
         log(`${sensor(job.sensorId).name} 正常工况学习完成，待启用专用模型`);
       }
     });
-  return result();
+  // Live readings have no value after a refresh. Avoid synchronous storage
+  // writes on every status tick; user changes and completed jobs still persist.
+  return result(completed);
 }
 const telemetryRuntime = createMockTelemetryRuntime({
   sensor,

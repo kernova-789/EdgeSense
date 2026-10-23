@@ -447,7 +447,7 @@ onBeforeUnmount(() => {
         <div class="support-receipt" role="status" aria-live="polite">
           <CheckCircle2 v-if="ticket" :size="28" />
           <RefreshCw v-else :size="28" :class="{ spin: reading }" />
-          <h3>{{ statusTitle }}</h3>
+          <h3 :data-motion-key="statusTitle">{{ statusTitle }}</h3>
           <p class="support-id">请求编号：{{ lastId }}</p>
           <p v-if="ticket">更新于 {{ formatTime(ticket.updatedAt, true) }}</p>
         </div>
@@ -457,7 +457,9 @@ onBeforeUnmount(() => {
           class="support-remote"
           aria-label="远程协助会话"
         >
-          <h3><ShieldCheck :size="19" />{{ remoteTitle }}</h3>
+          <h3 :data-motion-key="remoteTitle">
+            <ShieldCheck :size="19" />{{ remoteTitle }}
+          </h3>
           <p>连接目标：{{ identity?.name }} · {{ identity?.id }}</p>
           <template v-if="remote">
             <p>技术人员：{{ remote.technician.name }}</p>
@@ -472,7 +474,7 @@ onBeforeUnmount(() => {
           <p v-else>
             申请已绑定终端编号。技术人员发起连接后，您可在这里确认本次操作范围。
           </p>
-          <div v-if="canDecide" class="support-actions">
+          <div v-if="canDecide" class="support-actions" data-motion-enter>
             <button class="button" :disabled="busy" @click="action('decline')">
               拒绝本次连接
             </button>
@@ -616,7 +618,11 @@ onBeforeUnmount(() => {
               >附带设备状态摘要（可选）</span
             ></label
           >
-          <div v-if="form.diagnostics" class="support-diagnostics">
+          <div
+            v-if="form.diagnostics"
+            class="support-diagnostics"
+            data-motion-enter
+          >
             <strong>将附带以下信息</strong>
             <p>
               前端版本、数据更新时间、连接状态和传感器数量。摘要取自最近一次设备状态更新。
@@ -695,6 +701,7 @@ onBeforeUnmount(() => {
     <aside
       v-if="remoteActive && !open"
       class="remote-support-banner"
+      data-motion-enter
       aria-label="远程协助状态"
       data-liquid-ignore
     >

@@ -1,8 +1,77 @@
 import { expect, test } from "@playwright/test";
-import {
-  GLASS_MAX_CONTENT_PIXELS,
-  GLASS_MAX_VIEWPORT_PIXELS,
-} from "../../src/liquid-glass/renderBudget";
+import { GLASS_MAX_VIEWPORT_PIXELS } from "../../src/liquid-glass/renderBudget";
+
+test("屏幕外玻璃预览不更新整屏裁剪，滚入视口时恢复光学几何", async ({
+  page,
+}) => {
+  await page.goto("/#/settings?tab=system");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-glass-renderer",
+    /^(webgl2?|webgpu)$/,
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const renderer = (window as any).__liquidGLRenderer__;
+        return !!renderer?._output?.version && !renderer._capturing;
+      }),
+    )
+    .toBe(true);
+  await page.waitForTimeout(650);
+  const result = await page.evaluate(async () => {
+    const host = document.querySelector<HTMLElement>(
+      "[data-liquid-glass-layer]",
+    )!;
+    const workspace = document.querySelector<HTMLElement>(".workspace")!;
+    const preview = document.querySelector<HTMLElement>(
+      "[data-liquid-lens][data-liquid-kind=preview]",
+    )!;
+    const clips = new Set([host.style.clipPath]);
+    let reads = 0;
+    const restore = [
+      ...document.querySelectorAll<HTMLElement>(".sidebar, .topbar"),
+    ].map((el) => {
+      const original = el.getBoundingClientRect;
+      el.getBoundingClientRect = function () {
+        reads++;
+        return original.call(this);
+      };
+      return () => {
+        el.getBoundingClientRect = original;
+      };
+    });
+    for (let i = 0; i < 16; i++) {
+      workspace.scrollTop += 12;
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      clips.add(host.style.clipPath);
+    }
+    restore.forEach((fn) => fn());
+    return { clips: clips.size, reads, preview: preview.style.display };
+  });
+  expect(result.clips).toBe(1);
+  expect(result.reads).toBe(0);
+  expect(result.preview).toBe("none");
+  await page.locator(".glass-effect-preview").scrollIntoViewIfNeeded();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const proxy = document.querySelector<HTMLElement>(
+          "[data-liquid-lens][data-liquid-kind=preview]",
+        )!;
+        const a = proxy.getBoundingClientRect();
+        const b = document
+          .querySelector(".glass-effect-preview")!
+          .getBoundingClientRect();
+        return (
+          getComputedStyle(proxy).display !== "none" &&
+          Math.abs(a.top - b.top) < 1
+        );
+      }),
+    )
+    .toBe(true);
+});
 
 test.describe("Retina 玻璃绘图预算", () => {
   test.use({ deviceScaleFactor: 2 });
@@ -26,13 +95,12 @@ test.describe("Retina 玻璃绘图预算", () => {
       .poll(() =>
         page.evaluate(() => {
           const r = (window as any).__liquidGLRenderer__;
-          return !!r?._contentLayers[0]?.version && !r._capturing;
+          return !!r?._output?.version && !r._capturing;
         }),
       )
       .toBe(true);
     const metrics = await page.evaluate(async () => {
       const r = (window as any).__liquidGLRenderer__;
-      const layer = r._contentLayers[0];
       const workspace = document.querySelector<HTMLElement>(".workspace")!;
       const material = () =>
         [".sidebar", ".topbar", ".glass-effect-preview"].map((selector) => {
@@ -45,36 +113,30 @@ test.describe("Retina 玻璃绘图预算", () => {
           ];
         });
       const before = material();
-      let latest = r._output.version;
-      let advanced = true;
+      const initialVersion = r._output.version;
       for (let index = 0; index < 8; index++) {
         workspace.scrollTop += 64;
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         );
-        advanced &&= r._output.version > latest;
-        latest = r._output.version;
       }
       return {
         dpr: window.devicePixelRatio,
         pixels: r.canvas.width * r.canvas.height,
-        contentPixels: layer.canvas.width * layer.canvas.height,
+        contentLayers: r._contentLayers.length,
         before,
         after: material(),
-        advanced,
-        actualTop: layer.el.getBoundingClientRect().top,
-        cachedTop: layer._frameRect.top,
+        idleWallpaper: r._output.version === initialVersion,
+        mask: getComputedStyle(document.querySelector("main")!).maskImage,
       };
     });
     expect(metrics.dpr).toBe(2);
     expect(metrics.pixels).toBeLessThanOrEqual(GLASS_MAX_VIEWPORT_PIXELS);
-    expect(metrics.contentPixels).toBeLessThanOrEqual(
-      GLASS_MAX_CONTENT_PIXELS + 8192,
-    );
-    expect(metrics.advanced).toBe(true);
+    expect(metrics.contentLayers).toBe(0);
+    expect(metrics.idleWallpaper).toBe(true);
     expect(metrics.after).toEqual(metrics.before);
     expect(metrics.after.every((surface) => surface[0] === "true")).toBe(true);
-    expect(metrics.cachedTop).toBeCloseTo(metrics.actualTop, 2);
+    expect(metrics.mask).toBe("none");
 
     await page.goto("/#/sensors/sensor-1?tab=signals");
     const chart = page.locator(".signal-chart canvas").first();
@@ -92,86 +154,42 @@ test.describe("Retina 玻璃绘图预算", () => {
   });
 });
 
-test("玻璃采样范围外的悬停过渡不逐帧重绘长页面，滚入范围后实时跟踪", async ({
-  page,
-}) => {
+test("悬停过渡与滚动使用原生画面，不创建长页面光学缓存", async ({ page }) => {
   await page.goto("/#/settings?tab=system");
   await expect(page.locator("html")).toHaveAttribute(
     "data-glass-renderer",
     /^(webgl2?|webgpu)$/,
-    { timeout: 20000 },
   );
   await page.evaluate(() => {
-    const main = document.querySelector("main")!;
     const style = document.createElement("style");
     style.textContent =
       ".optical-hover-budget{position:absolute;left:60%;top:300px;width:120px;height:44px;z-index:2;background:rgb(255,0,0);transition:background-color 900ms linear!important}.optical-hover-budget:hover{background:rgb(0,0,255)}";
     const button = document.createElement("button");
     button.className = "optical-hover-budget";
     button.textContent = "悬停性能测试";
-    main.append(style, button);
-  });
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const r = (window as any).__liquidGLRenderer__;
-        const layer = r?._contentLayers[0];
-        return (
-          !!layer?.version && !layer.dirty && !layer.animations && !r._capturing
-        );
-      }),
-    )
-    .toBe(true);
-  await page.evaluate(() => {
-    const layer = (window as any).__liquidGLRenderer__._contentLayers[0];
-    const update = layer.update;
-    (window as any).__opticalHoverPaints = 0;
-    layer.update = function (...args: unknown[]) {
-      if (this.dirty || this.animations) (window as any).__opticalHoverPaints++;
-      return update.apply(this, args);
-    };
+    document.querySelector("main")!.append(style, button);
   });
   const button = page.getByRole("button", { name: "悬停性能测试" });
-  const animating = () =>
-    button.evaluate((el) =>
-      el.getAnimations().some((a) => a.playState === "running"),
-    );
   await button.hover();
-  await expect.poll(animating).toBe(true);
   await expect
     .poll(() =>
-      page.evaluate(
-        () => (window as any).__liquidGLRenderer__._contentLayers[0].animations,
+      button.evaluate((el) =>
+        el.getAnimations().some((a) => a.playState === "running"),
       ),
     )
-    .toBe(0);
-  await expect.poll(animating).toBe(false);
-  expect(
-    await page.evaluate(() => (window as any).__opticalHoverPaints),
-  ).toBeLessThan(8);
-
-  // Start the reverse transition, then bring it into the conservative optical
-  // sample bounds. The cache must resume tracking before the transition ends.
+    .toBe(true);
+  await expect(button).toHaveCSS("background-color", "rgb(0, 0, 255)");
   await page.mouse.move(1, 1);
-  await expect.poll(animating).toBe(true);
-  await page.locator(".workspace").evaluate((el) => {
-    el.scrollTop = 300;
-  });
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () => (window as any).__liquidGLRenderer__._contentLayers[0].animations,
-      ),
-    )
-    .toBeGreaterThan(0);
-  await expect.poll(animating).toBe(false);
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () => (window as any).__liquidGLRenderer__._contentLayers[0].animations,
-      ),
-    )
-    .toBe(0);
+  await page.locator(".workspace").evaluate((el) => (el.scrollTop = 300));
+  await expect(button).toHaveCSS("background-color", "rgb(255, 0, 0)");
+  expect(
+    await page.evaluate(
+      () => (window as any).__liquidGLRenderer__._contentLayers.length,
+    ),
+  ).toBe(0);
+  expect(
+    await page.locator("main").evaluate((el) => getComputedStyle(el).maskImage),
+  ).toBe("none");
 });
 
 test("29 张特征图只绘制视口附近的图，滚入后立即显示最新数据", async ({

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSelectionRail } from "../appearance/selectionRail";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import {
   onBeforeRouteLeave,
@@ -259,7 +260,7 @@ onBeforeRouteUpdate(() => {
     </div>
     <div class="glass sensor-detail-heading">
       <span class="sensor-detail-icon"><Cable :size="26" /></span>
-      <div class="grow">
+      <div class="grow" :data-motion-key="sensorId">
         <span class="eyebrow"
           >{{ sensor.port }} /
           {{
@@ -335,6 +336,7 @@ onBeforeRouteUpdate(() => {
     </div>
     <div
       class="sensor-detail-tabs"
+      v-selection-rail="{ value: tab, selector: 'button.selected' }"
       data-liquid-ignore
       role="tablist"
       aria-label="传感器详情分类"
@@ -379,7 +381,7 @@ onBeforeRouteUpdate(() => {
       </div>
       <template v-else-if="tab === 'signals'">
         <section class="glass signal-panel">
-          <div class="section-heading">
+          <div class="section-heading" data-motion-reveal>
             <div>
               <span class="eyebrow">TIME DOMAIN</span>
               <h2>三轴振动波形</h2>
@@ -422,18 +424,25 @@ onBeforeRouteUpdate(() => {
             最近批次不完整或完整性检查未通过，已停止绘制该批次及 FFT。
           </div>
         </section>
-        <section class="glass signal-panel">
-          <div class="section-heading">
+        <section id="sensor-spectrum-panel" class="glass signal-panel">
+          <div class="section-heading" data-motion-reveal>
             <div>
               <span class="eyebrow">FREQUENCY DOMAIN</span>
               <h2>振动频谱 · FFT</h2>
               <p class="small muted">去均值 · Hann 窗 · 单边峰值幅度谱</p>
             </div>
-            <div class="segmented">
+            <div
+              class="segmented"
+              role="group"
+              aria-label="FFT 分析轴"
+              v-selection-rail="{ value: axis, selector: 'button.selected' }"
+              data-selection-reveal="#sensor-spectrum-panel .signal-chart-plot"
+            >
               <button
                 v-for="a in ['x', 'y', 'z'] as const"
                 :key="a"
                 :class="{ selected: axis === a }"
+                :aria-pressed="axis === a"
                 :aria-label="`FFT ${a.toUpperCase()}轴`"
                 @click="axis = a"
               >
@@ -466,7 +475,7 @@ onBeforeRouteUpdate(() => {
           </p>
         </section>
         <section class="glass signal-panel">
-          <div class="section-heading">
+          <div class="section-heading" data-motion-reveal>
             <h2>设备映射与采集质量</h2>
             <span class="tiny-tag">{{
               data.source === "mock" ? "模拟映射" : "服务已发现"
@@ -543,7 +552,7 @@ onBeforeRouteUpdate(() => {
             v-memo="[feature, featureSeries(feature.key), timestamps]"
             class="glass feature-trend-card"
           >
-            <div class="section-heading">
+            <div class="section-heading" data-motion-reveal>
               <div>
                 <h3>{{ feature.label }}</h3>
                 <code>{{ feature.attribute }}</code>
@@ -576,12 +585,13 @@ onBeforeRouteUpdate(() => {
     <div
       v-if="operation"
       class="telemetry-operation"
+      data-motion-enter
       data-liquid-ignore
       :class="{ failed: operation.state === 'failed' }"
       role="status"
     >
       <RefreshCw v-if="busy" class="spin" :size="17" /><span
-        ><strong>{{
+        ><strong :data-motion-key="operation.state">{{
           operation.state === "succeeded"
             ? "已完成并读回"
             : operation.state === "failed"

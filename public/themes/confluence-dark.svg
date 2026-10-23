@@ -1,0 +1,60 @@
+<!-- Original EdgeSense artwork: rivers meeting the sea, night edition. -->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="1600"
+  height="1100"
+  viewBox="0 0 1600 1100"
+  fill="none"
+>
+  <defs>
+    <linearGradient id="sky" x2="1500" y2="1100" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#09202d" />
+      <stop offset=".55" stop-color="#153f4b" />
+      <stop offset="1" stop-color="#0e2938" />
+    </linearGradient>
+    <linearGradient
+      id="water"
+      x1="0"
+      y1="200"
+      x2="1400"
+      y2="1200"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop stop-color="#60b5ae" stop-opacity=".2" />
+      <stop offset="1" stop-color="#27687e" stop-opacity=".56" />
+    </linearGradient>
+  </defs>
+  <path d="M0 0h1600v1100H0Z" fill="url(#sky)" />
+  <circle cx="1310" cy="148" r="146" fill="#c4b485" opacity=".1" />
+  <path
+    d="M-170 118C283 75 193 650 620 615S1109 289 1730 407V1200H-170Z"
+    fill="url(#water)"
+  />
+  <path
+    d="M-120 398C258 290 398 870 833 751S1310 490 1700 661V1200H-120Z"
+    fill="#347b87"
+    opacity=".3"
+  />
+  <path
+    d="M-70 774C319 667 498 1065 953 934S1339 824 1690 905V1200H-70Z"
+    fill="#081e30"
+    opacity=".4"
+  />
+  <g stroke="#9fdbd0" stroke-width="1.5" opacity=".27">
+    <path d="M-120 84C315 32 211 621 620 580S1143 253 1710 365" />
+    <path d="M-120 111C315 59 211 648 620 607S1143 280 1710 392" />
+    <path d="M-120 138C315 86 211 675 620 634S1143 307 1710 419" />
+  </g>
+  <path
+    d="M57-40C276 142 134 420 463 573S1001 525 1191 396"
+    stroke="#dbc28d"
+    stroke-width="2"
+    stroke-dasharray="3 12"
+    opacity=".3"
+  />
+  <g stroke="#9fdbd0" opacity=".19">
+    <path d="M1380 682v54m-27-27h54M1190 985v30m-15-15h30" />
+    <circle cx="463" cy="573" r="12" />
+    <circle cx="1191" cy="396" r="9" />
+  </g>
+</svg>

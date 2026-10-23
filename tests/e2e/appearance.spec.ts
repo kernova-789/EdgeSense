@@ -8,6 +8,8 @@ const themes = [
   ["琥珀金", "amber"],
   ["石墨灰", "graphite"],
   ["炭夜蓝紫", "one-dark-pro"],
+  ["海纳百川", "confluence"],
+  ["勇攀高峰", "summit"],
 ] as const;
 test.use({ hasTouch: true });
 
@@ -16,7 +18,7 @@ async function openAppearance(page: Page) {
   await expect(
     page.getByRole("heading", { name: "让界面，也有你的风格" }),
   ).toBeVisible();
-  await expect(page.locator(".color-theme-card")).toHaveCount(8);
+  await expect(page.locator(".color-theme-card")).toHaveCount(16);
 }
 
 test("彩色主题的浅深版本即时生效，保留独立的玻璃与主题偏好", async ({
@@ -225,7 +227,7 @@ test("新增动效会触发且能完整收尾，快速切页后玻璃停止重�
         };
       }),
     )
-    .toEqual({ classes: 0, cachedAnimations: [0], mainTransform: "none" });
+    .toEqual({ classes: 0, cachedAnimations: [], mainTransform: "none" });
   await page.getByRole("button", { name: "使用帮助", exact: true }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect

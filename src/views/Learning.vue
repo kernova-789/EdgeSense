@@ -173,13 +173,17 @@ function exportJob(job: LearningJob) {
     </div>
     <div class="learning-target">
       <label
-        >选择学习对象<select v-model="sensorId" :disabled="busy">
+        >选择学习对象<select
+          v-model="sensorId"
+          :disabled="busy"
+          aria-label="选择学习对象"
+        >
           <option v-for="s in sensors" :key="s.id" :value="s.id">
             {{ s.name }} · {{ s.port }}
           </option>
         </select></label
       >
-      <div v-if="sensor" class="target-info">
+      <div v-if="sensor" class="target-info" :data-motion-key="sensorId">
         <span>{{
           data.machines.find((m) => m.id === sensor?.machineId)?.name ||
           "未分配机器"
@@ -211,11 +215,11 @@ function exportJob(job: LearningJob) {
           ><Check v-if="mode === item.value" :size="12" /></span
       ></label>
     </div>
-    <div v-if="running" class="active-learning">
+    <div v-if="running" class="active-learning" data-motion-enter>
       <div class="section-heading">
         <div>
           <span class="eyebrow">LEARNING IN PROGRESS</span>
-          <h3>{{ stage(running) }}</h3>
+          <h3 :data-motion-key="stage(running)">{{ stage(running) }}</h3>
         </div>
         <strong class="progress-value"
           >{{ running.progress }}<small>%</small></strong
@@ -232,10 +236,25 @@ function exportJob(job: LearningJob) {
         <span :style="{ width: `${running.progress}%` }" />
       </div>
       <div class="learning-stages">
-        <span :class="{ done: running.progress >= 35 }">01 采集</span
-        ><span :class="{ done: running.progress >= 55 }">02 质量检查</span
-        ><span :class="{ done: running.progress >= 88 }">03 训练</span
-        ><span>04 评估</span>
+        <span
+          :class="{
+            done: running.progress >= 35,
+            active: running.progress < 35,
+          }"
+          >01 采集</span
+        ><span
+          :class="{
+            done: running.progress >= 55,
+            active: running.progress >= 35 && running.progress < 55,
+          }"
+          >02 质量检查</span
+        ><span
+          :class="{
+            done: running.progress >= 88,
+            active: running.progress >= 55 && running.progress < 88,
+          }"
+          >03 训练</span
+        ><span :class="{ active: running.progress >= 88 }">04 评估</span>
       </div>
       <div class="section-heading">
         <p class="small muted">
@@ -250,7 +269,7 @@ function exportJob(job: LearningJob) {
         </button>
       </div>
     </div>
-    <div v-else class="learning-action">
+    <div v-else class="learning-action" data-motion-enter>
       <p><CircleCheck :size="17" /> 请覆盖机器常用的转速与负载工况</p>
       <button
         class="button primary"
@@ -265,7 +284,7 @@ function exportJob(job: LearningJob) {
     </div>
   </div>
   <section class="section-block">
-    <div class="section-heading">
+    <div class="section-heading" data-motion-reveal>
       <h2>
         学习记录 <span class="count-label">{{ data.jobs.length }}</span>
       </h2>
@@ -281,8 +300,13 @@ function exportJob(job: LearningJob) {
       </p>
     </div>
     <div v-else class="job-list">
-      <article v-for="job in data.jobs" :key="job.id" class="glass job-card">
-        <div class="job-icon">
+      <article
+        v-for="job in data.jobs"
+        :key="job.id"
+        class="glass job-card"
+        :data-job-state="job.state"
+      >
+        <div class="job-icon" :data-motion-key="job.state" data-motion-reveal>
           <Sparkles v-if="job.state === 'running'" :size="22" /><CircleCheck
             v-else-if="job.state === 'completed'"
             :size="22"
@@ -296,7 +320,11 @@ function exportJob(job: LearningJob) {
           <p class="muted small">
             {{ formatTime(job.startedAt, true) }} · {{ stage(job) }}
           </p>
-          <div v-if="job.state === 'completed'" class="job-routes">
+          <div
+            v-if="job.state === 'completed'"
+            class="job-routes"
+            data-motion-enter
+          >
             <span v-for="r in routes(job.mode)" :key="r"
               ><Check :size="12" />{{ routeLabels[r] }}模型已就绪</span
             >

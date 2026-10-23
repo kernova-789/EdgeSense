@@ -76,7 +76,7 @@
 
 /* Keep the primary action and navigation selection unmistakable in both modes. */
 :root[data-color-theme="mono"][data-theme]
-  :is(.brand-mark, .button.primary, .nav-link.active) {
+  :is(.brand-mark:not(.brand-mark-image), .button.primary, .nav-link.active) {
   color: var(--surface-solid);
   background: var(--text);
   border-color: var(--text);

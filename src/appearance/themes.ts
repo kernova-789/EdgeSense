@@ -1,3 +1,5 @@
+import { BALANCED_THEMES } from "./balancedThemes";
+
 export type ColorThemeId =
   | "lagoon"
   | "aurora"
@@ -6,8 +8,23 @@ export type ColorThemeId =
   | "amber"
   | "graphite"
   | "one-dark-pro"
+  | "confluence"
+  | "summit"
+  | "classic-blue"
+  | "obsidian-gold"
+  | "cream-mocha"
+  | "forest-calm"
+  | "sakura"
+  | "cyber-aurora"
   | "mono";
 export type ColorMode = "light" | "dark";
+export type ThemeArtwork =
+  | "blueprint"
+  | "facet"
+  | "arch"
+  | "canopy"
+  | "petal"
+  | "prism";
 
 export interface ThemeColors {
   background: string;
@@ -22,12 +39,16 @@ export interface ThemeColors {
   glass: string;
   /** Optional channel colors, independent of the interface's accent color. */
   signalColors?: readonly [string, string, string];
+  illustrationAccent?: string;
 }
 export interface ColorTheme {
   id: ColorThemeId;
   name: string;
   description: string;
   swatches: string[];
+  landscape?: "confluence" | "summit";
+  composition?: "balanced";
+  artwork?: ThemeArtwork;
   light: ThemeColors;
   dark: ThemeColors;
 }
@@ -245,6 +266,77 @@ export const THEMES: ColorTheme[] = [
       signalColors: ["#98c379", "#61afef", "#c678dd"],
     },
   },
+  {
+    id: "confluence",
+    name: "海纳百川",
+    description: "百川汇流、海面光纹与温润的水岸玻璃",
+    swatches: ["#126f7a", "#bce3dc", "#d4bb8d"],
+    landscape: "confluence",
+    light: {
+      background: "#e5efee",
+      solid: "#f8fcfa",
+      soft: "#eaf3f0",
+      text: "#183c45",
+      muted: "#526e75",
+      faint: "#6e868b",
+      accent: "#126f7a",
+      strong: "#0e5864",
+      accentSoft: "#d9eeea",
+      glass: "#c6e7e3",
+      signalColors: ["#126f7a", "#476caa", "#946b29"],
+      illustrationAccent: "#946b29",
+    },
+    dark: {
+      background: "#0a202d",
+      solid: "#15303b",
+      soft: "#203e48",
+      text: "#e2f2ef",
+      muted: "#adc9ca",
+      faint: "#87abad",
+      accent: "#7bd7ce",
+      strong: "#adebe2",
+      accentSoft: "#244a50",
+      glass: "#1b4854",
+      signalColors: ["#7bd7ce", "#8cbaf0", "#e3c38a"],
+      illustrationAccent: "#e3c38a",
+    },
+  },
+  {
+    id: "summit",
+    name: "勇攀高峰",
+    description: "层叠山脊、登高路径与沉静的岩石质感",
+    swatches: ["#486b59", "#d4dcd4", "#c09665"],
+    landscape: "summit",
+    light: {
+      background: "#eeeee8",
+      solid: "#fcfcf8",
+      soft: "#edeee7",
+      text: "#2b3934",
+      muted: "#606f66",
+      faint: "#7b897e",
+      accent: "#486b59",
+      strong: "#355341",
+      accentSoft: "#e1eadd",
+      glass: "#d4e0d5",
+      signalColors: ["#486b59", "#a06d30", "#4b75a4"],
+      illustrationAccent: "#a06d30",
+    },
+    dark: {
+      background: "#1b2529",
+      solid: "#27353a",
+      soft: "#334247",
+      text: "#edf2e8",
+      muted: "#bac9c1",
+      faint: "#92aaa1",
+      accent: "#b5d5a4",
+      strong: "#d5e9c7",
+      accentSoft: "#3c503f",
+      glass: "#405850",
+      signalColors: ["#b5d5a4", "#e7bb83", "#8bb9dc"],
+      illustrationAccent: "#e7bb83",
+    },
+  },
+  ...BALANCED_THEMES,
   {
     id: "mono",
     name: "纯白 / 纯黑",

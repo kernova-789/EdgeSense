@@ -1,5 +1,6 @@
 import { readonly, ref } from "vue";
 import { applyReadabilityTheme } from "./readability";
+import { primaryButtonInk } from "./contrast";
 import {
   getColorTheme,
   normalizeColorTheme,
@@ -33,11 +34,15 @@ function save(key: string, value: string) {
 }
 
 export function applyColorTheme(mode: ColorMode) {
-  const colors = getColorTheme(palette.value)[mode];
+  const theme = getColorTheme(palette.value);
+  const colors = theme[mode];
   const dark = mode === "dark";
   const values: Record<string, string> = {
     "--bg": colors.background,
-    "--surface": rgba(colors.solid, dark ? 0.82 : 0.72),
+    "--surface": rgba(
+      colors.solid,
+      theme.composition === "balanced" ? 0.96 : dark ? 0.82 : 0.72,
+    ),
     "--surface-solid": colors.solid,
     "--surface-soft": colors.soft,
     "--text": colors.text,
@@ -58,16 +63,19 @@ export function applyColorTheme(mode: ColorMode) {
     "--signal-3": colors.signalColors?.[2] ?? "var(--amber)",
     "--theme-brand-start": colors.accent,
     "--theme-brand-end": colors.strong,
-    "--theme-primary-ink": dark ? colors.background : "#ffffff",
+    "--theme-primary-ink": primaryButtonInk(colors, mode),
     "--theme-hero-from": rgba(colors.accent, dark ? 0.17 : 0.12),
     "--theme-hero-to": rgba(colors.glass, dark ? 0.08 : 0.28),
     "--theme-preview-from": colors.accentSoft,
     "--theme-preview-to": colors.glass,
     "--theme-accent-glow": rgba(colors.accent, 0.15),
+    "--story-secondary": colors.illustrationAccent ?? colors.accent,
     "--status-normal": dark ? "#82c8c3" : "#287f85",
     "--status-normal-soft": dark ? "#23454b" : "#deeeed",
   };
   document.documentElement.dataset.colorTheme = palette.value;
+  document.documentElement.dataset.themeComposition =
+    theme.composition ?? "glass";
   for (const [key, value] of Object.entries(values))
     document.documentElement.style.setProperty(key, value);
   applyReadabilityTheme(colors, palette.value === "mono", dark);
