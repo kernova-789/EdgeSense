@@ -29,7 +29,7 @@
 | POST | `/diagnostics`                             | `DiagnosticTask`，新建时 `id` 为空                                | `Snapshot`                              |
 | POST | `/alarms/:id/acknowledge`                  | `{}`                                                              | `Snapshot`                              |
 
-完整 TypeScript 定义在 `src/domain.ts` 和 `src/api/types.ts`。生产接入时模型选择接口应扩展为具体 `modelId`、版本与绑定信息，任务创建应加入幂等键，配置保存应加入版本号以拒绝跨客户端过期修改。
+完整 TypeScript 定义在 `frontend/src/domain.ts` 和 `frontend/src/api/types.ts`。普通配置已支持可选 `revision`（提交时为期望修订，成功后服务递增）；模型 ID、版本与任务幂等仍需服务共同落实，见本文末尾约定。HTTP 快照及普通修改响应通过 `frontend/src/api/validation.ts` 校验核心结构，未知可选字段保留。
 
 ## 快照结构
 
@@ -51,7 +51,7 @@ interface Snapshot {
 
 `capabilities` 提供可选择的型号、名称、说明、是否可用、波特率列表和采样率列表。当前页面按该列表生成型号和参数选项，未来可扩展量程、单位、支持的数据通道及功能配置 schema。型号不支持的能力不能靠前端猜测。
 
-`Sensor` 包含基础配置、`online`、`monitoring`、当前采集 `phase`、当前指标，以及原始振动和特征两条路线的模型绑定、结果与时间。温度为 °C，加速度有效值为 g；其他物理量及单位需要联调确认。
+`Sensor` 包含基础配置、`online`、`monitoring`、当前采集 `phase`、当前指标，以及原始振动和特征两条路线的模型绑定、结果与时间。温度为 °C。`rmsUnit?: "g" | "m/s²"` 指定快照加速度单位；兼容旧快照时缺省为 g，页面统一换算为 m/s²。缺失指标可返回 null，不使用零代替。其他物理量按能力 / 特征元数据确认。
 
 `models.raw` 和 `models.feature` 各有 `source`、`version`、`ready`、可选 `sampleRate`、`learnedAt`。原始振动模型要求采样率匹配；生产兼容性判断还需要轴数、窗口长度、特征版本、归一化方式、传感器标定和测点绑定。当前实现只覆盖已有界面所需的采样率检查。
 
@@ -73,7 +73,7 @@ interface Snapshot {
 
 ## 多类型诊断结果
 
-AI 诊断页的展示契约为可选字段，不改变原有监测与模型选择接口。完整类型在 `src/diagnostics/types.ts`，页面说明见 [DIAGNOSTICS.md](DIAGNOSTICS.md)。
+AI 诊断页的展示契约为可选字段，不改变原有监测与模型选择接口。完整类型在 `frontend/src/diagnostics/types.ts`，页面说明见 [DIAGNOSTICS.md](DIAGNOSTICS.md)。
 
 ```typescript
 diagnosticReports: [
@@ -108,13 +108,15 @@ diagnosticReports: [
 
 `faultTypes?: FaultType[]` 可提供 `{ code, label, description, group, axis? }`，`group` 为 `vibration / temperature / stability / other`，`axis` 可为 `X / Y / Z`。未在目录中的代码仍显示结果名称或代码。正常与等待状态的 `findings` 为空；异常状态应带至少一项结果。暂未提供分类时省略报告，前端显示等待分类，不将既有的 `Health` 异常标记自动解释为某种具体故障。
 
-当前前端拒绝超过 15 秒、远期超过 3 秒、模式或采样率不匹配、输入路线不再有效及结构不完整的报告。正式接入需继续扩展配置修订和模型身份校验，并按设备采集周期定义有效期。具体异常类型、阈值、推理算法和分类模型尚未实现；模拟模式只提供界面示例。
+当前前端拒绝超过有效期（`Sensor.validForMs?`，缺省 15 秒）、远期超过 3 秒、模式或采样率不匹配、输入路线不再有效及结构不完整的报告。报告可携带 `configRevision?` 和 `modelBindings?: Partial<Record<Route, { id?: string; version: string }>>`；提供时逐项匹配当前传感器修订及模型，旧结果拒绝显示。正式有效期及设备 / 浏览器时钟偏差需按采集周期确认。具体异常类型、阈值、推理算法和分类模型尚未实现；模拟模式只提供界面示例。
 
 ## 正常工况学习
 
 用户确认机器处于正常工况后开始。选择 `alternating` 时分别训练两个模型，不合并为单个模型。模拟版本约 30 秒演示完成，真实训练耗时和进度由后端决定。
 
-当前 `LearningJob` 保存任务 ID、传感器、模式、采样率、开始时间、进度以及 `running / completed / cancelled`。阶段按模拟进度推导；真实接入时需要扩展明确阶段、两条路线的独立进度、失败状态、错误码、数据质量、模型产物 ID 和评估结果。
+`LearningJob.state` 为 `queued / running / completed / failed / cancelling / cancelled`；`stage?` 为 `queued / collecting / quality / training / evaluating / finished`，由服务明确返回，页面不按百分比推断阶段。缺少阶段、质量摘要 `qualitySummary?` 或评估摘要 `evaluationSummary?` 时显示未提供。
+
+`routeResults?: Partial<Record<Route, { state: "pending" | "succeeded" | "failed"; modelId?: string; error?: string }>>` 表达两条路线独立结果；`message?` 为失败或处理中原因，`retryable?` 决定重新学习入口。失败任务中成功路线仍可显式启用，失败路线不覆盖旧模型。取消接口受理可以先返回 `cancelling`，仅最终 `cancelled` 表示任务已结束。未带分路线结果的旧 `completed` 任务保留兼容。
 
 开始学习和取消学习不覆盖已有模型。完成后由用户启用新模型。生产双模型启用应有一致性处理：一条模型失败时保留旧配置，不能静默宣称双模式已就绪。
 
@@ -134,7 +136,7 @@ diagnosticReports: [
 
 ## 传感器遥测与 IIO 配置任务
 
-新增类型定义在 `src/telemetry/types.ts`，IIO 白名单和特征元数据在 `src/telemetry/iio.ts`。实现来源及驱动边界见 [IIO_DRIVER_REFERENCE.md](IIO_DRIVER_REFERENCE.md)，页面操作见 [SENSOR_WORKSPACE.md](SENSOR_WORKSPACE.md)。
+新增类型定义在 `frontend/src/telemetry/types.ts`，IIO 白名单和特征元数据在 `frontend/src/telemetry/iio.ts`。实现来源及驱动边界见 [IIO_DRIVER_REFERENCE.md](IIO_DRIVER_REFERENCE.md)，页面操作见 [SENSOR_WORKSPACE.md](SENSOR_WORKSPACE.md)。
 
 详情页每次只为当前传感器发起一个 `GET /sensors/:id/telemetry`，完成后约 1 秒再读，隐藏页面暂停读取、切接口取消旧请求。这个接口必须读取**服务聚合缓存**，不能每次 HTTP 请求都逐项读取会占用串口的波特率、采样率、固件版本等属性。由唯一采集服务持有 IIO buffer 消费权；图表不单独请求驱动。原始与特征设备必须按父设备/实际端口配对，不能只根据同名 IIO `name` 或编号相邻猜测。
 
@@ -219,7 +221,7 @@ diagnosticReports: [
 | POST | `/support/requests/:id/remote-sessions/:sessionId/decision` | `{ deviceId, decision: "allow" \| "decline" }` | `SupportTicket`                             |
 | POST | `/support/requests/:id/stop`                                | `{ deviceId }`                                 | 已撤销授权并关闭的 `SupportTicket`          |
 
-完整类型见 `src/support/types.ts`，接线见 `src/api/http.ts`。提交必填 `deviceId / assistance / clientRequestId`，其中 `assistance` 是 `remote_console / contact`。`deviceId` 来自设备服务，不是客户浏览器生成；后端根据可信本机配置绑定并核对，不能直接信任客户端任意填写的目标编号。幂等范围按设备确定，不能要求客户先有账号。
+完整类型见 `frontend/src/support/types.ts`，接线见 `frontend/src/api/http.ts`。提交必填 `deviceId / assistance / clientRequestId`，其中 `assistance` 是 `remote_console / contact`。`deviceId` 来自设备服务，不是客户浏览器生成；后端根据可信本机配置绑定并核对，不能直接信任客户端任意填写的目标编号。幂等范围按设备确定，不能要求客户先有账号。
 
 `SupportTicket` 除工单处理与通知状态外，包含 `deviceId / assistance / remote`。工单登记、通知送达、人员接单、连接建立是不同状态。`remote: null` 表示尚无会话邀请；会话中明确绑定终端、申请、技术人员、网页范围、操作权限和到期时间。
 
@@ -228,3 +230,26 @@ diagnosticReports: [
 联系人最多 60 字、联系方式最多 120 字，问题描述 5–2000 字。用户可取消附带状态摘要，`diagnostics` 此时省略；终端编号仍为申请的必要信息。状态摘要来自最近设备快照，不表示重新执行 IIO 读回。
 
 终端身份注册、跨网络路由、会话字段示例、权限撤销、设备端执行约束和演示边界详见 [无客户账号的终端远程协助](REMOTE_ASSISTANCE.md)。
+
+## 运行状态、事件与第一条真实链路（本轮增补）
+
+`frontend/src/runtime.ts` 是页面状态的统一入口：配置、连接、采集、监测、诊断独立。`monitoring` 仅表示已启用，不等于有有效报告；未提供分类报告时等待有效结果，不从 RMS 自行推断故障。严重程度 `critical > warning > normal`，未知或缺失测点不能使整机被标为正常；已有有效异常优先显示。
+
+可选 `Sensor.connection = online / offline / unknown`、`acquisition = idle / collecting / waiting / error`、`monitoringState = disabled / enabled / paused / unavailable` 及 `acquisitionReason?` 由服务提供。未提供采集状态时仅根据最近路线时间表达“采集中 / 等待批次”，不代表连续采样验证。`validForMs` 作用于诊断输入与报告，不使用轮询时刻给旧采集结果续期。
+
+`Alarm.condition? = active / recovered / unknown` 与 `acknowledged` 独立；可选 `firstAt / lastAt / recoveredAt / severity / occurrences / note`。旧响应未提供恢复状态时显示未知，不因确认已查看就认为异常已恢复。后续后端按稳定事件 ID 聚合重复触发，不能随快照轮询不断新建事件。
+
+`SensorCapability.channels?` 提供 `{ key, label, unit }[]`，`features?` 提供 `rawWaveform / featureHistory / soundFeatures` 开关；这些字段为后续能力协商预留；当前仍按已知遥测型号的白名单解释特征。未来新增型号需要明确元数据和服务能力，不能凭型号名称猜测声音或波形能力。
+
+### 待与 C++ 共同落地的命令契约
+
+- 机器、测点、传感器、端口分别使用稳定标识；当前传感器配置含 `machineId / point / port`，不把端口索引当作长期身份，也不约定未来总线只能挂一只设备。
+- `at` 为数据采集或报告输入时间，`receivedAt` 为服务聚合时间，浏览器更新时间不写回采集时间。时钟同步、有效期与允许偏差在真实采集策略中确定。
+- 普通配置提交携带当前 `revision`，冲突用 HTTP 409、`code: "revision_conflict"`、可理解的 `message`，服务不能覆盖过期修改。IIO 继续使用 `expectedRevision`，普通配置修订和遥测修订的关联由服务明确。
+- 创建长任务建议请求 `{ clientRequestId, sensorId, mode, expectedRevision? }`，键在点击确认时生成，重试同一意图保留该键；响应任务应回显该键并提供 ID。建议 `GET /learning?clientRequestId=...` 查询已受理任务。**这两项是待实现契约，当前适配层未调用新查询接口**，不能宣称超时后可安全重复创建。页面会提示超时结果未知。
+- 受理 / 排队不等于运行，取消请求不等于最终取消。浏览器停止等待、关闭或断网不停止设备任务。真实任务状态、失败原因、重试能力及产物 ID 由服务持久保存并在快照恢复；页面不生成质量分数或评估指标。
+- 历史接口建议请求 `{ sensorId, from, to, maxPoints, cursor? }`，返回 `{ samples, nextCursor?, source, units }`，由服务限制窗口 / 点数 / 页长。当前尚未调用该接口；当前批次导出只导出画面已有数据，不冒充历史存储。
+
+后端起步先完成：发现一只真实传感器 → 唯一采集服务缓存一个有效值或批次 → `/snapshot`、`/sensors/:id/telemetry` 显示 → 断连正确提示。高频采集和串口由设备服务持有，不为每张图独立读取 IIO；配置、推理、训练和云平台之后逐步接入。
+
+遥测容器在进入响应式页面前验证映射、属性值与特征结构；空值保留 null。过大响应（超过 1000 份特征）拒绝，合法响应只保留最新 120 份进入绘图缓存。配置任务附带的读回快照使用同样的验证。

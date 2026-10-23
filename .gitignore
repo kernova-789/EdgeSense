@@ -18,7 +18,7 @@ coverage/
 *.log
 *.tmp
 *.temp
-docs/screenshots/
+**/docs/screenshots/
 
 # Local environment and editor files.
 .env
@@ -28,3 +28,15 @@ docs/screenshots/
 .vscode/
 *.swp
 *.swo
+
+# C++ backend build output (source and CMakeLists.txt remain tracked).
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+*.o
+*.obj
+*.a
+*.so
+*.so.*

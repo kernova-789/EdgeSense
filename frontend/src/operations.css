@@ -1,0 +1,274 @@
+/* Bounded operational UI: no workspace transforms, filter animation or raster cache. */
+.operational-summary {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.5fr) repeat(4, minmax(90px, 1fr));
+  gap: 14px;
+  padding: 18px 22px;
+  margin-bottom: 16px;
+  align-items: center;
+}
+.operational-summary h2 {
+  margin: 5px 0;
+  font-size: calc(21px * var(--ui-text-scale, 1));
+}
+.operational-summary > a {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 64px;
+  padding: 8px 12px;
+  border-left: 1px solid var(--line);
+  color: var(--text);
+}
+.operational-summary strong {
+  font-size: calc(24px * var(--ui-text-scale, 1));
+}
+.operational-summary > a span {
+  color: var(--muted);
+  font-size: calc(12px * var(--ui-text-scale, 1));
+}
+.operational-attention {
+  padding: 14px 20px;
+  margin-bottom: 16px;
+}
+.attention-links {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+.attention-links > a {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  min-height: 44px;
+  color: var(--text);
+}
+.attention-links strong,
+.attention-links .small {
+  overflow-wrap: anywhere;
+}
+.attention-links .small {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+.overview-top .hero-card {
+  min-height: 166px;
+  padding: 18px 24px;
+}
+.overview-top .hero-copy h2 {
+  font-size: calc(23px * var(--ui-text-scale, 1));
+  line-height: 1.35;
+  margin: 8px 0;
+}
+.overview-top .hero-copy p {
+  margin-bottom: 10px;
+}
+.overview-top .signal-core {
+  transform: scale(0.75);
+}
+.overview-top .overview-summary {
+  display: none;
+}
+.overview-top {
+  grid-template-columns: 1fr;
+  margin-top: 20px;
+}
+.getting-started {
+  padding: 14px 20px;
+  margin-top: 16px;
+}
+.getting-started summary,
+.chart-analysis summary,
+.runtime-explanation summary,
+.advanced-config summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+}
+.setup-checklist {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.setup-checklist a {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text);
+}
+.setup-checklist a > b {
+  color: var(--accent);
+}
+.setup-checklist a > span:first-of-type {
+  flex: 1;
+}
+.setup-checklist small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  margin-top: 4px;
+}
+.runtime-explanation {
+  padding: 8px 20px;
+  margin: 12px 0;
+}
+.runtime-explanation dl > div {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 12px;
+  padding: 8px 0;
+}
+.runtime-explanation dd {
+  margin: 0;
+  color: var(--muted);
+}
+.chart-analysis {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 8px;
+}
+.chart-analysis-controls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 0;
+}
+.chart-analysis-controls label {
+  max-width: 180px;
+  min-width: 110px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
+}
+.chart-analysis-controls input,
+.chart-analysis-controls select {
+  width: 100%;
+  min-height: 44px;
+}
+.signal-analysis-toolbar {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.event-condition {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.status-pill.critical {
+  --critical-ink: #ab3344;
+  color: var(--critical-ink);
+  background: color-mix(in srgb, var(--critical-ink) 12%, var(--surface-solid));
+  border: 1px solid currentColor;
+}
+.alarm-card .grow,
+.point-row > div,
+.job-card .grow,
+.sensor-hub-card h3,
+.machine-select-card h3,
+.diagnosis-sensor-heading > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.job-card {
+  flex-wrap: wrap;
+}
+.job-card .grow {
+  min-width: min(260px, 100%);
+}
+@media (min-width: 1000px) and (max-height: 800px) {
+  .operational-attention .attention-links .small {
+    display: none;
+  }
+  .operational-attention {
+    padding: 12px 16px;
+  }
+  .getting-started {
+    margin-top: 12px;
+  }
+  .machine-card {
+    min-height: 170px;
+  }
+}
+@media (max-width: 850px) {
+  .operational-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 16px;
+  }
+  .operational-summary > div {
+    grid-column: 1/-1;
+  }
+  .attention-links {
+    grid-template-columns: 1fr;
+  }
+  .attention-links > a:nth-child(n + 2) {
+    display: none;
+  }
+  .setup-checklist {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 520px) {
+  .runtime-explanation dl > div {
+    grid-template-columns: 1fr;
+  }
+  .operational-summary strong {
+    font-size: calc(21px * var(--ui-text-scale, 1));
+  }
+  .operational-summary > a {
+    padding: 6px;
+  }
+  .setup-checklist a {
+    flex-wrap: wrap;
+  }
+  .chart-analysis-controls label {
+    max-width: 100%;
+    flex: 1;
+  }
+  .setup-checklist a > span:last-child {
+    font-size: 12px;
+  }
+}
+
+.operational-summary > *,
+.overview-top .hero-copy {
+  min-width: 0;
+}
+.chart-select-row {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.chart-select-row select {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 520px) {
+  .chart-current {
+    margin-left: auto;
+  }
+  .operational-summary > a span {
+    overflow-wrap: anywhere;
+  }
+}
+
+[data-theme="dark"] .status-pill.critical {
+  --critical-ink: #ffabb5;
+}
+[aria-label="诊断结果筛选"] {
+  max-width: 100%;
+  overflow-x: auto;
+}
+[aria-label="诊断结果筛选"] button {
+  flex: 0 0 auto;
+}

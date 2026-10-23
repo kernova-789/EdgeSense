@@ -66,7 +66,7 @@ sequenceDiagram
 
 ## 客户侧接口
 
-所有路径均在设备业务 API 的 `/api/v1` 下。完整字段在 `src/support/types.ts`。接口成功返回 JSON；HTTP 错误沿用 `docs/API.md` 的约定。
+所有路径均在设备业务 API 的 `/api/v1` 下。完整字段在 `frontend/src/support/types.ts`。接口成功返回 JSON；HTTP 错误沿用 `docs/API.md` 的约定。
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
