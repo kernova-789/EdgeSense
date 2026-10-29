@@ -4,11 +4,10 @@
   position: fixed;
   inset: auto;
   margin: 0;
-  padding: 6px;
+  padding: 0;
   box-sizing: border-box;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+  max-height: var(--select-max-height, 340px);
+  overflow: hidden;
   z-index: 150;
   border: 1px solid var(--line);
   border-radius: 15px;
@@ -18,6 +17,17 @@
     0 12px 36px #10202e29,
     inset 0 1px 0 var(--glass-edge);
   transform-origin: center top;
+}
+.select-popup-list {
+  position: relative;
+  max-height: calc(var(--select-max-height, 340px) - 2px);
+  padding: 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
+  scroll-padding-block: 6px;
 }
 .select-popup[data-direction="up"] {
   transform-origin: center bottom;
@@ -83,6 +93,8 @@
 }
 select[data-select-open="true"] {
   border-color: var(--green);
+  outline: 2px solid color-mix(in srgb, var(--green) 24%, transparent);
+  outline-offset: 2px;
 }
 details > summary {
   cursor: pointer;

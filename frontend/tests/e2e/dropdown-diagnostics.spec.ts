@@ -172,11 +172,15 @@ test("旧菜单迟到事件不串写其他控件，原生值改变后关闭旧�
   await rate.press("Home");
   await page
     .getByRole("listbox")
+    .locator(".select-popup-list")
     .evaluate((element) => (element.scrollTop = element.scrollHeight));
   await rate.press("Home");
   await expect
     .poll(() =>
-      page.getByRole("listbox").evaluate((element) => element.scrollTop),
+      page
+        .getByRole("listbox")
+        .locator(".select-popup-list")
+        .evaluate((element) => element.scrollTop),
     )
     .toBeLessThanOrEqual(8);
   await rate.press("Escape");

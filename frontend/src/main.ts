@@ -18,6 +18,7 @@ import "./story-themes.css";
 import "./balanced-themes.css";
 import "./company.css";
 import "./operations.css";
+import "./control-motion.css";
 
 const router = createRouter({
   history: createWebHashHistory(),

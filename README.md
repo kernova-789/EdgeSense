@@ -2,7 +2,7 @@
 
 面向 RK3588 的边缘监测项目：设备触屏与局域网电脑共用网页界面，计划由 C++ 服务接入传感器、训练和诊断。
 
-当前前端提供独立模拟演示；C++ 后端尚未实现或接入。
+当前前端默认提供独立模拟演示；C++ 后端已有首版只读采集缓存与 HTTP 服务，主机模拟联调已通过，真实板端接入仍待验证。构建、设备映射和运行方法见 [后端说明](backend/README.md)。
 
 ## 目录
 
@@ -43,6 +43,9 @@ npm run build
 
 ## 后端开发参考
 
+- [开发技术指导与阶段验收](docs/BACKEND_DEVELOPMENT_GUIDE.md)
+- [后端当前实现与运行方法](backend/README.md)
+- [IIO 标准单位与后端换算](backend/docs/UNITS.md)
 - [API 契约草案](docs/API.md)
 - [多传感器与 IIO 工作空间](docs/SENSOR_WORKSPACE.md)
 - [驱动接口参考](docs/IIO_DRIVER_REFERENCE.md)

@@ -4,6 +4,7 @@ import { motionPreference } from "./preferences";
 interface OpenSelect {
   select: HTMLSelectElement;
   menu: HTMLElement;
+  viewport: HTMLElement;
   active: number;
   items: HTMLElement[];
   observer: MutationObserver;
@@ -62,7 +63,7 @@ export function useAnimatedSelect(route?: () => string) {
 
   function setActive(index: number) {
     if (!current) return;
-    const { select, items, menu } = current;
+    const { select, items, viewport } = current;
     if (
       index < 0 ||
       index >= items.length ||
@@ -77,9 +78,9 @@ export function useAnimatedSelect(route?: () => string) {
     select.setAttribute("aria-activedescendant", item.id);
     const top = item.offsetTop,
       bottom = top + item.offsetHeight;
-    if (top < menu.scrollTop + 6) menu.scrollTop = Math.max(0, top - 6);
-    else if (bottom > menu.scrollTop + menu.clientHeight - 6)
-      menu.scrollTop = bottom - menu.clientHeight + 6;
+    if (top < viewport.scrollTop + 6) viewport.scrollTop = Math.max(0, top - 6);
+    else if (bottom > viewport.scrollTop + viewport.clientHeight - 6)
+      viewport.scrollTop = bottom - viewport.clientHeight + 6;
   }
 
   function move(direction: number, edge = false) {
@@ -134,6 +135,10 @@ export function useAnimatedSelect(route?: () => string) {
     if (!box.width || !box.height) return;
     const menu = document.createElement("div");
     menu.className = "select-popup";
+    const scrollport = document.createElement("div");
+    scrollport.className = "select-popup-list";
+    scrollport.setAttribute("role", "presentation");
+    menu.append(scrollport);
     menu.id = `edgesense-select-${++sequence}`;
     menu.setAttribute("role", "listbox");
     menu.setAttribute("aria-label", "可选项");
@@ -177,11 +182,15 @@ export function useAnimatedSelect(route?: () => string) {
       height = viewport?.height ?? innerHeight;
     const below = top + height - box.bottom - gap - margin;
     const above = box.top - top - gap - margin;
-    const upwards =
-      below < Math.min(select.options.length * 46 + 12, 180) && above > below;
+    const rowHeight = Math.max(44, parseFloat(style.fontSize) * 1.5 + 20);
+    const preferredHeight = Math.min(
+      select.options.length * rowHeight + 14,
+      340,
+    );
+    const upwards = below < preferredHeight && above > below;
     const maxHeight = Math.max(24, Math.min(340, upwards ? above : below));
     menu.style.width = `${Math.min(box.width, width - margin * 2)}px`;
-    menu.style.maxHeight = `${maxHeight}px`;
+    menu.style.setProperty("--select-max-height", `${maxHeight}px`);
     menu.style.left = `${Math.max(left + margin, Math.min(box.left, left + width - margin - Math.min(box.width, width - margin * 2)))}px`;
     if (upwards) menu.style.bottom = `${innerHeight - box.top + gap}px`;
     else menu.style.top = `${box.bottom + gap}px`;
@@ -214,7 +223,7 @@ export function useAnimatedSelect(route?: () => string) {
       item.addEventListener("click", () => {
         if (current?.menu === menu) choose(index);
       });
-      menu.append(item);
+      scrollport.append(item);
       return item;
     });
     // Popovers share the dialog top layer, so menus are not clipped by a
@@ -235,6 +244,7 @@ export function useAnimatedSelect(route?: () => string) {
     current = {
       select,
       menu,
+      viewport: scrollport,
       active: -1,
       items,
       observer: changes,

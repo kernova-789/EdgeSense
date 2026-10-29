@@ -1,0 +1,71 @@
+/* Shared, finite feedback for ordinary buttons, including unclassed controls.
+   No pointer tracking, permanent layers, or animated blur on glass surfaces. */
+:is(button, a.button, [role="button"]):is(
+  .glass,
+  .color-theme-card,
+  .diagnosis-finding,
+  .fault-type-card,
+  .icon-preset,
+  .navigation-scrim
+),
+:is(.sidebar, .topbar, [data-selection-rail])
+  :is(button, a.button, [role="button"]) {
+  --control-hover-translate: none;
+  --control-hover-scale: none;
+  --control-press-scale: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    :is(.reading-step, .fault-type-card, .icon-preset)
+    > :is(svg, img, .fault-type-icon) {
+    transition:
+      scale 180ms var(--motion-ease),
+      translate 180ms var(--motion-ease),
+      rotate 180ms var(--motion-ease);
+  }
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    :where(button, a.button, [role="button"]):not(.signal-chart-legend) {
+    transition:
+      background-color 180ms ease,
+      border-color 180ms ease,
+      color 160ms ease,
+      box-shadow 180ms ease,
+      opacity 160ms ease,
+      translate 180ms var(--motion-ease),
+      scale 160ms var(--motion-ease),
+      transform 160ms var(--motion-ease);
+  }
+  html[data-motion="full"]:not([data-motion-paused="true"])
+    :where(button, a.button, [role="button"]):not(
+      .signal-chart-legend,
+      :disabled,
+      [aria-disabled="true"]
+    ):active {
+    scale: var(--control-press-scale, 0.975);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    html[data-motion="full"]:not([data-motion-paused="true"])
+      :where(button, a.button, [role="button"]):not(
+        .signal-chart-legend,
+        :disabled,
+        [aria-disabled="true"]
+      ):hover:not(:active) {
+      translate: var(--control-hover-translate, 0 -1px);
+      scale: var(--control-hover-scale, 1.015);
+    }
+    /* Card controls keep their frame fixed and animate the small symbol. */
+    html[data-motion="full"]:not([data-motion-paused="true"])
+      :is(.reading-step, .fault-type-card, .icon-preset):hover:not(:disabled)
+      > :is(svg, img, .fault-type-icon) {
+      scale: 1.07;
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .select-popup-option:not([aria-disabled="true"]):hover {
+    background: var(--green-soft);
+    color: var(--green-dark);
+  }
+}

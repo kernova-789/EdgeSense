@@ -1,0 +1,69 @@
+# 构建入口：核心静态库、HTTP 可执行程序及可选主机测试。
+cmake_minimum_required(VERSION 3.16)
+project(EdgeSenseBackend LANGUAGES CXX)
+
+# 使用标准 C++17，并生成供编辑器查询的编译命令。
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# 由平台提供线程链接参数，供采集线程及 HTTP 使用。
+find_package(Threads REQUIRED)
+
+# 设备与采集逻辑独立于 HTTP，便于在主机夹具中验证。
+add_library(edgesense_backend STATIC
+    sensor/sensor.cpp
+    sensor/sensor.hpp
+    sensor/channels.cpp
+    sensor/models/xyz.cpp
+    sensor/models/xyzs.cpp
+    sensor/units.cpp
+    domain/config.cpp
+    collector/collector.cpp
+    collector/collector.hpp
+    api/serialization.cpp
+)
+
+# PUBLIC 表示这些头文件路径与线程依赖也传递给链接此库的目标。
+target_include_directories(edgesense_backend PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/sensor"
+    "${CMAKE_CURRENT_SOURCE_DIR}/collector"
+)
+target_link_libraries(edgesense_backend PUBLIC Threads::Threads)
+# 第三方头文件随源码提供；SYSTEM 将其作为外部头文件处理。
+target_include_directories(edgesense_backend SYSTEM PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
+)
+target_compile_options(edgesense_backend PRIVATE -Wall -Wextra -Wpedantic)
+
+# 可选内存/未定义行为检查；编译和链接参数必须同时启用。
+option(EDGESENSE_SANITIZERS "Enable address and undefined-behavior sanitizers" OFF)
+if(EDGESENSE_SANITIZERS)
+    target_compile_options(edgesense_backend PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(edgesense_backend PUBLIC -fsanitize=address,undefined)
+endif()
+
+# HTTP 实现只进入服务程序，核心逻辑测试不需要启动监听。
+add_executable(edgesense_server main.cpp api/server.cpp)
+target_include_directories(edgesense_server SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/httplib"
+)
+target_compile_options(edgesense_server PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(edgesense_server PRIVATE edgesense_backend)
+
+# BUILD_TESTING=OFF 可跳过测试及其 Python 依赖，适合仅部署构建。
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(edgesense_backend_tests tests/iio/unit.cpp)
+    target_link_libraries(edgesense_backend_tests PRIVATE edgesense_backend)
+    add_test(NAME backend_iio COMMAND edgesense_backend_tests)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    # 生成器表达式取得当前构建配置下服务程序的实际路径。
+    add_test(NAME backend_http COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/integration.py"
+        "$<TARGET_FILE:edgesense_server>"
+    )
+    set_tests_properties(backend_http PROPERTIES TIMEOUT 45)
+endif()
