@@ -15,6 +15,7 @@ const props = withDefaults(
     emptyText?: string;
     analysis?: boolean;
     axisControls?: boolean;
+    waveformName?: string;
     hiddenSeries?: string[];
   }>(),
   { mode: "waveform", unit: "", height: 240, emptyText: "等待传感器数据" },
@@ -101,7 +102,7 @@ const modeName = computed(() =>
     ? "单边幅值谱"
     : props.mode === "history"
       ? "特征变化"
-      : "原始振动波形",
+      : (props.waveformName || "原始振动波形"),
 );
 const axisName = computed(() =>
   props.mode === "spectrum"

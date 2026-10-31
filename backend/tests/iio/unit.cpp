@@ -9,6 +9,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -75,8 +76,24 @@ int main() {
     check(!convert_raw(1e308, 1e308, 0, Unit::distance, Unit::distance), "overflow accepted");
     check(*parse_integer("-500").data == -500, "signed parse failed");
     check(!parse_integer("25oops") && !parse_integer("9223372036854775808"), "invalid integer accepted");
-    check(!parse_decimal("nan") && !parse_decimal("1.2junk"), "non-finite/trailing data accepted");
-    near(*parse_decimal("0.000010").data, 0.00001);
+    // 整数和浮点采用相同的严格格式；科学计数法的指数正号仍有效。
+    const std::pair<const char *, double> decimal_cases[]{
+        {"0.000010", 0.00001}, {"-0.25", -0.25}, {"0", 0},
+        {"-0", -0.0}, {"1.25e+3", 1250}, {"1.25e-3", 0.00125}
+    };
+    for (const auto &decimal_case : decimal_cases) {
+      const auto parsed_decimal = parse_decimal(decimal_case.first);
+      check(static_cast<bool>(parsed_decimal), "valid decimal rejected");
+      near(*parsed_decimal.data, decimal_case.second);
+    }
+    check(!parse_integer("+25"), "leading integer plus accepted");
+    for (const auto *invalid_text : {"", "+1.2", " 1.2", "1.2 ", "1.2junk", "1,2",
+                                    "nan", "inf", "-inf", "1e309", "1e-999"}) {
+      const auto parsed_decimal = parse_decimal(invalid_text);
+      check(!parsed_decimal && parsed_decimal.error &&
+                parsed_decimal.error->code == "invalid_decimal",
+            "invalid decimal did not return invalid_decimal");
+    }
 
     // 2. 两只同型号设备编号故意不相邻，必须按父设备配对。
     Temporary temporary;

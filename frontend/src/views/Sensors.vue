@@ -14,7 +14,7 @@ import {
   Info,
 } from "lucide-vue-next";
 import { sensorRuntime } from "../runtime";
-import { api, notify, perform, store } from "../store";
+import { capabilityReason, api, notify, perform, store } from "../store";
 import {
   activeLearning,
   formatTime,
@@ -25,6 +25,7 @@ import {
 import type { AcquisitionMode, Sensor } from "../domain";
 import StatusPill from "../components/StatusPill.vue";
 import Modal from "../components/Modal.vue";
+const configurationReason = computed(() => capabilityReason("configuration"));
 const props = defineProps<{ sensorId?: string; embedded?: boolean }>();
 const route = useRoute();
 const capabilities = computed(() => store.data!.capabilities);
@@ -247,7 +248,8 @@ function status(s: Sensor) {
         }}</StatusPill>
       </div>
       <form @submit.prevent="reviewSave">
-        <fieldset :disabled="busy || learning">
+        <p v-if="configurationReason" class="notice" role="status">{{ configurationReason }}</p>
+        <fieldset :disabled="busy || learning || !!configurationReason">
           <div class="config-section">
             <div class="section-heading" data-motion-reveal>
               <h3>基本信息</h3>
@@ -390,7 +392,7 @@ function status(s: Sensor) {
             <button
               type="button"
               class="button secondary"
-              :disabled="testing || busy || learning"
+              :disabled="!!configurationReason || testing || busy || learning"
               @click="test"
             >
               <RefreshCw :size="16" :class="{ spin: testing }" />{{
@@ -399,7 +401,7 @@ function status(s: Sensor) {
             ><button
               type="submit"
               class="button primary"
-              :disabled="busy || !dirty || learning"
+              :disabled="!!configurationReason || busy || !dirty || learning"
             >
               <Save :size="16" />{{ busy ? "正在应用…" : "保存并应用" }}
             </button>
@@ -439,7 +441,7 @@ function status(s: Sensor) {
         @click="confirmation = false"
       >
         返回检查</button
-      ><button class="button primary" :disabled="busy" @click="save">
+      ><button class="button primary" :disabled="!!configurationReason || busy" @click="save">
         {{ busy ? "应用并重新连接…" : "确认应用" }}
       </button></template
     ></Modal

@@ -52,6 +52,17 @@ def main():
         second = device(root, "serial1-0", 1)
         device(root, "serial0-0", 40, "_raw")
         device(root, "serial1-0", 4, "_raw")
+        sound = device(root, "serial0-0", 63, "_sound")
+        sound_status = (
+            "active=0 packets=64 sequence_gaps=0 crc_errors=0 "
+            "ignored_bytes=0 buffer_drops=0 captures=2 error=0"
+        )
+        write(sound / "sampling_frequency", 16000)
+        write(sound / "sound_batch_samples", 4096)
+        write(sound / "sound_capture_status", sound_status)
+        # 只写触发入口不能被读取或伪造为成功的属性读回。
+        os.mkfifo(first / "sensor_sound_capture", 0o200)
+        os.mkfifo(first / "sensor_raw_capture", 0o200)
         write(second / "in_temp_raw", -500)
         write(root / "web/index.html", "<!doctype html><title>Fixture only</title>")
         write(root / "web/assets/app.js", "console.log('fixture');")
@@ -82,6 +93,9 @@ def main():
         assert initial["snapshot"]["sensors"][1]["temperature"] == -5
         assert initial["telemetry"][0]["latestValues"]["velocity_x_rms"]["iioUnit"] == "m/s"
         assert initial["telemetry"][0]["latestValues"]["velocity_x_rms"]["value"] == 0.25
+        assert initial["telemetry"][0]["mapping"]["soundDevice"] == str(sound)
+        assert initial["telemetry"][0]["mapping"]["soundName"] == "ssf_mems_xyzs_sound"
+        assert initial["telemetry"][1]["mapping"]["soundDevice"] is None
         # 契约样例只保留在忽略的构建目录，不能当作真实传感器测量。
         (binary.parent / "contract-fixture.json").write_text(json.dumps(initial), encoding="utf-8")
 
@@ -134,6 +148,27 @@ def main():
             assert telemetry["rawBatch"] is None and telemetry["features"] == []
             assert telemetry["coherent"] is False
             assert telemetry["latestValues"]["count0_sound_rms_db"]["error"]["code"] == "unit_unconfirmed"
+            for capabilities in [snapshot["serviceCapabilities"], telemetry["serviceCapabilities"]]:
+                assert capabilities["readOnly"] is True
+                for capability in ["configuration", "learning", "history", "remoteSupport", "iioWrite",
+                                   "soundCapture", "rawCapture", "firmwareUpdate", "monitoring"]:
+                    assert capabilities[capability] is False, capability
+            assert telemetry["deviceCapabilities"]["soundCapture"]["supported"] is True
+            assert telemetry["deviceCapabilities"]["soundCapture"]["available"] is False
+            assert telemetry["deviceCapabilities"]["soundCapture"]["reason"]
+            assert telemetry["soundStatus"] == {
+                "active": False, "packets": 64, "sequenceGaps": 0, "crcErrors": 0,
+                "ignoredBytes": 0, "bufferDrops": 0, "captures": 2, "error": 0,
+            }
+            assert telemetry["attributes"]["sound/sampling_frequency"]["value"] == "16000"
+            assert telemetry["attributes"]["sound/sound_batch_samples"]["value"] == "4096"
+            sound_metadata = telemetry["attributeCapabilities"]["sound/sound_capture_status"]
+            assert sound_metadata["supported"] is True and sound_metadata["present"] is True
+            assert sound_metadata["access"] == "read" and sound_metadata["readPolicy"] == "periodic"
+            for trigger in ["feature/sensor_sound_capture", "feature/sensor_raw_capture"]:
+                assert trigger not in telemetry["attributes"], "write-only trigger was read"
+                assert telemetry["attributeCapabilities"][trigger]["access"] == "write"
+                assert telemetry["attributeCapabilities"][trigger]["readPolicy"] == "never"
             assert request("/api/v1/sensors/other/telemetry")[0] == 404
             assert request("/api/v1/does-not-exist", headers={"Accept": "text/html"})[0] == 404
             # 写接口拒绝执行；跨域来源必须匹配配置。
@@ -155,6 +190,34 @@ def main():
             assert request("/.hidden")[0] == 404
             assert request("/assets/missing.js")[0] == 404
             assert before == {str(path): path.read_bytes() for path in (root / "physical").rglob("*") if path.is_file()}, "service mutated IIO attributes"
+
+            # 声音状态独立校验：坏文本不能成为假零，也不能使正常温度读数丢失。
+            write(sound / "sound_capture_status", "active=0 packets=64 error=not-an-integer")
+            invalid_sound = wait_for(
+                "/api/v1/sensors/sensor-1/telemetry",
+                lambda _, value: value.get("soundStatus") is None and
+                bool(value["attributes"]["sound/sound_capture_status"].get("error")),
+            )
+            assert invalid_sound["latestValues"]["temp"]["value"] == 25
+            assert request("/api/v1/health/ready")[0] == 200
+            write(sound / "sound_capture_status", sound_status)
+            wait_for("/api/v1/sensors/sensor-1/telemetry",
+                     lambda _, value: (value.get("soundStatus") or {}).get("captures") == 2)
+
+            # 节点消失与型号不支持不同；恢复后重新建立声音角色映射。
+            sound_link = root / "iio" / sound.name
+            sound_link.unlink()
+            missing_sound = wait_for(
+                "/api/v1/sensors/sensor-1/telemetry",
+                lambda _, value: value["mapping"]["soundDevice"] is None,
+            )
+            assert missing_sound["deviceCapabilities"]["soundCapture"]["supported"] is True
+            assert missing_sound["deviceCapabilities"]["soundCapture"]["available"] is False
+            assert missing_sound["soundStatus"] is None
+            assert missing_sound["latestValues"]["temp"]["value"] == 25
+            sound_link.symlink_to(sound, target_is_directory=True)
+            wait_for("/api/v1/sensors/sensor-1/telemetry",
+                     lambda _, value: value["mapping"]["soundDevice"] == str(sound))
 
             # 改变第一只设备的输入，检查坏值、零值、过期和另一只设备隔离。
             write(first / "in_temp_raw", "broken")

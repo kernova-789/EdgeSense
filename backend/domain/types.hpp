@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -67,6 +68,7 @@ struct Config {
   int port = 8080;                        // HTTP 端口，不是传感器接口标签。
   int poll_interval_ms = 1000;            // 每轮读取后的等待时间，不是采样率。
   int stale_after_ms = 15000;             // 输入过期门限，ms。
+  bool enable_sound_capture = false;      // 仅显式启用声音单批动作，其余写操作仍关闭。
   std::vector<std::string> cors_origins;  // 允许跨域访问的网页 origin。
   std::vector<SensorConfig> sensors;      // 需要管理的传感器配置列表。
 };
@@ -88,6 +90,59 @@ struct Attribute {
   std::optional<Error> error;      // 属性读取失败原因。
 };
 
+// 属性描述与本次设备状态；支持某属性不代表本阶段允许写入。
+struct AttributeCapability {
+  bool supported = false;       // 型号清单是否声明此属性。
+  std::optional<bool> present;   // true 已读到/探测到，false 缺失，无值表示尚不能确认。
+  std::string access;           // 驱动接口的 read/readwrite/write，不等于服务允许写入。
+  std::string read_policy;      // periodic/session/slow/never，来自属性描述表。
+  bool required = false;       // 是否为该测量或核心状态所需，局部缺失保留各自错误。
+  std::string reason;          // 空字符串表示本次未发现问题，否则保存原因码。
+};
+
+// 驱动 sound_capture_status 的只读状态，不表示用户态已取得完整声音批次。
+struct SoundStatus {
+  bool active = false;                  // 驱动是否正在执行声音采集。
+  std::uint32_t packets = 0;             // 最近一次采集收到的包数。
+  std::uint32_t sequence_gaps = 0;       // 包序号异常计数。
+  std::uint32_t crc_errors = 0;          // CRC 校验错误计数。
+  std::uint32_t ignored_bytes = 0;       // 未被有效协议数据采用的字节数。
+  std::uint32_t buffer_drops = 0;        // 驱动发布到 IIO buffer 时的丢弃计数。
+  std::uint32_t captures = 0;            // 驱动累计完成次数，可回绕或因重启归零。
+  std::int32_t error = 0;                // 驱动返回码，0 成功，负数为 errno。
+};
+
+// 一个声音任务独立保存的证据，不引用下一轮会被覆盖的 attributes。
+struct SoundCaptureEvidence {
+  std::map<std::string, std::string> saved_settings; // 采集前保存、收尾需要恢复的设置。
+  std::string scan_layout;              // 本任务实际使用的扫描布局说明。
+  std::string source_clock;             // 实际读回的 IIO 时间戳时钟，缺失时为 unknown。
+  std::optional<SoundStatus> before_status; // 触发前驱动状态。
+  std::optional<SoundStatus> after_status;  // 触发完成后的驱动状态。
+  bool trigger_attempted = false;       // 是否已经进入触发步骤。
+  bool trigger_succeeded = false;       // 同步触发写是否成功返回。
+  std::size_t received_samples = 0;      // 收到的字节数折算出的记录数，不等于通过校验的点数。
+  std::size_t received_bytes = 0;        // 实际收到的扫描字节数。
+  std::vector<Error> restore_errors;     // 每项配置恢复或读回确认失败的原因。
+};
+
+// 仅在完整性校验和配置恢复均成功后发布；声音保持未标定的原始计数。
+struct SoundBatch {
+  std::string id;                       // 服务生成的批次 ID，不单独依赖驱动完成计数。
+  std::string operation_id;             // 产生该批数据的任务 ID。
+  std::string revision;                 // 采集时绑定的配置修订。
+  std::string device_generation;        // 采集时绑定的设备代次。
+  std::string at;                       // 服务确认完成的 UTC 时间，不是传感器采样起点。
+  std::string source_clock;             // IIO 源时间戳所属时钟。
+  double sample_rate = 16000;           // 已核对的声音采样率，Hz。
+  std::size_t expected_samples = 4096;   // 驱动能力要求的批次点数。
+  bool complete = true;                 // 发布时必须已通过全部完整性检查。
+  std::vector<std::int32_t> samples;     // 顺序排列的未标定声音计数。
+  std::int64_t first_iio_timestamp_ns = 0; // 第一条记录的主机 IIO 时间戳，ns。
+  std::int64_t last_iio_timestamp_ns = 0;  // 最后一条记录的主机 IIO 时间戳，ns。
+  SoundStatus quality;                  // 本任务最终驱动状态，作为质量证据。
+};
+
 // 单通道读数；换算失败时仍可保留已取得的原始证据。
 // 通道时间统一使用所属 Observation::feature_at，不在每个通道重复存储。
 struct Measurement {
@@ -103,19 +158,28 @@ struct Measurement {
 struct Observation {
   std::optional<DeviceMapping> mapping;              // 本轮选中的实际设备。
   std::map<std::string, Attribute> attributes;       // 属性键 → 文本读取记录。
+  std::map<std::string, AttributeCapability> attribute_capabilities; // 型号约定与实际可用性。
+  std::optional<SoundStatus> sound_status;           // 只读声音状态；未读取/格式错误时无值。
+  std::shared_ptr<const SoundBatch> sound_batch;     // 最近有效批次；复制观察时共享不可变数据。
+  std::string device_generation;                    // 本服务代次内的物理设备身份，重连后变化。
+  bool sound_capture_busy = false;                 // 声音队列中有执行或等待任务。
+  bool sound_capture_waiting_cleanup = false;        // 超时仍等待内核写返回，不能当作健康采集。
+  bool recovery_required = false;                  // 当前设备的配置恢复尚未确认。
+  std::chrono::steady_clock::time_point sound_batch_observed_at{}; // 独立声音批次的新鲜度基准。
   std::map<std::string, Measurement> measurements;   // 通道键 → 解析与换算结果。
   std::optional<Error> error;                       // 整轮发现、选择或状态错误。
   bool online = false;                             // 链路在线，不等于输入有效。
   std::optional<std::uint64_t> sample_age_ms;        // 驱动报告的样本年龄，ms。
   std::string acquisition_mode = "feature";         // raw / feature / alternating 策略。
-  std::string acquisition_phase = "feature";        // 观测路线，不保证已有有效批次。
+  std::string acquisition_phase = "feature";        // 推断当前走 feature 或 raw 路线，不代表批次完整。
   std::string received_at;                          // 服务端形成本轮结果的 UTC 时间。
   std::string feature_at;                           // 所有通道共用的估算 UTC 时间，避免逐通道重复保存。
   std::chrono::steady_clock::time_point age_observed_at{}; // 样本年龄的单调计时基准。
 };
 
-// 格式化指定系统时间，或取得当前系统时间；返回 UTC 字符串。
+// 将指定系统时间格式化为 UTC 字符串。
 std::string iso_time(std::chrono::system_clock::time_point time);
+// 取得当前系统时间并格式化为 UTC 字符串。
 std::string utc_now();
 
 } // namespace edgesense

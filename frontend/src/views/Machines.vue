@@ -10,11 +10,12 @@ import {
   Cable,
 } from "lucide-vue-next";
 import { runtimeMachineHealth, sensorRuntime } from "../runtime";
-import { api, perform, store } from "../store";
+import { capabilityReason, api, perform, store } from "../store";
 import { healthLabels, modeLabels } from "../domain";
 import type { Machine } from "../domain";
 import StatusPill from "../components/StatusPill.vue";
 import Modal from "../components/Modal.vue";
+const managementReason = computed(() => capabilityReason("assetManagement"));
 const route = useRoute();
 const router = useRouter();
 function health(m: Machine) {
@@ -68,12 +69,13 @@ async function save() {
 }
 </script>
 <template>
+  <p v-if="managementReason" class="notice" role="status">{{ managementReason }}</p>
   <div class="page-toolbar">
     <p class="muted">
       {{ data.machines.length }} 台机器 ·
       {{ data.sensors.filter((s) => s.machineId).length }} 个已分配测点
     </p>
-    <button class="button primary" @click="edit()">
+    <button class="button primary" :disabled="!!managementReason" @click="edit()">
       <Plus :size="17" />添加机器
     </button>
   </div>
@@ -107,7 +109,7 @@ async function save() {
           <h2>{{ machine.name }}</h2>
           <p class="muted small">{{ machine.kind }} · {{ machine.location }}</p>
         </div>
-        <button class="button secondary" @click="edit(machine)">
+        <button class="button secondary" :disabled="!!managementReason" @click="edit(machine)">
           <Pencil :size="15" />编辑信息
         </button>
       </div>
@@ -214,7 +216,7 @@ async function save() {
         form="machine-form"
         type="submit"
         class="button primary"
-        :disabled="busy"
+        :disabled="!!managementReason || busy"
       >
         {{ busy ? "保存中…" : "保存机器" }}
       </button></template

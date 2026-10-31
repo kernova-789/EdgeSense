@@ -5,6 +5,7 @@
   "port": 8080,
   "pollIntervalMs": 1000,
   "staleAfterMs": 15000,
+  "enableSoundCapture": false,
   "corsOrigins": ["http://localhost:5173"],
   "sensors": [
     {

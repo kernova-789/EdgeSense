@@ -20,7 +20,7 @@ import {
   RefreshCw,
 } from "lucide-vue-next";
 import { ref } from "vue";
-import { initialize, isMock, setTheme, store } from "./store";
+import { capabilityReason, initialize, isMock, setTheme, store } from "./store";
 import Modal from "./components/Modal.vue";
 import SupportRequestDialog from "./components/SupportRequestDialog.vue";
 import CompanyMark from "./components/CompanyMark.vue";
@@ -178,7 +178,8 @@ onMounted(initialize);
           <button
             class="nav-link help-button"
             aria-label="寻求帮助"
-            title="寻求帮助"
+            :title="capabilityReason('remoteSupport') || '寻求帮助'"
+            :disabled="!!capabilityReason('remoteSupport')"
             @click="
               support = true;
               menu = false;

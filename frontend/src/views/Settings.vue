@@ -12,7 +12,7 @@ import {
   TriangleAlert,
   ArrowUpRight,
 } from "lucide-vue-next";
-import { api, downloadJson, isMock, perform, store } from "../store";
+import { capabilityReason, api, downloadJson, isMock, perform, store } from "../store";
 import { formatTime } from "../domain";
 import StatusPill from "../components/StatusPill.vue";
 import Modal from "../components/Modal.vue";
@@ -188,7 +188,8 @@ async function resetData() {
           <button
             v-if="!alarm.acknowledged"
             class="button secondary"
-            :disabled="!!acknowledging"
+            :disabled="!!capabilityReason('alarmAcknowledgement') || !!acknowledging"
+            :title="capabilityReason('alarmAcknowledgement')"
             @click="acknowledge(alarm.id)"
           >
             <Check :size="15" />确认已查看
@@ -197,7 +198,7 @@ async function resetData() {
       </article>
     </div>
     <div class="inline-info">
-      确认告警仅标记为已查看，不会清除实时异常状态。
+      {{ capabilityReason("alarmAcknowledgement") || "确认告警仅标记为已查看，不会清除实时异常状态。" }}
     </div></template
   >
   <template v-if="tab === 'operations'"
@@ -322,7 +323,7 @@ async function resetData() {
         "
       >
         <Download :size="16" />导出演示配置</button
-      ><button class="button secondary" @click="reset = true">
+      ><button class="button secondary" :disabled="!!capabilityReason('demoReset')" :title="capabilityReason('demoReset')" @click="reset = true">
         <RefreshCw :size="16" />重置演示环境
       </button>
     </section>

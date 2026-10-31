@@ -17,14 +17,16 @@ import {
   Settings2,
 } from "lucide-vue-next";
 import { downloadJson, isMock, store } from "../store";
+import { iioWriteReason } from "../capabilities";
 import { sensorRuntime } from "../runtime";
 import { formatTime } from "../domain";
 import { getFeatureDefinitions, type IioDefinition } from "../telemetry/iio";
 import { useTelemetry } from "../telemetry/useTelemetry";
-import { validRawBatch, type SensorTelemetry } from "../telemetry/types";
+import { validRawBatch, validSoundBatch, type SensorTelemetry } from "../telemetry/types";
 import { computeSpectrum } from "../telemetry/fft";
 import SignalChart from "../components/SignalChart.vue";
 import IioControls from "../components/IioControls.vue";
+import SoundCapturePanel from "../components/SoundCapturePanel.vue";
 import StatusPill from "../components/StatusPill.vue";
 import Modal from "../components/Modal.vue";
 import Sensors from "./Sensors.vue";
@@ -40,7 +42,7 @@ const machineName = computed(
     store.data!.machines.find((m) => m.id === sensor.value?.machineId)?.name ||
     "尚未分配机器",
 );
-const { data, error, loading, refreshing, operation, busy, refresh, write } =
+const { data, error, loading, refreshing, operation, busy, refresh, write, captureSound, resumeSound, pendingSound } =
   useTelemetry(telemetryId);
 const frozen = shallowRef<SensorTelemetry | null>(null);
 const displayed = computed(() => frozen.value ?? data.value);
@@ -51,7 +53,7 @@ function exportFrame() {
   const frame = displayed.value;
   if (!frame || !sensor.value) return;
   downloadJson(
-    `edgesense-${sensor.value.id}-${frame.rawBatch?.id || "features"}.json`,
+    `edgesense-${sensor.value.id}-${frame.rawBatch?.id || frame.soundBatch?.id || "features"}.json`,
     {
       schemaVersion: 1,
       simulated: frame.source === "mock",
@@ -66,11 +68,13 @@ function exportFrame() {
       frozen: !!frozen.value,
       units: {
         raw: "m/s²",
+        sound: "count",
         features: Object.fromEntries(
           definitions.value.map((d) => [d.key, d.unit]),
         ),
       },
       rawBatch: validRawBatch(frame.rawBatch) ? frame.rawBatch : null,
+      soundBatch: validSoundBatch(frame.soundBatch) ? frame.soundBatch : null,
       rawBatchQuality: frame.rawBatch?.quality ?? null,
       rawBatchRejected: !!frame.rawBatch && !validRawBatch(frame.rawBatch),
       features: frame.features,
@@ -82,6 +86,8 @@ watch(
   [
     () => sensor.value?.revision,
     () => data.value?.revision,
+    () => data.value?.deviceGeneration,
+    () => data.value?.mapping.soundDevice,
     () => sensor.value?.sampleRate,
     () => sensor.value?.mode,
   ],
@@ -89,6 +95,9 @@ watch(
     frozen.value = null;
   },
 );
+watch([() => error.value, () => store.syncing], ([failed, syncing]) => {
+  if (failed || !syncing) frozen.value = null;
+});
 const backTo = computed(() => {
   const value = route.query.returnTo;
   return typeof value === "string" &&
@@ -103,6 +112,7 @@ const runtime = computed(() =>
 );
 const tabs = [
   { id: "signals", label: "实时信号", icon: Waves },
+  { id: "sound", label: "声音波形", icon: Waves },
   { id: "features", label: "特征趋势", icon: Activity },
   { id: "iio", label: "IIO 配置", icon: SlidersHorizontal },
   { id: "config", label: "接口设置", icon: Settings2 },
@@ -122,6 +132,11 @@ const hiddenSpectrumAxes = ref<string[]>([]);
 const featureGroup = ref("all");
 const confirmation = ref<{ definition: IioDefinition; value: string } | null>(
   null,
+);
+const confirmationReason = computed(() =>
+  data.value && confirmation.value
+    ? iioWriteReason(data.value, confirmation.value.definition.key)
+    : "尚未选择待写入属性。",
 );
 watch(sensorId, () => {
   frozen.value = null;
@@ -444,7 +459,7 @@ onBeforeRouteUpdate(() => {
       </button>
     </div>
     <div
-      v-if="data && ['signals', 'features'].includes(tab)"
+      v-if="data && ['signals', 'features', 'sound'].includes(tab)"
       class="page-toolbar signal-analysis-toolbar"
     >
       <button
@@ -640,6 +655,16 @@ onBeforeRouteUpdate(() => {
             </select></label
           >
         </div>
+        <div v-if="data.latestValues && Object.keys(data.latestValues).length" class="glass signal-panel">
+          <h3>最新单值读回</h3>
+          <p class="small muted">逐项读取的当前值，未组成完整特征帧，不加入趋势历史。</p>
+          <dl class="telemetry-status-list">
+            <div v-for="(measurement, name) in data.latestValues" :key="name">
+              <dt>{{ name }}</dt>
+              <dd>{{ measurement.value ?? "—" }} {{ measurement.unit || "" }}<small v-if="measurement.error">{{ measurement.error.message }}</small></dd>
+            </div>
+          </dl>
+        </div>
         <div v-if="!history.length" class="notice">
           尚无特征快照。定长原始采集期间不刷新特征；开启特征或交替采集，并开启特征
           buffer 后等待一轮完整数据。
@@ -673,6 +698,9 @@ onBeforeRouteUpdate(() => {
           </article>
         </div>
       </section>
+      <SoundCapturePanel v-else-if="tab === 'sound'" :telemetry="data" :displayed="displayed || data"
+        :busy="busy" :connected="online" :pending="!!pendingSound" :frozen="!!frozen" :operation="operation"
+        :now="clock" @capture="captureSound" @resume="resumeSound" />
       <IioControls
         v-else-if="tab === 'iio'"
         :key="sensorId"
@@ -693,10 +721,10 @@ onBeforeRouteUpdate(() => {
       <RefreshCw v-if="busy" class="spin" :size="17" /><span
         ><strong :data-motion-key="operation.state">{{
           operation.state === "succeeded"
-            ? "已完成并读回"
+            ? operation.key === "feature/sensor_sound_capture" ? "声音采集已完成" : "已完成并读回"
             : operation.state === "failed"
-              ? "应用未确认"
-              : "正在应用配置"
+              ? operation.key === "feature/sensor_sound_capture" ? pendingSound ? "声音结果待确认" : "声音采集失败" : "操作未确认"
+              : operation.key === "feature/sensor_sound_capture" ? "正在采集声音" : "正在应用配置"
         }}</strong
         >{{ operation.message
         }}<small v-if="operation.error">{{ operation.error }}</small></span
@@ -739,7 +767,7 @@ onBeforeRouteUpdate(() => {
       <template #footer
         ><button class="button secondary" @click="confirmation = null">
           返回检查</button
-        ><button class="button primary" :disabled="busy" @click="apply">
+        ><button class="button primary" :disabled="busy || !!confirmationReason" :title="confirmationReason" @click="apply">
           确认写入此传感器
         </button></template
       ></Modal

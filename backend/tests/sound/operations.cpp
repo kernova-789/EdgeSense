@@ -1,0 +1,223 @@
+#include "collector/sound_operations.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <iostream>
+#include <stdexcept>
+
+using namespace edgesense;
+using namespace std::chrono_literals;
+
+namespace {
+int checks = 0;
+void check(bool condition, const char *message) {
+  if (!condition) throw std::runtime_error(message);
+  ++checks;
+}
+
+template <typename Predicate> void until(Predicate predicate, const char *message) {
+  const auto deadline = std::chrono::steady_clock::now() + 3s;
+  while (!predicate()) {
+    if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error(message);
+    std::this_thread::sleep_for(1ms);
+  }
+}
+
+std::vector<SensorConfig> sensors() {
+  return {{"one", "first", "RS485-1", "xyzs", "serial0-0"},
+          {"two", "second", "RS485-2", "xyzs", "serial1-0"}};
+}
+SoundOperationRequest request(const std::string &id) {
+  return {"feature/sensor_sound_capture", "1", "cfg-one", "generation-one", id};
+}
+SoundCaptureOutcome success(const std::string &id) {
+  auto batch = std::make_shared<SoundBatch>();
+  batch->id = "batch-" + id;
+  batch->operation_id = id;
+  SoundCaptureOutcome outcome;
+  outcome.batch = std::move(batch);
+  return outcome;
+}
+SoundOperation terminal(SoundOperations &operations, std::size_t index, const std::string &id) {
+  SoundOperation result;
+  until([&] {
+    const auto reply = operations.get(index, id);
+    if (!reply.operation) throw std::runtime_error("accepted operation disappeared");
+    result = *reply.operation;
+    return result.state == "succeeded" || result.state == "failed";
+  }, "operation did not finish");
+  return result;
+}
+
+void request_boundaries() {
+  std::atomic<int> executed{0};
+  SoundOperations operations(sensors(), [&](auto, const auto &, const auto &id, const auto &) {
+    ++executed;
+    return success(id);
+  }, {});
+  check(operations.submit(0, request("before-start")).http_status == 503, "stopped queue accepted work");
+  operations.start();
+  auto invalid = request("invalid");
+  invalid.attribute_key = "feature/../sensor_sound_capture";
+  check(operations.submit(0, invalid).http_status == 501, "arbitrary path accepted");
+  invalid = request("invalid"); invalid.requested_value = "0";
+  check(operations.submit(0, invalid).http_status == 501, "invalid trigger value accepted");
+  invalid = request("invalid"); invalid.expected_revision.clear();
+  check(operations.submit(0, invalid).http_status == 400, "missing revision accepted");
+  invalid = request("invalid"); invalid.expected_device_generation.clear();
+  check(operations.submit(0, invalid).http_status == 400, "missing generation accepted");
+  invalid = request("bad/request");
+  check(operations.submit(0, invalid).http_status == 400, "unsafe request id accepted");
+  check(operations.submit(2, request("unknown")).http_status == 404, "unknown sensor accepted");
+  check(operations.get(0, "missing").http_status == 404, "missing operation guessed");
+  check(executed == 0, "rejected request reached executor");
+}
+
+void independent_serial_queues_and_idempotency() {
+  std::atomic<int> entered[2]{{0}, {0}};
+  std::atomic<int> generation{1};
+  std::atomic<bool> release[2]{{false}, {false}};
+  SoundOperations operations(sensors(), [&](std::size_t index, const auto &, const auto &id,
+                                            const std::atomic<bool> &stopping) {
+    ++entered[index];
+    while (!release[index] && !stopping) std::this_thread::sleep_for(1ms);
+    return success(id);
+  }, [&](auto, const auto &submitted) -> std::optional<Error> {
+    if (submitted.expected_device_generation != "generation-" + std::string(generation == 1 ? "one" : "two"))
+      return Error{"device_changed", "device changed"};
+    return std::nullopt;
+  });
+  operations.start();
+  const auto first = operations.submit(0, request("once"));
+  check(first.operation && first.http_status == 202, "first request not accepted asynchronously");
+  until([&] { return entered[0] == 1; }, "first device did not start");
+  const auto duplicate = operations.submit(0, request("once"));
+  check(duplicate.operation && duplicate.operation->id == first.operation->id,
+        "retry created another task");
+  auto conflict = request("once"); conflict.expected_revision = "cfg-other";
+  const auto conflict_reply = operations.submit(0, conflict);
+  check(conflict_reply.http_status == 409 && conflict_reply.error->code == "request_id_conflict",
+        "same id with changed parameters not rejected");
+  const auto waiting = operations.submit(0, request("waiting"));
+  check(waiting.operation.has_value(), "one waiting task not accepted");
+  check(operations.submit(0, request("overflow")).http_status == 409, "unbounded pending queue");
+  const auto other = operations.submit(1, request("once"));
+  check(other.operation && other.operation->id != first.operation->id,
+        "different sensors shared request id namespace");
+  until([&] { return entered[1] == 1; }, "other device blocked behind first device");
+  check(operations.get(1, first.operation->id).http_status == 404, "cross-sensor operation leaked");
+  check(operations.busy(0) && operations.busy(1), "busy status lost active tasks");
+  generation = 2; // 受理后重连，排队中的旧代次不能执行。
+  release[0] = true; release[1] = true;
+  check(terminal(operations, 0, first.operation->id).state == "succeeded", "first task failed");
+  const auto stale = terminal(operations, 0, waiting.operation->id);
+  check(stale.state == "failed" && stale.error && stale.error->code == "device_changed",
+        "queued generation was not revalidated");
+  check(terminal(operations, 1, other.operation->id).state == "succeeded", "independent task failed");
+  check(entered[0] == 1 && entered[1] == 1, "invalid or duplicate task triggered executor");
+  const auto after_reconnect = operations.submit(0, request("once"));
+  check(after_reconnect.operation && after_reconnect.operation->id == first.operation->id && after_reconnect.http_status == 200,
+        "old request retry after reconnect did not return its terminal task");
+  check(!operations.busy(0), "completed queue remained busy");
+}
+
+void recovery_blocks_waiting_and_new_work() {
+  std::atomic<int> calls{0};
+  std::atomic<bool> release{false};
+  SoundOperations operations(sensors(), [&](auto, const auto &, const auto &,
+                                            const std::atomic<bool> &stopping) {
+    ++calls;
+    while (!release && !stopping) std::this_thread::sleep_for(1ms);
+    SoundCaptureOutcome outcome;
+    outcome.error = Error{"restore_failed", "restore failed"};
+    outcome.recovery_required = true;
+    return outcome;
+  }, {});
+  operations.start();
+  const auto first = operations.submit(0, request("restore-fails"));
+  until([&] { return calls == 1; }, "restore task did not start");
+  const auto waiting = operations.submit(0, request("already-waiting"));
+  check(waiting.operation.has_value(), "recovery test waiting task rejected too early");
+  release = true;
+  check(terminal(operations, 0, first.operation->id).state == "failed", "restore failure reported success");
+  const auto blocked = terminal(operations, 0, waiting.operation->id);
+  check(blocked.state == "failed" && blocked.error && blocked.error->code == "recovery_required",
+        "queued task ran after unresolved restoration");
+  check(calls == 1, "recovery-required queue invoked executor again");
+  check(operations.recovery_required(0), "recovery-required state lost");
+  const auto rejected = operations.submit(0, request("new-work"));
+  check(rejected.http_status == 409 && rejected.error->code == "recovery_required",
+        "new work accepted before recovery");
+}
+
+void exceptions_and_stopping() {
+  SoundOperations throwing(sensors(), [](auto, const auto &, const auto &, const auto &) -> SoundCaptureOutcome {
+    throw std::runtime_error("injected execution exception");
+  }, {});
+  throwing.start();
+  const auto bad = throwing.submit(0, request("throws"));
+  const auto failed = terminal(throwing, 0, bad.operation->id);
+  check(failed.state == "failed" && failed.error && failed.error->code == "operation_failed",
+        "execution exception escaped worker");
+  check(throwing.recovery_required(0), "execution exception did not require recovery");
+
+  std::atomic<int> calls{0};
+  SoundOperations stopping(sensors(), [&](auto, const auto &, const auto &,
+                                          const std::atomic<bool> &stop_requested) {
+    ++calls;
+    while (!stop_requested) std::this_thread::sleep_for(1ms);
+    SoundCaptureOutcome outcome;
+    outcome.error = Error{"capture_stopped", "stopped after joining trigger"};
+    return outcome;
+  }, {});
+  stopping.start();
+  const auto active = stopping.submit(0, request("in-flight"));
+  until([&] { return calls == 1; }, "stopping test did not enter executor");
+  const auto waiting = stopping.submit(0, request("cancel-before-trigger"));
+  stopping.stop();
+  const auto stopped = stopping.get(0, waiting.operation->id);
+  check(stopped.operation && stopped.operation->state == "failed" &&
+            stopped.operation->error->code == "service_stopping",
+        "stop did not fail unexecuted waiting task");
+  check(calls == 1, "stop executed waiting trigger");
+  check(stopping.get(0, active.operation->id).operation->state == "failed", "stop returned before active executor joined");
+  check(stopping.submit(0, request("after-stop")).http_status == 503, "stopped service accepted new work");
+  check(stopping.submit(0, request("in-flight")).operation->id == active.operation->id,
+        "terminal retry after stop lost task identity");
+  stopping.stop();
+}
+
+void bounded_retention_preserves_first_request() {
+  SoundOperations operations(sensors(), [](auto, const auto &, const auto &id, const auto &) { return success(id); }, {});
+  operations.start();
+  std::string first_id;
+  bool budget_reached = false;
+  for (int index = 0; index < 1100; ++index) {
+    const auto reply = operations.submit(0, request("bounded-" + std::to_string(index)));
+    if (reply.http_status == 429) { budget_reached = true; break; }
+    check(reply.operation.has_value(), "retention request unexpectedly rejected");
+    if (index == 0) first_id = reply.operation->id;
+    check(terminal(operations, 0, reply.operation->id).state == "succeeded", "retention task failed");
+  }
+  check(budget_reached, "operation record budget not enforced");
+  const auto original = operations.submit(0, request("bounded-0"));
+  check(original.operation && original.operation->id == first_id,
+        "budget eviction allowed old trigger to be resubmitted");
+}
+} // namespace
+
+int main() {
+  try {
+    request_boundaries();
+    independent_serial_queues_and_idempotency();
+    recovery_blocks_waiting_and_new_work();
+    exceptions_and_stopping();
+    bounded_retention_preserves_first_request();
+    std::cout << checks << " sound operation checks passed (injected executor only)\n";
+    return 0;
+  } catch (const std::exception &error) {
+    std::cerr << "FAIL: " << error.what() << '\n';
+    return 1;
+  }
+}

@@ -7,9 +7,12 @@ import {
   type Ref,
 } from "vue";
 import { api, isMock } from "../store";
-import type { IioOperation, SensorTelemetry } from "./types";
+import type { IioOperation, IioWriteRequest, SensorTelemetry } from "./types";
 import { validateTelemetry } from "./validation";
 import { reuseTelemetrySignals } from "./reuseSignals";
+import { iioWriteReason } from "../capabilities";
+import { createRecordId } from "../utils/recordId";
+import { HttpError } from "../api/http";
 
 /** One in-flight read per page; old sensor responses can never replace a new one. */
 export function useTelemetry(sensorId: Ref<string>) {
@@ -19,6 +22,9 @@ export function useTelemetry(sensorId: Ref<string>) {
   const refreshing = ref(false);
   const operation = shallowRef<IioOperation | null>(null);
   const writing = ref(false);
+  // An uncertain HTTP outcome keeps its identity. Only an explicit query may
+  // retry that same request; a poll, rerender or reconnect never retriggers it.
+  const pendingSound = shallowRef<{ request: IioWriteRequest; operationId?: string } | null>(null);
   const busy = computed(
     () =>
       writing.value ||
@@ -78,7 +84,20 @@ export function useTelemetry(sensorId: Ref<string>) {
   }
 
   async function write(key: string, value: string) {
+    if (key === "feature/sensor_sound_capture" && !isMock) {
+      if (value !== "1") return;
+      await captureSound();
+      return;
+    }
     if (busy.value || !data.value || error.value) return;
+    const unavailable = iioWriteReason(data.value, key);
+    if (unavailable) {
+      operation.value = {
+        id: "", sensorId: sensorId.value, key, value, state: "failed",
+        submittedAt: new Date().toISOString(), message: unavailable,
+      };
+      return;
+    }
     const version = generation;
     const id = sensorId.value;
     commandController = new AbortController();
@@ -148,6 +167,79 @@ export function useTelemetry(sensorId: Ref<string>) {
     }
   }
 
+  async function trackSound(pending: NonNullable<typeof pendingSound.value>) {
+    if (busy.value || disposed) return;
+    const version = generation;
+    const id = sensorId.value;
+    commandController = new AbortController();
+    const signal = commandController.signal;
+    writing.value = true;
+    try {
+      let current = pending.operationId
+        ? await api.iioOperation(id, pending.operationId, signal)
+        : await api.writeIio(id, pending.request, signal);
+      for (;;) {
+        if (version !== generation || disposed || signal.aborted) return;
+        if (!current.id || current.sensorId !== id || current.key !== pending.request.key ||
+          current.value !== "1" || !["queued", "running", "succeeded", "failed"].includes(current.state) ||
+          (current.clientRequestId !== undefined && current.clientRequestId !== pending.request.clientRequestId))
+          throw new Error("声音任务的标识或请求不匹配，结果尚未确认。");
+        pending.operationId = current.id;
+        operation.value = current;
+        if (!["queued", "running"].includes(current.state)) break;
+        await new Promise<void>((resolve, reject) => {
+          const cleanup = () => signal.removeEventListener("abort", abort);
+          const timeout = setTimeout(() => { cleanup(); resolve(); }, 700);
+          const abort = () => { clearTimeout(timeout); cleanup(); reject(new DOMException("Cancelled", "AbortError")); };
+          signal.addEventListener("abort", abort, { once: true });
+        });
+        current = await api.iioOperation(id, current.id, signal);
+      }
+      pendingSound.value = null;
+      if (current.state === "succeeded") {
+        readVersion++;
+        controller?.abort();
+        clearTimeout(timer);
+        refreshing.value = false;
+      }
+      // Query current telemetry even when an operation includes an older result.
+      // A completed task must not put a previous device generation back on screen.
+      await refresh();
+    } catch (e) {
+      if (version === generation && !disposed && !signal.aborted) {
+        const rejected = !pending.operationId && e instanceof HttpError && [400, 403, 404, 409, 422, 501].includes(e.status);
+        if (rejected) pendingSound.value = null;
+        operation.value = {
+          id: pending.operationId || "", sensorId: id, key: pending.request.key, value: "1", state: "failed",
+          clientRequestId: pending.request.clientRequestId, submittedAt: new Date().toISOString(),
+          message: rejected ? `采集请求未被受理。${e.message}` :
+            `采集结果尚未确认。${e instanceof Error ? e.message : "网络读取失败。"} 可查询上次请求；不会自动再次触发。`,
+        };
+      }
+    } finally {
+      if (version === generation && !disposed) writing.value = false;
+    }
+  }
+
+  async function captureSound() {
+    if (busy.value || pendingSound.value || !data.value || error.value || disposed) return;
+    const unavailable = iioWriteReason(data.value, "feature/sensor_sound_capture");
+    if (unavailable || !data.value.deviceGeneration) {
+      operation.value = { id: "", sensorId: sensorId.value, key: "feature/sensor_sound_capture", value: "1",
+        state: "failed", submittedAt: new Date().toISOString(), message: unavailable || "设备代次尚未确认，请刷新状态。" };
+      return;
+    }
+    const pending = { request: { key: "feature/sensor_sound_capture", value: "1",
+      expectedRevision: data.value.revision, expectedDeviceGeneration: data.value.deviceGeneration,
+      clientRequestId: createRecordId() } };
+    pendingSound.value = pending;
+    await trackSound(pending);
+  }
+
+  async function resumeSound() {
+    if (pendingSound.value) await trackSound(pendingSound.value);
+  }
+
   const visibility = () => {
     if (document.hidden) {
       clearTimeout(timer);
@@ -165,6 +257,7 @@ export function useTelemetry(sensorId: Ref<string>) {
       data.value = null;
       error.value = "";
       operation.value = null;
+      pendingSound.value = null;
       loading.value = true;
       refreshing.value = false;
       writing.value = false;
@@ -181,5 +274,6 @@ export function useTelemetry(sensorId: Ref<string>) {
     clearTimeout(timer);
     document.removeEventListener("visibilitychange", visibility);
   });
-  return { data, error, loading, refreshing, operation, busy, refresh, write };
+  return { data, error, loading, refreshing, operation, busy, refresh, write,
+    captureSound, resumeSound, pendingSound };
 }

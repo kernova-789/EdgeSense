@@ -1,4 +1,4 @@
-import type { FeatureSample, RawBatch, SensorTelemetry } from "./types";
+import type { FeatureSample, RawBatch, SensorTelemetry, SoundBatch } from "./types";
 
 function sameRecord<T extends object>(left: T, right: T) {
   if (left === right) return true;
@@ -51,6 +51,15 @@ function sameBatch(left: RawBatch | null, right: RawBatch | null) {
   );
 }
 
+function sameSoundBatch(left: SoundBatch | null | undefined, right: SoundBatch | null | undefined) {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  const { samples: leftSamples, quality: leftQuality, ...leftMetadata } = left;
+  const { samples: rightSamples, quality: rightQuality, ...rightMetadata } = right;
+  return sameRecord(leftMetadata, rightMetadata) && sameRecord(leftQuality, rightQuality) &&
+    leftSamples.length === rightSamples.length && leftSamples.every((sample, index) => sample === rightSamples[index]);
+}
+
 /** Polls contain new JSON objects even when no measurement has arrived.
  * Reuse only identical immutable signals; status, errors, timestamps and
  * revisions always come from the new response. Compare values as well as IDs
@@ -64,7 +73,9 @@ export function reuseTelemetrySignals(
     !previous ||
     previous.sensorId !== incoming.sensorId ||
     previous.model !== incoming.model ||
-    previous.source !== incoming.source
+    previous.source !== incoming.source ||
+    previous.revision !== incoming.revision ||
+    previous.deviceGeneration !== incoming.deviceGeneration
   )
     return incoming;
   return {
@@ -75,5 +86,8 @@ export function reuseTelemetrySignals(
     rawBatch: sameBatch(previous.rawBatch, incoming.rawBatch)
       ? previous.rawBatch
       : incoming.rawBatch,
+    soundBatch: sameSoundBatch(previous.soundBatch, incoming.soundBatch)
+      ? previous.soundBatch
+      : incoming.soundBatch,
   };
 }

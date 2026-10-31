@@ -13,6 +13,8 @@ import {
   type IioDefinition,
 } from "../telemetry/iio";
 import type { SensorTelemetry } from "../telemetry/types";
+import { capabilityReasonText, iioWriteReason } from "../capabilities";
+import SoundStatusPanel from "./SoundStatusPanel.vue";
 const props = defineProps<{
   telemetry: SensorTelemetry;
   busy: boolean;
@@ -25,13 +27,14 @@ const category = ref("acquisition");
 const drafts = reactive<Record<string, string>>({});
 const validation = ref("");
 const definitions = computed(() => getIioDefinitions(props.telemetry.model));
-const categories = [
+const categories = computed(() => [
   { id: "acquisition", label: "采集与轮询" },
   { id: "sensor", label: "传感器参数" },
   { id: "buffer", label: "缓冲与通道" },
   { id: "status", label: "状态与统计" },
   { id: "channels", label: "通道原始值" },
-];
+  ...(props.telemetry.model === "xyzs" ? [{ id: "sound", label: "声音状态" }] : []),
+]);
 function section(d: IioDefinition) {
   if (d.path.startsWith("buffer/") || d.path.startsWith("scan_elements/"))
     return "buffer";
@@ -56,9 +59,16 @@ function value(d: IioDefinition) {
   return drafts[d.key] ?? current(d);
 }
 function canWrite(d: IioDefinition) {
-  return d.access !== "read" && d.path !== "sensor_firmware_update";
+  return d.access !== "read" && d.path !== "sensor_firmware_update" && !writeReason(d);
+}
+function writeReason(d: IioDefinition) {
+  return iioWriteReason(props.telemetry, d.key);
 }
 function apply(d: IioDefinition) {
+  if (!canWrite(d)) {
+    validation.value = writeReason(d) || "此属性暂不可写。";
+    return;
+  }
   const raw = value(d).trim();
   const values = Object.fromEntries(
     Object.entries(props.telemetry.attributes).map(([key, v]) => [
@@ -112,11 +122,16 @@ function formatted(d: IioDefinition) {
     <div v-if="validation" class="notice error" role="alert">
       {{ validation }}
     </div>
+    <div v-if="telemetry.source === 'device' && telemetry.serviceCapabilities?.readOnly" class="notice">
+      当前设备服务仅开放读取。参数写入、采集触发和缓冲区修改尚未开放。
+    </div>
+    <SoundStatusPanel v-if="category === 'sound'" :telemetry="telemetry" />
     <div v-if="category === 'buffer'" class="notice">
       先关闭对应设备的 buffer，再修改容量或扫描通道，最后按需开启。开关 buffer
       不会改变原始／特征采集模式；真实接入时由后端协调正在使用该缓冲区的消费者。
     </div>
     <div
+      v-if="category !== 'sound'"
       id="iio-tab-panel"
       role="tabpanel"
       :aria-labelledby="`iio-tab-${category}`"
@@ -138,6 +153,12 @@ function formatted(d: IioDefinition) {
           </div>
           <code>{{ d.path }}</code>
           <p>{{ d.description }}</p>
+          <p v-if="telemetry.attributeCapabilities?.[d.key]?.supported === false" class="text-amber">
+            此型号不支持此属性。
+          </p>
+          <p v-else-if="telemetry.attributeCapabilities?.[d.key]?.present === false" class="text-amber">
+            {{ capabilityReasonText(telemetry.attributeCapabilities[d.key]!.reason) }}
+          </p>
           <p v-if="telemetry.attributes[d.key]?.error" class="text-amber">
             {{ telemetry.attributes[d.key]?.error }}
           </p>
@@ -197,6 +218,10 @@ function formatted(d: IioDefinition) {
             <Check :size="14" />应用
           </button>
         </form>
+        <span
+          v-else-if="d.access !== 'read' && writeReason(d)"
+          class="small muted iio-locked-note"
+        >{{ writeReason(d) }}</span>
         <span
           v-else-if="d.path === 'sensor_firmware_update'"
           class="small muted iio-locked-note"

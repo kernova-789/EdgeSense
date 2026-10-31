@@ -1,7 +1,9 @@
 #include "sensor/models/channels.hpp"
+#include "sensor/models/attributes.hpp"
 
 namespace edgesense {
 
+// 构建 XYZ 的温度、共用单轴特征和位移通道。
 std::vector<Channel> xyz_channels() {
   std::vector<Channel> channel_list{{"temp", Unit::milli_celsius, Unit::celsius}};
   for (const char axis : std::string("xyz")) {
@@ -11,6 +13,13 @@ std::vector<Channel> xyz_channels() {
                             Unit::distance, Unit::micrometres});
   }
   return channel_list;
+}
+
+// XYZ 使用公共属性描述，不声明 XYZS 专有声音/升级入口。
+std::vector<AttributeSpec> xyz_attributes() {
+  std::vector<AttributeSpec> attribute_list;
+  append_common_attribute_specs(attribute_list, xyz_channels());
+  return attribute_list;
 }
 
 } // namespace edgesense

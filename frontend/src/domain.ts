@@ -1,4 +1,5 @@
 import { BAUD_RATES } from "./telemetry/iio";
+import type { DeviceCapabilities, ServiceCapabilities } from "./capabilities";
 import type { DiagnosticReport, FaultType } from "./diagnostics/types";
 
 export type AcquisitionMode = "raw" | "feature" | "alternating";
@@ -18,6 +19,7 @@ export interface Sensor {
   /** Opaque service configuration revision; independent of the physical port. */
   revision?: string;
   validForMs?: number;
+  deviceCapabilities?: DeviceCapabilities;
   connection?: "online" | "offline" | "unknown";
   acquisition?: "idle" | "collecting" | "waiting" | "error";
   acquisitionReason?: string;
@@ -144,6 +146,7 @@ export interface Snapshot {
   jointAvailable: boolean;
   diagnosticReports?: DiagnosticReport[];
   faultTypes?: FaultType[];
+  serviceCapabilities?: ServiceCapabilities;
 }
 export interface SensorCapability {
   id: string;

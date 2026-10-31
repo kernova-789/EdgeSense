@@ -1,4 +1,5 @@
-import type { SensorTelemetry } from "./types";
+import { validSoundBatch, type SensorTelemetry } from "./types";
+import { validDeviceCapabilities, validServiceCapabilities } from "../capabilities";
 const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 /** Reject damaged container shapes before reactive rendering; partial values remain null. */
@@ -27,6 +28,32 @@ export function validateTelemetry(value: unknown): SensorTelemetry {
     return bad();
   for (const k of ["featureDevice", "rawDevice"])
     if (mapping[k] !== null && typeof mapping[k] !== "string") return bad();
+  for (const k of ["soundDevice", "soundName"])
+    if (mapping[k] !== undefined && mapping[k] !== null && typeof mapping[k] !== "string") return bad();
+  if (value.serviceCapabilities !== undefined && !validServiceCapabilities(value.serviceCapabilities)) return bad();
+  if (value.deviceGeneration !== undefined && (typeof value.deviceGeneration !== "string" || value.deviceGeneration.length > 256)) return bad();
+  if (value.soundCaptureWaitingCleanup !== undefined && typeof value.soundCaptureWaitingCleanup !== "boolean") return bad();
+  if (value.soundBatch !== undefined && value.soundBatch !== null &&
+    (!validSoundBatch(value.soundBatch) || value.soundBatch.revision !== value.revision ||
+      !value.deviceGeneration || value.soundBatch.deviceGeneration !== value.deviceGeneration || value.model !== "xyzs")) return bad();
+  if (value.deviceCapabilities !== undefined && !validDeviceCapabilities(value.deviceCapabilities)) return bad();
+  if (value.attributeCapabilities !== undefined && (!object(value.attributeCapabilities) ||
+    !Object.values(value.attributeCapabilities).every(a => object(a) && typeof a.supported === "boolean" &&
+      (a.present === null || typeof a.present === "boolean") && typeof a.required === "boolean" && typeof a.reason === "string" &&
+      ["read", "readwrite", "write"].includes(String(a.access)) && ["periodic", "session", "slow", "never"].includes(String(a.readPolicy))))) return bad();
+  if (value.soundStatus !== undefined && value.soundStatus !== null) {
+    const status = value.soundStatus;
+    if (!object(status) || typeof status.active !== "boolean" ||
+      !["packets", "sequenceGaps", "crcErrors", "ignoredBytes", "bufferDrops", "captures"].every(key =>
+        typeof status[key] === "number" && Number.isInteger(status[key]) && status[key] >= 0 && status[key] <= 4294967295) ||
+      typeof status.error !== "number" || !Number.isInteger(status.error) || status.error > 0 || status.error < -2147483648)
+      return bad();
+  }
+  if (value.latestValues !== undefined && (!object(value.latestValues) ||
+    !Object.values(value.latestValues).every(item => object(item) && typeof item.at === "string" &&
+      ["raw", "scale", "offset", "iioValue", "value"].every(key => item[key] === null || (typeof item[key] === "number" && Number.isFinite(item[key]))) &&
+      ["iioUnit", "unit"].every(key => item[key] === null || typeof item[key] === "string") &&
+      (item.error === undefined || (object(item.error) && typeof item.error.code === "string" && typeof item.error.message === "string" && Number.isInteger(item.error.errno)))))) return bad();
   if (
     !object(value.attributes) ||
     !Object.values(value.attributes).every(

@@ -36,7 +36,7 @@ Result<Quantity> convert_raw(double raw_value, double scale_factor, double offse
   if (iio_unit == Unit::device_defined || output_unit == Unit::device_defined)
     return invalid_quantity("自定义通道的物理单位尚未确认，不能推断为 Pa 或 dB");
   const double iio_value = (raw_value + offset_value) * scale_factor; // 先加偏移，再缩放为 IIO 单位。
-  double output_value = iio_value; // 相同单位直接保留；否则匹配下方支持的转换方向。
+  double output_value; // 相同单位直接保留；否则匹配下方支持的转换方向。
   if (iio_unit == Unit::milli_celsius && output_unit == Unit::celsius)
     output_value = iio_value / 1000.0;
   else if (iio_unit == Unit::acceleration && output_unit == Unit::gravity)
@@ -45,8 +45,10 @@ Result<Quantity> convert_raw(double raw_value, double scale_factor, double offse
     output_value = iio_value * 1000.0;
   else if (iio_unit == Unit::distance && output_unit == Unit::micrometres)
     output_value = iio_value * 1000000.0;
+  else if (iio_unit == output_unit)
+    output_value = iio_value;
+  else
   // 未实现的方向也拒绝，例如 °C → 毫摄氏度，不能只更换单位标签。
-  else if (iio_unit != output_unit)
     return invalid_quantity("不兼容的物理量单位转换");
   // 有限输入在乘法或单位转换后仍可能溢出，因此再次检查结果。
   if (!std::isfinite(iio_value) || !std::isfinite(output_value))

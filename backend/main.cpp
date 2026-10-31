@@ -11,17 +11,19 @@ namespace {
 // 信号回调只写无锁原子标志，实际停止由正常线程执行。
 static_assert(std::atomic<bool>::is_always_lock_free, "Signal stop flag must be lock-free");
 std::atomic<bool> stopped{false}; // 这里只传递退出请求，不用于发布其他数据。
+// 信号处理函数只记录请求，实际清理由主线程和 HTTP 观察线程处理。
 void stop(int) { stopped.store(true, std::memory_order_relaxed); }
 
 // 输出命令行用法；相邻字符串字面量会在编译时连接。
 void usage() {
-  std::cout << "EdgeSense read-only backend\n"
+  std::cout << "EdgeSense IIO backend\n"
                "  edgesense_server --discover [--iio-root PATH]\n"
                "  edgesense_server --config FILE --once\n"
                "  edgesense_server --config FILE\n"
                "  --discover: list canonical parent/feature/raw/sound mappings\n"
                "  --once: read once, print snapshot and telemetry, then exit\n"
-               "  --config: run cached read-only HTTP service (SIGINT/SIGTERM to stop)\n";
+               "  --config: run cached HTTP service; sound writes require enableSoundCapture\n"
+               "            SIGINT/SIGTERM waits for in-flight trigger, drain and restore\n";
 }
 } // namespace
 

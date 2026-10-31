@@ -15,7 +15,7 @@ import {
   Download,
   BrainCircuit,
 } from "lucide-vue-next";
-import { api, downloadJson, isMock, perform, store } from "../store";
+import { capabilityReason, api, downloadJson, isMock, perform, store } from "../store";
 import {
   activeLearning,
   learningStage,
@@ -31,6 +31,7 @@ import type { AcquisitionMode, LearningJob } from "../domain";
 import Modal from "../components/Modal.vue";
 import StatusPill from "../components/StatusPill.vue";
 const route = useRoute();
+const learningReason = computed(() => capabilityReason("learning"));
 const data = computed(() => store.data!);
 const sensors = computed(() =>
   data.value.sensors.filter((s) => s.type && s.enabled),
@@ -185,6 +186,7 @@ function exportJob(job: LearningJob) {
         >请先配置并启用接口 →</RouterLink
       >
     </div>
+    <p v-if="learningReason" class="notice" role="status">{{ learningReason }}</p>
     <div class="learning-target">
       <label
         >选择学习对象<select
@@ -217,7 +219,7 @@ function exportJob(job: LearningJob) {
           type="radio"
           name="learning-mode"
           :value="item.value"
-          :disabled="!!running || !sensor" />
+          :disabled="!!running || !sensor || !!learningReason" />
         <div class="card-top">
           <component :is="item.icon" :size="25" /><span class="tiny-tag">{{
             item.tag
@@ -272,7 +274,7 @@ function exportJob(job: LearningJob) {
         </p>
         <button
           class="text-button"
-          :disabled="busy || running.state === 'cancelling'"
+          :disabled="!!learningReason || busy || running.state === 'cancelling'"
           @click="cancelRunning"
         >
           <X :size="14" />取消学习
@@ -283,7 +285,7 @@ function exportJob(job: LearningJob) {
       <p><CircleCheck :size="17" /> 请覆盖机器常用的转速与负载工况</p>
       <button
         class="button primary"
-        :disabled="!sensor || !sensor.online || busy"
+        :disabled="!!learningReason || !sensor || !sensor.online || busy"
         @click="start"
       >
         <Play :size="16" />开始学习正常工况
@@ -372,7 +374,7 @@ function exportJob(job: LearningJob) {
         <button
           v-if="job.state === 'failed' && job.retryable"
           class="button secondary"
-          :disabled="busy || !!running"
+          :disabled="!!learningReason || busy || !!running"
           @click="retry(job)"
         >
           重新学习
@@ -391,7 +393,7 @@ function exportJob(job: LearningJob) {
         ><button
           v-if="routes(job.mode).some((r) => learningRouteReady(job, r))"
           class="button secondary"
-          :disabled="busy"
+          :disabled="!!learningReason || !!capabilityReason('monitoring') || busy"
           @click="enable(job)"
         >
           {{
@@ -460,7 +462,7 @@ function exportJob(job: LearningJob) {
         取消</button
       ><button
         class="button primary"
-        :disabled="!confirmed || busy"
+        :disabled="!!learningReason || !confirmed || busy"
         @click="learn"
       >
         {{ busy ? "启动中…" : "开始学习" }}

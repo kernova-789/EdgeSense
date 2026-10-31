@@ -57,6 +57,7 @@ std::string iso_time(std::chrono::system_clock::time_point system_time) {
   return formatted_time.str();
 }
 
+// 取得当前系统时间，仅用于可读 UTC 标记，不用于计算超时。
 std::string utc_now() { return iso_time(std::chrono::system_clock::now()); }
 
 // 文本 → JSON → Config；这里保存期望配置，不代表已在硬件读回。
@@ -66,9 +67,13 @@ Config load_config(const std::filesystem::path &config_path) {
   const auto config_json = Json::parse(*config_read_result.data); // 格式错误由 JSON 库抛异常。
   check(config_json.is_object(), "根节点必须为对象");
   keys(config_json, {"schemaVersion", "iioRoot", "webRoot", "host", "port", "pollIntervalMs",
-              "staleAfterMs", "corsOrigins", "sensors"});
+              "staleAfterMs", "corsOrigins", "sensors", "enableSoundCapture"});
   check(config_json.value("schemaVersion", 0) == 1, "schemaVersion 必须为 1");
   Config service_config; // 先使用 types.hpp 的默认值，再覆盖提供的字段。
+  if (config_json.contains("enableSoundCapture")) {
+    check(config_json.at("enableSoundCapture").is_boolean(), "enableSoundCapture 必须为布尔值");
+    service_config.enable_sound_capture = config_json.at("enableSoundCapture").get<bool>();
+  }
   if (config_json.contains("iioRoot")) service_config.iio_root = text(config_json, "iioRoot", 1024);
   check(service_config.iio_root.is_absolute(), "iioRoot 必须为绝对路径");
   // 静态网页托管是可选项；启用时要求目录中确实存在入口文件。

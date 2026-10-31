@@ -7,8 +7,6 @@
 #include <charconv>
 #include <cmath>
 #include <fcntl.h>
-#include <locale>
-#include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -46,6 +44,7 @@ const char *errno_code(int system_errno) {
 } // namespace
 
 // 读取有长度上限的文本，返回原始错误；也供配置文件读取复用。
+//从文件路径中读出字符串内容
 Result<std::string> read_attribute(const std::filesystem::path &attribute_path) {
   // :: 指定全局 Linux 函数；只读、exec 时关闭。O_NONBLOCK 不等于读取超时。
   const int file_descriptor = ::open(attribute_path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -58,7 +57,7 @@ Result<std::string> read_attribute(const std::filesystem::path &attribute_path) 
   // 局部 RAII 对象：函数提前返回或抛异常，也会自动关闭 fd。
   struct FileDescriptorGuard {
     int owned_fd; // 由这个守卫负责关闭的文件描述符。
-    ~FileDescriptorGuard() { ::close(owned_fd); }
+    ~FileDescriptorGuard() { ::close(owned_fd); } // 正常返回或异常退出都会关闭。
   } descriptor_guard{file_descriptor};
   struct stat file_info{};
   // fstat 将文件状态写入 file_info，成功返回 0；S_ISREG 检查是否为普通文件。
@@ -91,6 +90,7 @@ Result<std::string> read_attribute(const std::filesystem::path &attribute_path) 
 }
 
 // 严格解析完整的十进制整数；不接受溢出或 "2500abc" 这样的尾随内容。
+//将字符串数字转换为数字
 Result<std::int64_t> parse_integer(const std::string &number_text) {
   std::int64_t integer_value = 0;
   // 解析整段文本；数字写入 integer_value，parse_status 保存状态和停止位置。
@@ -102,15 +102,16 @@ Result<std::int64_t> parse_integer(const std::string &number_text) {
   return {integer_value, std::nullopt};
 }
 
-// 用字符串输入流解析有限浮点数，并拒绝未消费完的文本。
+// 与整数解析统一使用 from_chars；拒绝尾随内容、越界和非有限数值。
+//把整段文本解析成一个有限的 double 数值，当前主要用于解析 scale 和 offset
 Result<double> parse_decimal(const std::string &number_text) {
-  // istringstream 的输入来自字符串；classic 固定为 C locale 的数值格式。
-  std::istringstream number_stream(number_text);
-  number_stream.imbue(std::locale::classic()); // 只设置当前流，不修改全局 locale。
   double decimal_value = 0;
-  number_stream >> std::noskipws >> decimal_value; // 不自动跳过空白；正常输入已由 trim 清理。
-  // 提取成功、到达文本末尾且结果有限，才接受该数值。
-  if (number_text.empty() || number_stream.fail() || !number_stream.eof() || !std::isfinite(decimal_value))
+  // 默认支持普通小数和科学计数法；不依赖 locale，不跳过空白，不接受开头正号。
+  const auto parse_status = std::from_chars(
+      number_text.data(), number_text.data() + number_text.size(), decimal_value);
+  // 错误码、停止位置和有限性必须全部通过；越界包括溢出及下溢为零。
+  if (number_text.empty() || parse_status.ec != std::errc{} ||
+      parse_status.ptr != number_text.data() + number_text.size() || !std::isfinite(decimal_value))
     return failure<double>("invalid_decimal", "不是有限的十进制数");
   return {decimal_value, std::nullopt};
 }
@@ -193,31 +194,36 @@ Result<DeviceMapping> select_device(const std::vector<DeviceMapping> &discovered
 
 // 完成一轮观察：发现 → 选择 → 读取/解析 → 换算；定时与线程由 Collector 管理。
 Observation observe_sensor(const std::filesystem::path &iio_root,
-                           const SensorConfig &sensor_config, int stale_after_ms) {
+                           const SensorConfig &sensor_config, int stale_after_ms,
+                           AttributeCache *attribute_cache,
+                           std::chrono::steady_clock::time_point cache_now) {
   Observation observation;
   observation.received_at = utc_now();
   observation.age_observed_at = std::chrono::steady_clock::now();
   const auto discovery_result = discover_devices(iio_root);
-  if (!discovery_result) { observation.error = discovery_result.error; return observation; }
+  if (!discovery_result) {
+    if (attribute_cache) *attribute_cache = {};
+    observation.error = discovery_result.error;
+    return observation;
+  }
   const auto selection_result = select_device(*discovery_result.data, sensor_config);
-  if (!selection_result) { observation.error = selection_result.error; return observation; }
+  if (!selection_result) {
+    if (attribute_cache) *attribute_cache = {};
+    observation.error = selection_result.error;
+    return observation;
+  }
   observation.mapping = *selection_result.data;
-  // 按引用捕获 observation；每次读取同时留下属性文本、尝试时间和错误。
-  const auto read_and_record_attribute = [&](const std::filesystem::path &device_path,
-                                             const std::string &device_role,
-                                             const std::string &attribute_path) -> Result<std::string> {
-    auto attribute_result = read_attribute(device_path / attribute_path); // 路径的 / 是拼接，不是数值除法。
-    observation.attributes[device_role + "/" + attribute_path] = {
-        attribute_result.data, utc_now(), attribute_result.error};
-    return attribute_result;
+  AttributeReader attribute_reader(*observation.mapping, sensor_config.revision,
+                                   observation, attribute_cache, cache_now);
+  const auto read_and_record_attribute = [&](const std::string &attribute_path) {
+    return attribute_reader.read("feature", attribute_path);
   };
-  const auto feature_device_path = selection_result.data->feature_path;
-  const auto online_attribute = read_and_record_attribute(feature_device_path, "feature", "sensor_online");
+  const auto online_attribute = read_and_record_attribute("sensor_online");
   observation.online = online_attribute && *online_attribute.data == "1";
   if (!online_attribute) observation.error = online_attribute.error;
   else if (*online_attribute.data != "0" && *online_attribute.data != "1")
     observation.error = Error{"invalid_online_status", "在线状态不是 0 或 1"};
-  const auto age_attribute = read_and_record_attribute(feature_device_path, "feature", "sensor_sample_age_ms");
+  const auto age_attribute = read_and_record_attribute("sensor_sample_age_ms");
   // 单调时钟用于计算年龄增长；系统时钟用于估算 UTC，不是硬件采样时间戳。
   observation.age_observed_at = std::chrono::steady_clock::now();
   const auto age_read_wall_time = std::chrono::system_clock::now();
@@ -227,7 +233,7 @@ Observation observe_sensor(const std::filesystem::path &iio_root,
       observation.sample_age_ms = static_cast<std::uint64_t>(*parsed_age.data); // 确认非负后再转无符号。
     else observation.error = Error{"invalid_sample_age", "样本年龄无效或超过一天"};
   }
-  const auto mode_attribute = read_and_record_attribute(feature_device_path, "feature", "sensor_acquisition_mode");
+  const auto mode_attribute = read_and_record_attribute("sensor_acquisition_mode");
   if (mode_attribute && (*mode_attribute.data == "feature" ||
                          *mode_attribute.data == "raw" ||
                          *mode_attribute.data == "alternating"))
@@ -235,16 +241,16 @@ Observation observe_sensor(const std::filesystem::path &iio_root,
   else if (!observation.error)
     observation.error = mode_attribute.error ? mode_attribute.error :
         std::optional<Error>(Error{"invalid_acquisition_mode", "驱动采集模式无效"});
-  // 以下属性主要供状态展示；读取失败也保留到 attributes，不伪造读回值。
-  for (const auto *attribute_name : {"sensor_poll_interval_ms", "sensor_raw_batch_samples",
-                                    "sensor_raw_batch_samples_available", "current_timestamp_clock",
-                                    "sensor_baudrate_available", "sensor_sampling_rate_index_available"})
-    read_and_record_attribute(feature_device_path, "feature", attribute_name);
+  // 清单决定读取策略；命令入口只检查存在性，静态/慢速属性使用独立设备缓存。
+  attribute_reader.read_remaining();
+  const auto sound_status_attribute = observation.attributes.find("sound/sound_capture_status");
+  if (sound_status_attribute != observation.attributes.end() &&
+      sound_status_attribute->second.text && !sound_status_attribute->second.error) {
+    const auto parsed_status = parse_sound_status(*sound_status_attribute->second.text);
+    if (parsed_status) observation.sound_status = *parsed_status.data;
+    else attribute_reader.record_validation_error("sound/sound_capture_status", *parsed_status.error);
+  }
   if (!selection_result.data->raw_path.empty()) {
-    for (const auto *attribute_name : {"raw_active", "raw_publishing", "raw_sampling_frequency",
-                                      "raw_batch_samples", "raw_sequence_gaps", "raw_crc_errors",
-                                      "raw_buffer_drops", "buffer/enable", "current_timestamp_clock"})
-      read_and_record_attribute(selection_result.data->raw_path, "raw", attribute_name);
     const auto &raw_active_attribute = observation.attributes.at("raw/raw_active");
     // 仅推断路线，不证明批次完整。
     if (raw_active_attribute.text && *raw_active_attribute.text == "1")
@@ -259,8 +265,8 @@ Observation observe_sensor(const std::filesystem::path &iio_root,
       *observation.sample_age_ms < static_cast<std::uint64_t>(stale_after_ms);
   for (const auto &channel_spec : channels_for_model(sensor_config.model)) {
     Measurement measurement;
-    const auto attribute_base = "in_" + channel_spec.key; // 如 temp → in_temp，再拼 _raw/_scale/_offset。
-    const auto raw_attribute = read_and_record_attribute(feature_device_path, "feature", attribute_base + "_raw");
+    const auto attribute_base = "in_" + channel_spec.channel_name; // 如 temp → in_temp，再拼 _raw/_scale/_offset。
+    const auto raw_attribute = read_and_record_attribute(attribute_base + "_raw");
     if (!raw_attribute) measurement.error = raw_attribute.error;
     else {
       const auto parsed_raw = parse_integer(*raw_attribute.data);
@@ -268,15 +274,15 @@ Observation observe_sensor(const std::filesystem::path &iio_root,
       measurement.error = parsed_raw.error;
       if (parsed_raw) {
         // 当前驱动特征编码：温度 s16、标志 u8、其余 u16，不是物理量范围。
-        const auto minimum_raw = channel_spec.key == "temp" ? -32768 : 0;
-        const auto maximum_raw = channel_spec.key == "temp" ? 32767 :
-            channel_spec.key == "count6_startup_flags" ? 255 : 65535;
+        const auto minimum_raw = channel_spec.channel_name == "temp" ? -32768 : 0;
+        const auto maximum_raw = channel_spec.channel_name == "temp" ? 32767 :
+            channel_spec.channel_name == "count6_startup_flags" ? 255 : 65535;
         if (*parsed_raw.data < minimum_raw || *parsed_raw.data > maximum_raw)
           measurement.error = Error{"invalid_raw_range", "原始特征超出该通道的扫描位宽范围"};
       }
     }
     if (channel_spec.has_scale) {
-      const auto scale_attribute = read_and_record_attribute(feature_device_path, "feature", attribute_base + "_scale");
+      const auto scale_attribute = read_and_record_attribute(attribute_base + "_scale");
       if (!scale_attribute) measurement.error = scale_attribute.error;
       else {
         const auto parsed_scale = parse_decimal(*scale_attribute.data);
@@ -285,7 +291,7 @@ Observation observe_sensor(const std::filesystem::path &iio_root,
       }
     } else measurement.scale = 1.0; // 位字段无 scale，按比例 1 保留数值。
     // 只有可选 offset 属性不存在时按 0；权限或其他读取错误仍阻止换算。
-    const auto offset_attribute = read_and_record_attribute(feature_device_path, "feature", attribute_base + "_offset");
+    const auto offset_attribute = read_and_record_attribute(attribute_base + "_offset");
     if (offset_attribute) {
       const auto parsed_offset = parse_decimal(*offset_attribute.data);
       measurement.offset = parsed_offset.data;
@@ -304,7 +310,7 @@ Observation observe_sensor(const std::filesystem::path &iio_root,
       measurement.quantity = conversion_result.data;
       measurement.error = conversion_result.error;
     }
-    observation.measurements[channel_spec.key] = std::move(measurement); // 将本通道结果交给本轮观察。
+    observation.measurements[channel_spec.channel_name] = std::move(measurement); // 将本通道结果交给本轮观察。
   }
   // 逐项 sysfs 读取不是同步特征历史；一致记录需后续接入 feature buffer。
   observation.received_at = utc_now();

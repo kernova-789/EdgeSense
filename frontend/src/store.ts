@@ -3,9 +3,9 @@ import type { Snapshot } from "./domain";
 import { mockApi } from "./api/mock";
 import { httpApi } from "./api/http";
 import { applyColorTheme } from "./appearance/preferences";
+import { guardDeviceApi, serviceActionReason, type ServiceAction } from "./capabilities";
 
 export const isMock = import.meta.env.VITE_DATA_SOURCE !== "http";
-export const api = isMock ? mockApi : httpApi;
 function readTheme(): "light" | "dark" {
   try {
     return localStorage.getItem("edgesense-theme") === "dark"
@@ -25,6 +25,10 @@ export const store = reactive({
   toasts: [] as { id: number; text: string; kind: "success" | "error" }[],
   theme: readTheme(),
 });
+export const api = isMock ? mockApi : guardDeviceApi(httpApi, () => store.data?.serviceCapabilities);
+export function capabilityReason(action: ServiceAction): string {
+  return serviceActionReason(store.data?.serviceCapabilities, action, isMock);
+}
 export function notify(text: string, kind: "success" | "error" = "success") {
   const id = Date.now() + Math.random();
   store.toasts.push({ id, text, kind });

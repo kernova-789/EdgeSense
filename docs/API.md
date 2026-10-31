@@ -1,14 +1,16 @@
 # C++ 后端接入草案
 
-状态：前端已实现模拟服务与 HTTP 适配层，C++ 首版已实现只读 snapshot/telemetry 和健康检查，完成主机夹具与响应结构验证；板端接入待验收。其余写操作、训练和平台能力仍未实现。此文档用于联调讨论，不固定模型运行时或数据库。
+状态：C++ 提供 snapshot/telemetry、健康检查、型号属性和能力门禁，并增加 XYZS 单批声音任务与 buffer 收流。配置 `enableSoundCapture` 默认 `false`，保留只读运行；显式启用后仅开放声音单批入口。实现与验证记录见 [声音开发记录](BACKEND_SOUND_REPORT.md)，板端接入待验收。其他配置写入、训练和平台能力仍未实现。此文档用于联调讨论，不固定模型运行时或数据库。
+
+完整分阶段范围见 [开发计划](BACKEND_NEXT_STAGE_PLAN.md)。声音任务使用独立 `soundBatch`；可变振动长度、完整特征帧和长期历史仍待实现。
 
 ## 首版只读服务范围
 
-运行见 [backend/README.md](../backend/README.md)。GET `/snapshot`、`/sensors/:id/telemetry` 读取采集缓存；`/health/live` 返回存活，`/health/ready` 根据全部配置传感器的新鲜有效值返回 200 或 503。修改请求当前返回 501，未知 GET 返回 JSON 404，不伪造任务成功。
+运行见 [backend/README.md](../backend/README.md)。GET `/snapshot`、`/sensors/:id/telemetry` 读取采集缓存；`/health/live` 返回存活，`/health/ready` 根据有效特征或声音路线返回 200 或 503。声音任务只在显式启用后受理；其余修改请求返回 501，未知 GET 返回 JSON 404，不伪造任务成功。
 
 遥测额外提供 `latestValues`，逐通道含 `raw/scale/offset/iioValue/iioUnit/value/unit/at/error`。单位先按 IIO 标准解释再换算；自定义声音/频谱单位未确认时物理值 null。逐项 sysfs 读取不具备同轮保证，因此首版 `coherent:false`、`features:[]`、`rawBatch:null`，没有生成假历史或波形。
 
-快照 `configurationConfirmed:false` 表示波特率和采样率仍为本机配置期望值，未作串口读回；`rmsDefinition` 明确当前总览为 X 轴普通加速度 RMS。`serviceCapabilities.readOnly:true` 标示当前版本只读，前端尚需落实对应按钮门禁。以下完整接口表仍是产品目标契约，不代表首版全部提供。
+快照 `configurationConfirmed:false` 表示波特率和采样率仍为本机配置期望值；独立属性中的驱动读回不会自动确认整份配置。`rmsDefinition` 明确当前总览为 X 轴普通加速度 RMS。`serviceCapabilities.readOnly` 随声音服务开关变化；即使为 `false`，仍逐项检查动作能力，不能认为通用写接口全部开放。以下完整接口表仍含产品目标契约，不代表当前 C++ 服务全部提供。
 
 ## 通用约定
 
@@ -52,6 +54,7 @@ interface Snapshot {
   capabilities: SensorCapability[];
   updatedAt: string;
   jointAvailable: boolean;
+  serviceCapabilities?: ServiceCapabilities;
   diagnosticReports?: DiagnosticReport[];
   faultTypes?: FaultType[];
 }
@@ -62,6 +65,128 @@ interface Snapshot {
 `Sensor` 包含基础配置、`online`、`monitoring`、当前采集 `phase`、当前指标，以及原始振动和特征两条路线的模型绑定、结果与时间。温度为 °C。`rmsUnit?: "g" | "m/s²"` 指定快照加速度单位；兼容旧快照时缺省为 g，页面统一换算为 m/s²。缺失指标可返回 null，不使用零代替。其他物理量按能力 / 特征元数据确认。
 
 `models.raw` 和 `models.feature` 各有 `source`、`version`、`ready`、可选 `sampleRate`、`learnedAt`。原始振动模型要求采样率匹配；生产兼容性判断还需要轴数、窗口长度、特征版本、归一化方式、传感器标定和测点绑定。当前实现只覆盖已有界面所需的采样率检查。
+
+## 阶段 1 的能力与声音只读状态
+
+快照和遥测均带有 `serviceCapabilities`，每只快照传感器及遥测带有 `deviceCapabilities`。前端类型使用可选字段兼容演示数据；真实服务缺少能力时不开放写操作。阶段 1 的所有动作能力为 `false`。现在只有显式启用的声音任务可执行；读到声音状态仍不表示该实例当前能够触发声音采集。
+
+```typescript
+interface ServiceCapabilities {
+  readOnly: boolean;
+  configuration: boolean;
+  learning: boolean;
+  history: boolean;
+  remoteSupport: boolean;
+  iioWrite?: boolean;
+  soundCapture?: boolean;
+  rawCapture?: boolean;
+  firmwareUpdate?: boolean;
+  monitoring?: boolean;
+  assetManagement?: boolean;
+  alarmAcknowledgement?: boolean;
+}
+interface CapabilityState {
+  supported: boolean; // 型号接口是否支持
+  available: boolean; // 当前服务和设备是否允许执行
+  reason: string;
+}
+interface DeviceCapabilities {
+  configuration: CapabilityState;
+  rawCapture: CapabilityState;
+  soundCapture: CapabilityState;
+  firmwareUpdate: CapabilityState;
+  featureHistory: CapabilityState;
+}
+```
+
+例如，XYZ 的 `soundCapture` 为 `{supported:false, available:false, reason:"model_not_supported"}`；XYZS 缺少 sound 节点时为 `{supported:true, available:false, reason:"device_missing"}`。接口和状态正常但本阶段尚未实现执行时，原因为 `service_not_implemented`；状态解析失败可返回 `invalid_sound_status`。支持状态与当前可执行状态独立，不能仅凭一个缺失文件永久判定型号不支持。
+
+遥测的 `attributeCapabilities` 以 `role/path` 为键，描述已知属性清单。它与保存读回文本的 `attributes` 分开：
+
+```typescript
+interface AttributeCapability {
+  supported: boolean;
+  present: boolean | null; // true 已读到文本；false 确认缺失；null 型号不支持或存在性未确认
+  access: "read" | "readwrite" | "write";
+  readPolicy: "periodic" | "session" | "slow" | "never";
+  required: boolean;
+  reason: string;
+}
+interface SoundStatus {
+  active: boolean;
+  packets: number;
+  sequenceGaps: number;
+  crcErrors: number;
+  ignoredBytes: number;
+  bufferDrops: number;
+  captures: number;
+  error: number; // 0 或驱动负 errno
+}
+```
+
+只写命令在能力清单中可见，但不会出现在读回值 `attributes` 中；后端只检查入口存在性。角色存在时，已支持但缺失的可读属性保留 `value:null` 和错误，`present:false`；整个角色缺失时通过属性能力说明，不产生读回值。型号不支持的属性为 `supported:false`、`present:null`。非 ENOENT 读取失败不能确认文件存在性，`present` 保持 null；成功读到但格式错误的文本仍为 `present:true`，另记录解析错误。未声明路径不会被递归扫描。
+
+`periodic` 每轮观察读取；`session` 的成功值按设备身份缓存；`slow` 的成功值每 30 秒刷新；`never` 不读取。失败下一轮重试，缓存命中保留真正读回时的 `at`。身份变化、重连或配置修订变化后重建缓存。
+
+XYZS 的 `soundStatus` 来自 `sound/sound_capture_status` 的八个字段。格式不完整、重复或数值越界时为 `null`，原始属性文本与 `invalid_sound_status` 错误仍可查看；该错误不阻断独立的温度/振动特征观察。XYZ 或缺失声音设备时也为 `null`，原因通过能力和映射区分。计数是驱动状态，不能用其变化证明本服务采集到完整声音批次。
+
+## XYZS 声音单批任务
+
+本机配置 `enableSoundCapture:true` 后，`serviceCapabilities.readOnly=false`、`soundCapture=true`；`configuration`、`iioWrite`、`rawCapture`、`firmwareUpdate` 等仍为 `false`。实例是否能够受理还需查看 `deviceCapabilities.soundCapture.available/reason`。型号支持、服务实现和当前实例状态相互独立。
+
+POST `/api/v1/sensors/:id/iio/operations` 仅接受声音入口：
+
+```json
+{
+  "key": "feature/sensor_sound_capture",
+  "value": "1",
+  "expectedRevision": "cfg-current",
+  "expectedDeviceGeneration": "current-generation",
+  "clientRequestId": "sound-request-0001"
+}
+```
+
+修订和设备代次从当前遥测取得。`clientRequestId` 标识一次用户意图，同一传感器、相同请求标识及相同参数返回原任务；相同标识配不同参数拒绝。幂等仅在当前服务进程中有效，进程重启后不自动补发旧触发。
+
+每只设备最多一项执行、一项等待，超出返回 409；不同设备独立执行。每只设备在一个服务进程中最多保留 1024 项任务记录，达到预算后新请求返回 429，不淘汰幂等记录再重发旧采集。原请求仍可重复查询，重启服务后旧任务不会被自动恢复执行。
+
+提交返回独立任务记录，HTTP 不等待同步内核采集完成。GET `/api/v1/sensors/:id/iio/operations/:operationId` 查询该传感器的任务。浏览器停止轮询不取消已受理采集；超时后先查询/确认原任务，不自动再次提交新的请求标识。声音触发不提升配置修订。
+
+终态任务保留 `batchId`、`error/errorDetail` 与 `evidence`。证据包含保存的设置、实际布局和时钟、前后驱动状态、触发是否尝试/成功、收到的记录/字节数及恢复错误。服务只缓存最近一批有效样本；任务的 `result` 仅在当前缓存仍是它的批次时返回，不把另一任务的新批次当作旧任务结果。
+
+遥测新增 `deviceGeneration` 和可空 `soundBatch`，`/snapshot` 不携带样本数组：
+
+```typescript
+interface SoundBatch {
+  id: string;
+  operationId: string;
+  revision: string;
+  deviceGeneration: string;
+  at: string; // 服务确认完成时间，不是硬件逐点采样起点
+  timeBasis: "host_completed";
+  sampleRate: 16000;
+  expectedSamples: 4096;
+  unit: "count";
+  complete: true;
+  samples: number[]; // 恰好 4096 个 s32 整数，未标定
+  sourceClock: string;
+  firstIioTimestampNs: string; // 十进制文本，避免 JS 丢失精度
+  lastIioTimestampNs: string;
+  quality: {
+    packets: 64;
+    sequenceGaps: 0;
+    crcErrors: 0;
+    ignoredBytes: 0;
+    bufferDrops: 0;
+    driverError: 0;
+    receivedSamples: 4096;
+  };
+}
+```
+
+只有同步触发成功、完整性校验通过、设备身份未变化且恢复成功后才发布新的批次。失败任务保留原因及会话证据，不把缺样补成零；恢复失败的设备拒绝后续冲突操作。批次显示依据自身质量和完成时间，不受特征 `fresh=false` 直接否决；保留旧批次时仍显示它的原始时间。
+
+前端用相对时间 `i / sampleRate` 展示单通道计数波形，幅值谱仍为 count。JSON/CSV 导出包含全部样本及来源/质量信息。该数据没有声压标定，不以 Pa、dB SPL 或总览 `Sensor.sound` 表示。
 
 ## 采集与诊断
 
@@ -140,7 +265,7 @@ diagnosticReports: [
 
 `http` 模式由 HTTP 适配器读取服务数据，连接失败不回退演示。运行总览的旧趋势组件仍是显式标记的示例趋势。传感器详情已有原始批次、FFT 和特征历史契约；首版 C++ 遥测只返回单值观察及属性缓存，原始批次与同步特征历史尚未接入。模型导入接口仍待设计。
 
-当前 C++ 代码已提供只读 IIO 特征观察与 HTTP 服务；仍没有真实训练程序、NPU 加速、生产身份认证或固件更新。原始 buffer、任务和持久化尚待接入，任何真实写入前都需要完成参数、权限、修订和模型兼容性校验。
+当前 C++ 代码提供 IIO 特征观察、HTTP 和受控声音单批任务；仍没有真实训练程序、NPU 加速、生产身份认证或固件更新。特征/振动 buffer 消费和长期持久化尚待接入，其他写入能力仍需各自完成参数、权限、修订和模型兼容性校验。
 
 ## 传感器遥测与 IIO 配置任务
 
@@ -156,12 +281,15 @@ diagnosticReports: [
   source: "device"; // 真实服务必须为 device
   model: "xyzs" | "xyz";
   revision: string; // 当前配置修订，遥测更新不应改变它
+  deviceGeneration?: string; // 本服务代次中的实际设备身份，重连/替换后变化
   receivedAt: string; // 服务聚合快照时间，ISO 8601
   mapping: {
     featureDevice: string | null; // 实际发现的 iio:device/sysfs 标识
     rawDevice: string | null;
     featureName: string;
     rawName: string;
+    soundDevice?: string | null;
+    soundName?: string | null;
   }
   attributes: Record<
     string,
@@ -176,14 +304,30 @@ diagnosticReports: [
     values: Record<string, number | null>; // 已换算成元数据定义的显示单位
   }>;
   rawBatch: RawBatch | null;
+  serviceCapabilities?: ServiceCapabilities;
+  deviceCapabilities?: DeviceCapabilities;
+  attributeCapabilities?: Record<string, AttributeCapability>;
+  soundStatus?: SoundStatus | null;
+  soundBatch?: SoundBatch | null;
+  latestValues?: Record<string, {
+    raw: number | null;
+    scale: number | null;
+    offset: number | null;
+    iioValue: number | null;
+    iioUnit: string | null;
+    value: number | null;
+    unit: string | null;
+    at: string;
+    error?: { code: string; message: string; errno: number };
+  }>;
 }
 ```
 
-`attributes` 的键为设备类型与真实属性路径组合，例如 `feature/sensor_baudrate`、`feature/sensor_sampling_rate_index`、`raw/buffer/enable`。服务没有暴露或无法读取的属性使用 `null` 与错误说明，不伪造成功读回。`features` 最多 120 份、时间严格递增、无效通道为 null；不能以主机某个定时器时间给旧缓存重复打上新采样时间。
+`attributes` 的键为设备类型与真实属性路径组合，例如 `feature/sensor_baudrate`、`feature/sensor_sampling_rate_index`、`raw/buffer/enable`。已声明、当前角色存在但无法读取的属性使用 `null` 与错误说明；只写入口不产生读回值。`latestValues` 用于当前单值展示，当前 C++ 服务仍返回 `features:[]`、`rawBatch:null`，尚未生成完整帧或批次。后续 `features` 最多 120 份、时间严格递增、无效通道为 null；不能以主机某个定时器时间给旧缓存重复打上新采样时间。
 
 `RawBatch` 包含唯一 `id`、`at`、本批确认的 `sampleRate`、`expectedSamples: 1024`、`complete`、`unit: "m/s²"` 和 `axes: {x:number[],y:number[],z:number[]}`。`quality` 包含 `sequenceGaps`、`crcErrors`、`bufferDrops`、`ignoredBytes`、`drainSequenceGaps`、`drainCrcErrors`。前端要求全部为零，三个轴各有 1024 个有限样本才绘制和计算 FFT。服务必须先根据扫描布局解析 buffer，验证逐包/样本序号并切出单批；仅有驱动窗口总计数不够证明这一个批次完整。配置修改使旧批失去当前适用性时清空；仅进入交替的特征阶段可保留最近完整批，但保留原始时间与采样率。
 
-写入请求示例：
+以下通用设置写入任务仍是后续契约，当前 C++ 服务返回 501；声音触发使用前述独立的五字段请求，不套用此设置示例：
 
 ```json
 {
@@ -212,7 +356,7 @@ diagnosticReports: [
 }
 ```
 
-前端约每 700ms 查询任务。HTTP 单次请求超时仍为 10 秒，底层任务可以超过 8 秒乃至当前采集窗口；浏览器请求取消不能取消已受理的硬件任务。任务查询必须校验 `sensorId`，按接口隔离。只有写后读回并确认才标记 `succeeded`、提升 revision，并同步 `/snapshot` 中相应配置和模型兼容性。读回失败时不能断言硬件一定没有改变，应返回明确失败/待确认说明，更新服务缓存后供用户核对。采样率、模式及特征布局修改还需协调旧模型、缓存和数据流，不能只改一个 sysfs 字符串。
+前端约每 700ms 查询任务。HTTP 单次请求超时仍为 10 秒，底层任务可以超过 8 秒乃至当前采集窗口；浏览器请求取消不能取消已受理的硬件任务。任务查询必须校验 `sensorId`，按接口隔离。未来设置写入只有在读回确认后才标记 `succeeded`、提升 revision，并同步 `/snapshot` 中相应配置和模型兼容性；声音采集则在触发、完整数据及恢复全部通过后成功，保持 revision 不变。读回失败时不能断言硬件一定没有改变，应返回明确失败/待确认说明，更新服务缓存后供用户核对。采样率、模式及特征布局修改还需协调旧模型、缓存和数据流，不能只改一个 sysfs 字符串。
 
 当前固件操作明确未开放。服务也应拒绝 `sensor_firmware_update`，直到镜像来源、上传与校验、型号匹配、独占升级及恢复方案已完成联调。
 

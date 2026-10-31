@@ -49,7 +49,6 @@ describe("重复遥测响应复用曲线输入", () => {
   it("重复 JSON 不重建信号，但最新状态、错误、版本及读回时间仍生效", () => {
     const previous = snapshot();
     const incoming = structuredClone(previous);
-    incoming.revision = "r2";
     incoming.receivedAt = "2026-10-21T00:00:02Z";
     incoming.attributes["feature/sensor_online"] = {
       value: null,
@@ -60,7 +59,7 @@ describe("重复遥测响应复用曲线输入", () => {
     expect(result.features).toBe(previous.features);
     expect(result.rawBatch).toBe(previous.rawBatch);
     expect(result.attributes).toBe(incoming.attributes);
-    expect(result.revision).toBe("r2");
+    expect(result.revision).toBe("r1");
     expect(result.receivedAt).toBe(incoming.receivedAt);
     expect(previous.attributes["feature/sensor_online"]!.value).toBe("1");
     expect(incoming.features).not.toBe(previous.features);
@@ -156,7 +155,7 @@ describe("重复遥测响应复用曲线输入", () => {
     expect(validRawBatch(previous.rawBatch)).toBe(true);
   });
 
-  it.each(["sensorId", "model", "source"] as const)(
+  it.each(["sensorId", "model", "source", "revision", "deviceGeneration"] as const)(
     "切换 %s 不复用上一上下文信号",
     (key) => {
       const previous = snapshot();
@@ -164,6 +163,8 @@ describe("重复遥测响应复用曲线输入", () => {
       if (key === "sensorId") incoming.sensorId = "sensor-2";
       if (key === "model") incoming.model = "xyz";
       if (key === "source") incoming.source = "mock";
+      if (key === "revision") incoming.revision = "r2";
+      if (key === "deviceGeneration") incoming.deviceGeneration = "replacement-device";
       expect(reuseTelemetrySignals(previous, incoming)).toBe(incoming);
     },
   );

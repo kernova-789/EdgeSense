@@ -4,6 +4,8 @@
 
 本文说明后端最终应具备的能力、模块职责、开发顺序和验收方法。当前已开始实现阶段 0～2 的只读用户态链路，运行方法见[后端说明](../backend/README.md)；后续阶段仍是开发目标，不能视为已经实现。
 
+2026-10-30 补充：[后续分阶段开发计划](BACKEND_NEXT_STAGE_PLAN.md)依据当前驱动的声音定长采集与前端源码，细化近期实施和验收，将声音单批闭环提前到基础设施完成之后。阶段 1 的属性与能力基线见 [交付记录](BACKEND_STAGE1_REPORT.md)，声音扫描解码、受控会话、任务和页面实现见 [声音开发记录](BACKEND_SOUND_REPORT.md)。声音动作默认关闭，板端验收仍需另行执行。具体近期顺序以该计划为准，本文保留总体架构与长期目标。
+
 ## 1. 最终要做成什么样子
 
 最终的后端应是一个**在开发板上长期运行、断开浏览器和云平台后仍能独立工作的本地监测服务**。
@@ -315,7 +317,7 @@ backend/
 
 `Sensor` 使用顶层 `temperature/rms/sound` 和完整配置、模型字段，不是 `model + metrics.accelRmsX` 的嵌套结构。三轴详细信息放入既定遥测结构。
 
-任务、机器、告警可暂为空；`capabilities=[]` 虽可通过部分校验，却会让页面没有可选型号。`available/baudRates/sampleRates` 已参与型号和参数选项；`features.rawWaveform/featureHistory/soundFeatures` 当前仍是预留元数据，页面尚未据此隐藏或禁用波形、声音特征、采集模式和学习入口。样例中的 false 不能自动关闭这些 UI。MVP 服务必须拒绝未实现命令，正式交付前补前端能力门禁和不可用原因。第一条网页链路只代表快照/遥测读取可联调，不代表整套页面操作已经可用。
+任务、机器、告警可暂为空；`capabilities=[]` 虽可通过部分校验，却会让页面没有可选型号。`available/baudRates/sampleRates` 已参与型号和参数选项；型号元数据 `features.rawWaveform/featureHistory/soundFeatures` 与服务实现能力分别表达。后续计划阶段 1 已新增 `serviceCapabilities` 和 `deviceCapabilities`，前端据此限制写入、学习等尚未开放的动作并说明原因，服务端继续拒绝未实现命令。上方样例仅说明原有结构；当前能力字段以 [API.md](API.md) 为准。读取链路可联调不表示所有业务操作已经可用。
 
 无路线数据时用空时间字符串，不伪造采样时间；有有效输入后才填 `rawAt/featureAt`。没有模型不设置 `ready:true` 或 `normal`。
 

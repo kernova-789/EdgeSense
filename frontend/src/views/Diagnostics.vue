@@ -24,7 +24,7 @@ import {
   Zap,
 } from "lucide-vue-next";
 import { sensorRuntime } from "../runtime";
-import { api, isMock, perform, store } from "../store";
+import { capabilityReason, api, isMock, perform, store } from "../store";
 import { vSelectionRail } from "../appearance/selectionRail";
 import {
   currentDiagnosticReport,
@@ -516,7 +516,8 @@ function taskHealth(task: DiagnosticTask) {
               <select
                 :id="`diagnosis-model-${s.id}-${r}`"
                 :value="s.models[r].source"
-                :disabled="busy === s.id"
+                :disabled="!!capabilityReason('learning') || busy === s.id"
+                :title="capabilityReason('learning')"
                 :aria-label="`${s.name}${routeLabels[r]}模型`"
                 @change="model(s, r, $event)"
               >
@@ -539,7 +540,8 @@ function taskHealth(task: DiagnosticTask) {
           <button
             class="button small-button"
             :class="s.monitoring ? 'secondary' : 'primary'"
-            :disabled="busy === s.id || (!s.monitoring && !canMonitor(s))"
+            :disabled="!!capabilityReason('monitoring') || busy === s.id || (!s.monitoring && !canMonitor(s))"
+            :title="capabilityReason('monitoring')"
             @click="toggle(s)"
           >
             <Pause v-if="s.monitoring" :size="15" /><Play v-else :size="15" />{{
@@ -581,13 +583,14 @@ function taskHealth(task: DiagnosticTask) {
       当前故障类型和诊断依据为界面演示，不代表已运行故障分类模型。
     </p>
   </section>
+  <p v-if="capabilityReason('monitoring')" class="notice" role="status">{{ capabilityReason("monitoring") }}</p>
   <section class="section-block">
     <div class="section-heading">
       <div>
         <h2>机器诊断任务</h2>
         <p class="muted small">自主选择测点，组合机器的监测方式。</p>
       </div>
-      <button class="button secondary" @click="edit()">
+      <button class="button secondary" :disabled="!!capabilityReason('assetManagement')" :title="capabilityReason('assetManagement')" @click="edit()">
         <Plus :size="16" />创建诊断任务
       </button>
     </div>
@@ -629,7 +632,7 @@ function taskHealth(task: DiagnosticTask) {
       ><button
         class="icon-button"
         :aria-label="`编辑${task.name}`"
-        @click="edit(task)"
+        :disabled="!!capabilityReason('assetManagement')" :title="capabilityReason('assetManagement')" @click="edit(task)"
       >
         <Pencil :size="17" />
       </button>
@@ -783,7 +786,7 @@ function taskHealth(task: DiagnosticTask) {
         type="submit"
         form="task-form"
         class="button primary"
-        :disabled="busy === 'task'"
+        :disabled="!!capabilityReason('assetManagement') || busy === 'task'"
       >
         保存任务
       </button></template

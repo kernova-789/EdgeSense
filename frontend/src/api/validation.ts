@@ -1,4 +1,5 @@
 import type { Snapshot } from "../domain";
+import { validDeviceCapabilities, validServiceCapabilities } from "../capabilities";
 const object = (v: unknown): v is Record<string, any> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown) => typeof v === "string";
@@ -11,6 +12,7 @@ export function validateSnapshot(value: unknown): Snapshot {
     throw new Error("服务快照结构无效，请检查后端响应后重试。");
   };
   if (!object(value)) return bad();
+  if (value.serviceCapabilities !== undefined && !validServiceCapabilities(value.serviceCapabilities)) return bad();
   for (const key of [
     "sensors",
     "machines",
@@ -36,6 +38,7 @@ export function validateSnapshot(value: unknown): Snapshot {
   )
     return bad();
   for (const s of value.sensors) {
+    if (s.deviceCapabilities !== undefined && !validDeviceCapabilities(s.deviceCapabilities)) return bad();
     if (
       ![
         "port",
