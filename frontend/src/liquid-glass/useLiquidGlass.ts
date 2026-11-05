@@ -17,6 +17,7 @@ import { themeGlassOverlay, themeGlassTint } from "../appearance/themes";
 import { runningAnimations, synchronizeContentLayers } from "./liveContent";
 import { glassPixelRatio } from "./renderBudget";
 import { limitFluidPointerFrames } from "./interactionFrames";
+import { coalesceChromeFrames } from "./chromeFrames";
 import type {
   GlassRenderer,
   LiquidGLFactory,
@@ -83,6 +84,7 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
   let startupTimer = 0;
   let snapshotFrame = 0;
   let geometryFrame = 0;
+  let chromeGeometryFrame = 0;
   let motionSyncFrame = 0;
   let contentPaintFrame = 0;
   let captureInFlight = false;
@@ -217,10 +219,11 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
     window.clearTimeout(startupTimer);
     cancelAnimationFrame(snapshotFrame);
     cancelAnimationFrame(geometryFrame);
+    cancelAnimationFrame(chromeGeometryFrame);
     cancelAnimationFrame(motionSyncFrame);
     cancelAnimationFrame(contentPaintFrame);
     contentPaintFrame = 0;
-    startupTimer = snapshotFrame = geometryFrame = motionSyncFrame = 0;
+    startupTimer = snapshotFrame = geometryFrame = chromeGeometryFrame = motionSyncFrame = 0;
     resizeObserver?.disconnect();
     resizeObserver = undefined;
     rendererCleanups.splice(0).forEach((cleanup) => cleanup());
@@ -324,8 +327,38 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
   }
 
   function queueGeometry() {
+    // The shared chrome frame prepares every lens together while resizing.
+    // A second ResizeObserver RAF would measure and write the same boxes again.
+    if (document.documentElement.dataset.sidebarMotion === "true" && lenses.length) return;
     if (!geometryFrame && host)
       geometryFrame = requestAnimationFrame(() => syncGeometry());
+  }
+
+  // Fixed chrome can move without a scroll/resize event. Follow only its finite
+  // CSS transitions, then stop scheduling frames once native geometry settles.
+  function syncAnimatedChrome() {
+    chromeGeometryFrame = 0;
+    if (!host || disposed || document.hidden ||
+        document.documentElement.dataset.sidebarMotion === "true") return;
+    const moving = surfaces.some(({ source }) =>
+      source.matches(".sidebar, .topbar") &&
+      source.getAnimations().some((animation) =>
+        animation instanceof CSSTransition && animation.playState === "running" &&
+        /^(width|height|transform|padding.*|border.*radius)$/.test(animation.transitionProperty),
+      ),
+    );
+    syncGeometry();
+    if (moving) chromeGeometryFrame = requestAnimationFrame(syncAnimatedChrome);
+  }
+
+  function onChromeTransition(event: Event) {
+    if (document.documentElement.dataset.sidebarMotion === "true") return;
+    if (!(event instanceof TransitionEvent) ||
+        !(event.target instanceof HTMLElement) ||
+        !event.target.matches(".sidebar, .topbar") ||
+        !/^(width|height|transform|padding.*|border.*radius)$/.test(event.propertyName)) return;
+    if (host && !chromeGeometryFrame)
+      chromeGeometryFrame = requestAnimationFrame(syncAnimatedChrome);
   }
 
   async function capture() {
@@ -570,6 +603,10 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       for (const renderer of activeRenderers) {
         rendererCleanups.push(synchronizeContentLayers(renderer));
         rendererCleanups.push(limitFluidPointerFrames(renderer));
+        rendererCleanups.push(coalesceChromeFrames(renderer, () => {
+          syncGeometry();
+          for (const lens of lenses) lens.updateMetrics();
+        }));
         renderer.canvas.dataset.liquidGlassRenderer = "";
         renderer.canvas.setAttribute("aria-hidden", "true");
         const onContextLost = () => {
@@ -752,6 +789,10 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       );
     }
     window.addEventListener("resize", queueGeometry, { passive: true });
+    for (const name of ["transitionrun", "transitionend", "transitioncancel"]) {
+      document.addEventListener(name, onChromeTransition, true);
+      globalCleanups.push(() => document.removeEventListener(name, onChromeTransition, true));
+    }
     document.addEventListener("scroll", onScroll, {
       passive: true,
       capture: true,

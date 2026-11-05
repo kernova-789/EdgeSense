@@ -19,6 +19,8 @@ import "./balanced-themes.css";
 import "./company.css";
 import "./operations.css";
 import "./control-motion.css";
+import "./sidebar.css";
+import "./chrome-motion.css";
 
 const router = createRouter({
   history: createWebHashHistory(),

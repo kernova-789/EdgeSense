@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -7,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace edgesense {
@@ -16,6 +18,28 @@ struct Error {
   std::string code;           // 程序可识别的错误代码。
   std::string message;        // 供用户或日志阅读的说明。
   int system_errno = 0;      // 底层 errno；未附带系统错误时为 0。
+
+  // 快捷构造通用业务逻辑错误。
+  static Error make(std::string code, std::string message, int system_errno = 0) {
+    return {std::move(code), std::move(message), system_errno};
+  }
+
+  // 快捷构造系统 I/O 错误（内部自动封装 std::error_code）。
+  static Error from_errno(const std::string &context, int number = errno,
+                          const char *default_code = "io_error") {
+    const char *code = default_code;
+    switch (number) {
+    case ENOENT: code = "ENOENT"; break;
+    case ENODEV: code = "ENODEV"; break;
+    case ENODATA: code = "ENODATA"; break;
+    case EACCES: code = "EACCES"; break;
+    case EBUSY: code = "EBUSY"; break;
+    case EINTR: code = "EINTR"; break;
+    case ETIMEDOUT: code = "ETIMEDOUT"; break;
+    default: code = default_code; break;
+    }
+    return {code, context + ": " + std::error_code(number, std::generic_category()).message(), number};
+  }
 };
 
 // 函数返回结果：约定成功填 data，失败填 error；类型本身不强制互斥。
@@ -25,6 +49,24 @@ template <typename T> struct Result {
   // 条件判断只检查有没有结果，不检查结果数值是否为零。
   explicit operator bool() const { return data.has_value(); }
 };
+
+// 构造已有 Error 的失败 Result<T>。
+template <typename T>
+Result<T> failure(Error error) {
+  return {std::nullopt, std::move(error)};
+}
+
+// 构造业务逻辑失败 Result<T>：data 无值，error 保存业务原因及可选 errno。
+template <typename T>
+Result<T> failure(std::string error_code, std::string error_message, int system_errno = 0) {
+  return {std::nullopt, Error::make(std::move(error_code), std::move(error_message), system_errno)};
+}
+
+// 构造系统 I/O 失败 Result<T>：统一封装 std::error_code 说明并保留 errno。
+template <typename T>
+Result<T> io_failure(const std::string &context, int system_errno = errno) {
+  return failure<T>(Error::from_errno(context, system_errno));
+}
 
 // 单位标识；实际换算由 units.cpp 完成。
 enum class Unit {

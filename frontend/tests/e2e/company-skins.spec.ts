@@ -8,17 +8,17 @@ test("右上角公司 Logo 可用键盘进入独立介绍页，刷新、返回�
   await page.goto("/");
   const entry = page.getByRole("link", { name: "公司介绍", exact: true });
   await expect(entry).toBeVisible();
-  expect(await entry.locator("svg").count()).toBe(1);
+  await entry.locator("img").evaluate((image) => (image as HTMLImageElement).decode());
   expect((await entry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await entry.focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#\/company$/);
   await expect(
-    page.getByRole("heading", { name: "示例占位科技有限公司", exact: true }),
+    page.getByRole("heading", { name: "获利少年王科技有限公司", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("虚构公司 · 仅作界面占位", { exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(page.locator(".company-direction")).toHaveCount(3);
   await page.getByRole("button", { name: "了解业务方向", exact: true }).click();
   await expect(
@@ -27,7 +27,8 @@ test("右上角公司 Logo 可用键盘进入独立介绍页，刷新、返回�
   await expect(page).toHaveURL(/#\/company$/);
   await page.reload();
   await expect(page.locator(".company-hero")).toBeVisible();
-  await page.getByRole("link", { name: "返回运行总览", exact: true }).click();
+  await expect(page.getByRole("link", { name: "返回运行总览", exact: true })).toHaveCount(0);
+  await page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "运行总览", exact: true }).click();
   await expect(page.locator(".hero-card")).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -155,7 +156,7 @@ test.describe("窄屏触控", () => {
       await entry.tap();
       await expect(
         page.getByRole("heading", {
-          name: "示例占位科技有限公司",
+          name: "获利少年王科技有限公司",
           exact: true,
         }),
       ).toBeVisible();

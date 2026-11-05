@@ -61,6 +61,7 @@ export interface LiquidGLLens {
   >;
   destroy(): void;
   setTint(color: string): void;
+  updateMetrics(): void;
 }
 
 export interface LiquidGLOptions {

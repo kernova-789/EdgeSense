@@ -62,7 +62,10 @@ export const vSelectionRail: ObjectDirective<HTMLElement, RailOptions> = {
       }
       rail.hidden = false;
       const changes = {
-        width: `${width}px`,
+        // Navigation spans the sidebar's content box. A percentage tracks the
+        // parent's live width directly, instead of restarting a second width
+        // transition on every ResizeObserver notification.
+        width: root.classList.contains("sidebar-content") ? "100%" : `${width}px`,
         height: `${height}px`,
         transform: `translate3d(${x}px, ${y}px, 0)`,
       };

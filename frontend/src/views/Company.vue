@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import {
-  ArrowLeft,
   ArrowUpRight,
   Cable,
   Cpu,
@@ -38,15 +37,9 @@ const directions = [
 ];
 </script>
 <template>
-  <div class="company-toolbar">
-    <RouterLink to="/" class="text-button"
-      ><ArrowLeft :size="16" />返回运行总览</RouterLink
-    >
-    <span class="company-placeholder">{{ company.notice }}</span>
-  </div>
   <section class="glass company-hero" aria-labelledby="company-name">
     <div class="company-intro">
-      <span class="eyebrow">SAMPLE COMPANY / ABOUT US</span>
+      <span class="eyebrow">ABOUT US</span>
       <h2 id="company-name">{{ company.name }}</h2>
       <p class="company-tagline">{{ company.tagline }}</p>
       <p class="company-description">{{ company.introduction }}</p>
@@ -77,7 +70,7 @@ const directions = [
         <span class="eyebrow">WHAT WE FOCUS ON</span>
         <h2 id="company-directions-title">从信号，到洞察，再到行动</h2>
       </div>
-      <span class="tiny-tag">业务方向示例</span>
+      <span class="tiny-tag">业务方向</span>
     </div>
     <div class="company-direction-grid">
       <article
@@ -109,7 +102,4 @@ const directions = [
       ><span><Handshake :size="16" />保持直接协作</span>
     </div>
   </section>
-  <p class="company-disclaimer">
-    本页的公司名称、Logo、简介及业务方向均为虚构占位内容，不代表真实企业。正式使用前请替换为贵司资料。
-  </p>
 </template>

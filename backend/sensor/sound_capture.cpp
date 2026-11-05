@@ -24,9 +24,7 @@ namespace fs = std::filesystem;
 
 // 保存系统错误编号，并附上当前 I/O 操作的说明。
 Error io_error(const std::string &context, int number = errno) {
-  return {number == EINTR ? "EINTR" : number == ENODEV ? "ENODEV" :
-          number == EBUSY ? "EBUSY" : "capture_io_error",
-          context + ": " + std::error_code(number, std::generic_category()).message(), number};
+  return Error::from_errno(context, number, "capture_io_error");
 }
 
 // 真实 Linux IIO 适配器；持有协作锁、原目录 fd 和声音流 fd。
@@ -69,15 +67,14 @@ public:
     std::error_code error;
     std::vector<std::string> names;
     fs::directory_iterator iterator(sound_device_path / "scan_elements", error);
-    if (error) return {std::nullopt, io_error("读取扫描目录", error.value())};
+    if (error) return failure<std::vector<std::string>>(io_error("读取扫描目录", error.value()));
     for (; iterator != fs::directory_iterator{}; iterator.increment(error)) {
-      if (error) return {std::nullopt, io_error("遍历扫描目录", error.value())};
       const auto name = iterator->path().filename().string();
       if (name.size() > 3 && name.compare(name.size() - 3, 3, "_en") == 0)
         names.push_back(name.substr(0, name.size() - 3));
-      if (names.size() > 128) return {std::nullopt, Error{"invalid_scan_layout", "扫描通道超过上限"}};
+      if (names.size() > 128) return failure<std::vector<std::string>>("invalid_scan_layout", "扫描通道超过上限");
     }
-    if (error) return {std::nullopt, io_error("遍历扫描目录", error.value())};
+    if (error) return failure<std::vector<std::string>>(io_error("遍历扫描目录", error.value()));
     std::sort(names.begin(), names.end());
     return {std::move(names), std::nullopt};
   }
@@ -92,23 +89,23 @@ public:
       if (role.first->empty()) continue;
       struct stat file_status{};
       if (::stat(role.first->c_str(), &file_status) || !S_ISDIR(file_status.st_mode))
-        return {std::nullopt, Error{"device_changed", "IIO 角色目录已移除或替换"}};
+        return failure<std::string>("device_changed", "IIO 角色目录已移除或替换");
       std::error_code error;
       const auto actual = fs::canonical(*role.first, error);
       if (error || actual.parent_path().string() != mapping.parent)
-        return {std::nullopt, Error{"device_changed", "IIO 角色的物理父路径不匹配"}};
+        return failure<std::string>("device_changed", "IIO 角色的物理父路径不匹配");
       const auto name = read_attribute(*role.first / "name");
       if (!name || *name.data != role.second)
-        return {std::nullopt, Error{"device_changed", "IIO 角色名称不匹配"}};
+        return failure<std::string>("device_changed", "IIO 角色名称不匹配");
       identity << '\n' << actual.string() << ':' << file_status.st_dev << ':' << file_status.st_ino;
     }
     const auto device = device_number(mapping.sound_path);
-    if (!device) return {std::nullopt, device.error};
+    if (!device) return failure<std::string>(*device.error);
     struct stat character{};
     const auto path = character_path(mapping.sound_path);
     if (::lstat(path.c_str(), &character) || !S_ISCHR(character.st_mode) ||
         character.st_rdev != *device.data)
-      return {std::nullopt, Error{"invalid_iio_device", "声音字符设备与 sysfs dev 不匹配"}};
+      return failure<std::string>("invalid_iio_device", "声音字符设备与 sysfs dev 不匹配");
     identity << '\n' << character.st_dev << ':' << character.st_ino << ':' << character.st_rdev;
     return {identity.str(), std::nullopt};
   }
@@ -160,9 +157,9 @@ public:
     if (count < 0) {
       if (errno == EAGAIN || errno == EWOULDBLOCK)
         return {std::vector<std::uint8_t>{}, std::nullopt};
-      return {std::nullopt, io_error("读取声音 IIO buffer")};
+      return io_failure<std::vector<std::uint8_t>>("读取声音 IIO buffer");
     }
-    if (count == 0) return {std::nullopt, Error{"iio_eof", "声音字符设备提前结束"}};
+    if (count == 0) return failure<std::vector<std::uint8_t>>("iio_eof", "声音字符设备提前结束");
     bytes.resize(static_cast<std::size_t>(count));
     return {std::move(bytes), std::nullopt};
   }
@@ -189,16 +186,16 @@ private:
     if (name.rfind("iio:device", 0) != 0 || name.size() <= prefix_size ||
         !std::all_of(name.begin() + prefix_size, name.end(), [](unsigned char character) {
           return character >= '0' && character <= '9';
-        })) return {std::nullopt, Error{"invalid_iio_device", "声音目录不是标准 IIO 设备节点名"}};
+        })) return failure<dev_t>("invalid_iio_device", "声音目录不是标准 IIO 设备节点名");
     const auto device_number_text = read_attribute(sound_device_path / "dev");
-    if (!device_number_text) return {std::nullopt, device_number_text.error};
+    if (!device_number_text) return failure<dev_t>(*device_number_text.error);
     const auto separator = device_number_text.data->find(':');
-    if (separator == std::string::npos) return {std::nullopt, Error{"invalid_iio_device", "sysfs dev 格式无效"}};
+    if (separator == std::string::npos) return failure<dev_t>("invalid_iio_device", "sysfs dev 格式无效");
     const auto first = parse_integer(device_number_text.data->substr(0, separator));
     const auto second = parse_integer(device_number_text.data->substr(separator + 1));
     if (!first || !second || *first.data < 0 || *second.data < 0 ||
         *first.data > std::numeric_limits<unsigned>::max() || *second.data > std::numeric_limits<unsigned>::max())
-      return {std::nullopt, Error{"invalid_iio_device", "sysfs dev 主次设备号无效"}};
+      return failure<dev_t>("invalid_iio_device", "sysfs dev 主次设备号无效");
     return {::makedev(static_cast<unsigned>(*first.data), static_cast<unsigned>(*second.data)), std::nullopt};
   }
   int device_lock_fd_ = -1;  // 物理设备协作锁文件的描述符，析构时释放。

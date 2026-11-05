@@ -19,6 +19,7 @@ import Modal from "../components/Modal.vue";
 import GlassSettings from "../components/GlassSettings.vue";
 import AppearanceSettings from "../components/AppearanceSettings.vue";
 import ReadabilitySettings from "../components/ReadabilitySettings.vue";
+import ToolbarSettings from "../components/ToolbarSettings.vue";
 import BackgroundSettings from "../components/BackgroundSettings.vue";
 import DevelopmentScenarios from "../components/DevelopmentScenarios.vue";
 import IconSettings from "../components/IconSettings.vue";
@@ -262,6 +263,7 @@ async function resetData() {
   >
   <div v-if="tab === 'system'" class="settings-panels">
     <DevelopmentScenarios />
+    <ToolbarSettings />
     <ReadabilitySettings />
     <AppearanceSettings />
     <IconSettings />

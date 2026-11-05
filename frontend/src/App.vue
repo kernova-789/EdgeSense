@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from "vue";
+import { computed, onMounted, onUnmounted, watch } from "vue";
 import { useRoute } from "vue-router";
 import {
-  Activity,
   LayoutDashboard,
   Cable,
   Factory,
@@ -18,6 +17,7 @@ import {
   CircleHelp,
   Headphones,
   RefreshCw,
+  Maximize2,
 } from "lucide-vue-next";
 import { ref } from "vue";
 import { capabilityReason, initialize, isMock, setTheme, store } from "./store";
@@ -34,6 +34,9 @@ import { backgroundActive, useBackgroundCanvas } from "./appearance/background";
 import { vSelectionRail } from "./appearance/selectionRail";
 import { iconUrl, resetInvalidIcon } from "./appearance/icons";
 import { navigationError, retryNavigation } from "./navigation";
+import { createToolbarScrollState } from "./appearance/scrollToolbar";
+import { toolbarMode, setToolbarMode } from "./appearance/toolbar";
+import { useSidebarLayoutMotion } from "./appearance/sidebarLayoutMotion";
 const route = useRoute();
 useAnimatedSelect(() => route.fullPath);
 const wallpaperCanvas = ref<HTMLCanvasElement | null>(null);
@@ -62,11 +65,80 @@ const darkWallpaper = computed(() => themeWallpaper(colorTheme.value, "dark"));
 const help = ref(false);
 const support = ref(false);
 const menu = ref(false);
+const compactNavigationQuery = window.matchMedia("(max-width: 1100px)");
+const mobileNavigationQuery = window.matchMedia("(max-width: 720px)");
+const compactNavigation = ref(compactNavigationQuery.matches);
+const mobileNavigation = ref(mobileNavigationQuery.matches);
+const sidebarPreference = ref<boolean | null>(readSidebarPreference());
+const sidebarCollapsed = computed(
+  () => sidebarPreference.value ?? compactNavigation.value,
+);
+
+function readSidebarPreference(): boolean | null {
+  try {
+    const saved = localStorage.getItem("edgesense-sidebar-collapsed");
+    if (saved === "true" || saved === "false") return saved === "true";
+  } catch { /* 存储不可用时仍可在当前页面切换。 */ }
+  return null;
+}
+
+function toggleSidebar() {
+  if (mobileNavigation.value) {
+    menu.value = false;
+    return;
+  }
+  void sidebarLayoutMotion.changeLayout(() => {
+    sidebarPreference.value = !sidebarCollapsed.value;
+    try {
+      localStorage.setItem("edgesense-sidebar-collapsed", String(sidebarPreference.value));
+    } catch { /* 切换已在当前页面生效。 */ }
+  }, route.path === "/");
+}
+
+function syncNavigationViewport() {
+  sidebarLayoutMotion.clear();
+  compactNavigation.value = compactNavigationQuery.matches;
+  mobileNavigation.value = mobileNavigationQuery.matches;
+  if (!mobileNavigation.value) menu.value = false;
+}
+
+onMounted(() => {
+  compactNavigationQuery.addEventListener("change", syncNavigationViewport);
+  mobileNavigationQuery.addEventListener("change", syncNavigationViewport);
+});
+onUnmounted(() => {
+  compactNavigationQuery.removeEventListener("change", syncNavigationViewport);
+  mobileNavigationQuery.removeEventListener("change", syncNavigationViewport);
+});
 const workspace = ref<HTMLElement | null>(null);
+const sidebarLayoutMotion = useSidebarLayoutMotion(workspace);
+onMounted(() => window.addEventListener("resize", sidebarLayoutMotion.clear));
+onUnmounted(() => window.removeEventListener("resize", sidebarLayoutMotion.clear));
+const automaticToolbarCompact = ref(false);
+const toolbarCompact = computed(() => toolbarMode.value === "compact" ||
+  (toolbarMode.value === "auto" && automaticToolbarCompact.value));
+const toolbarScroll = createToolbarScrollState();
+function onWorkspaceScroll() {
+  if (!workspace.value) return;
+  const compact = toolbarScroll.update(workspace.value.scrollTop);
+  if (!menu.value) automaticToolbarCompact.value = compact;
+}
+function resetAutomaticToolbar() {
+  automaticToolbarCompact.value = false;
+  toolbarScroll.reset(workspace.value?.scrollTop ?? 0);
+}
+function expandToolbar() {
+  if (toolbarMode.value === "compact") setToolbarMode("expanded");
+  resetAutomaticToolbar();
+}
+watch(toolbarMode, resetAutomaticToolbar);
+watch(menu, (open) => { if (open) resetAutomaticToolbar(); });
 watch(
   () => route.path,
   () => {
+    sidebarLayoutMotion.clear();
     if (workspace.value) workspace.value.scrollTop = 0;
+    resetAutomaticToolbar();
   },
   { flush: "post" },
 );
@@ -83,7 +155,10 @@ const links = [
 onMounted(initialize);
 </script>
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{
+    'sidebar-collapsed': !mobileNavigation && sidebarCollapsed,
+    'sidebar-expanded': !mobileNavigation && !sidebarCollapsed,
+  }">
     <div class="ambient-scene" aria-hidden="true">
       <img
         v-show="!backgroundActive"
@@ -126,14 +201,21 @@ onMounted(initialize);
         data-liquid-content
         v-selection-rail="{ value: route.path, selector: '.nav-link.active' }"
       >
-        <RouterLink to="/" class="brand" aria-label="EdgeSense 首页"
-          ><span class="brand-mark brand-mark-image"
+        <button
+          class="brand sidebar-toggle"
+          :aria-label="mobileNavigation || !sidebarCollapsed ? '收起导航栏' : '展开导航栏'"
+          :title="mobileNavigation || !sidebarCollapsed ? '收起导航栏' : '展开导航栏'"
+          aria-controls="app-navigation"
+          :aria-expanded="mobileNavigation ? menu : !sidebarCollapsed"
+          @click="toggleSidebar"
+        >
+          <span class="brand-mark brand-mark-image"
             ><img :src="iconUrl" alt="" @error="resetInvalidIcon" /></span
           ><span
             >Edge<span class="brand-light">Sense</span
             ><small>边缘智能监测</small></span
-          ></RouterLink
-        >
+          >
+        </button>
         <div class="sidebar-label">工作空间</div>
         <nav aria-label="主导航">
           <RouterLink
@@ -188,21 +270,11 @@ onMounted(initialize);
             <Headphones :size="19" /><span>寻求帮助</span
             ><ArrowUpRight :size="15" />
           </button>
-          <div class="edge-device">
-            <span class="device-chip"><Activity :size="19" /></span>
-            <div>
-              <strong>EdgeSense Gateway</strong
-              ><small
-                ><i :class="{ disconnected: !store.syncing }" />
-                {{ isMock ? "演示设备" : "边缘设备" }} · RK3588</small
-              >
-            </div>
-          </div>
         </div>
       </div>
     </aside>
-    <div ref="workspace" class="workspace">
-      <header class="topbar" data-liquid-glass data-liquid-kind="toolbar">
+    <div ref="workspace" class="workspace" @scroll.passive="onWorkspaceScroll">
+      <header class="topbar" :class="{ 'is-compact': toolbarCompact }" data-liquid-glass data-liquid-kind="toolbar">
         <div class="topbar-content" data-liquid-content>
           <div class="breadcrumb">
             <button
@@ -213,7 +285,7 @@ onMounted(initialize);
               @click="menu = !menu"
             >
               <Menu :size="20" /></button
-            ><span>工作空间</span><span class="crumb-slash">/</span
+            ><span class="breadcrumb-prefix">工作空间</span><span class="crumb-slash">/</span
             ><strong>{{ route.meta.title }}</strong>
           </div>
           <div class="top-actions">
@@ -247,6 +319,14 @@ onMounted(initialize);
               :title="`${company.shortName} · 公司介绍`"
               ><CompanyMark
             /></RouterLink>
+            <button
+              v-show="toolbarCompact"
+              class="icon-button toolbar-expand"
+              aria-label="展开顶部工具栏"
+              title="展开顶部工具栏"
+              :aria-expanded="!toolbarCompact"
+              @click="expandToolbar"
+            ><Maximize2 :size="18" /></button>
           </div>
         </div>
       </header>
@@ -269,60 +349,62 @@ onMounted(initialize);
         data-liquid-compositor
         data-liquid-ignore
       >
-        <div class="page-heading">
-          <div>
-            <p class="eyebrow">
-              EDGE INTELLIGENCE /
-              {{
-                String(
-                  links.findIndex(
-                    (l) =>
-                      l.path === route.path ||
-                      (l.path !== "/" && route.path.startsWith(l.path + "/")),
-                  ) + 1 || 6,
-                ).padStart(2, "0")
-              }}
-            </p>
-            <h1>{{ route.meta.title }}</h1>
-            <p class="page-subtitle">{{ route.meta.subtitle }}</p>
+        <div id="workspace-page-body">
+          <div class="page-heading">
+            <div>
+              <p class="eyebrow">
+                EDGE INTELLIGENCE /
+                {{
+                  String(
+                    links.findIndex(
+                      (l) =>
+                        l.path === route.path ||
+                        (l.path !== "/" && route.path.startsWith(l.path + "/")),
+                    ) + 1 || 6,
+                  ).padStart(2, "0")
+                }}
+              </p>
+              <h1>{{ route.meta.title }}</h1>
+              <p class="page-subtitle">{{ route.meta.subtitle }}</p>
+            </div>
+            <span class="local-date">{{
+              new Intl.DateTimeFormat("zh-CN", {
+                timeZone: "Asia/Shanghai",
+                month: "long",
+                day: "numeric",
+                weekday: "long",
+              }).format(new Date())
+            }}</span>
           </div>
-          <span class="local-date">{{
-            new Intl.DateTimeFormat("zh-CN", {
-              timeZone: "Asia/Shanghai",
-              month: "long",
-              day: "numeric",
-              weekday: "long",
-            }).format(new Date())
-          }}</span>
-        </div>
-        <RouterView v-if="route.path === '/company'" />
-        <div v-else-if="store.loading" class="empty-state glass">
-          <RefreshCw class="spin" :size="28" />
-          <h3>正在连接工作空间</h3>
-          <p>加载设备与监测配置…</p>
-        </div>
-        <div v-else-if="!store.data" class="empty-state glass">
-          <Wifi :size="32" />
-          <h3>暂时无法连接服务</h3>
-          <p>{{ store.error }}</p>
-          <button class="button primary" @click="initialize">重新连接</button>
-        </div>
-        <template v-else
-          ><div v-if="!store.syncing" class="notice error">
-            连接已中断，显示的是最近一次数据。{{ store.error
-            }}<button class="text-button" @click="initialize">重试</button>
+          <RouterView v-if="route.path === '/company'" />
+          <div v-else-if="store.loading" class="empty-state glass">
+            <RefreshCw class="spin" :size="28" />
+            <h3>正在连接工作空间</h3>
+            <p>加载设备与监测配置…</p>
           </div>
-          <RouterView
-        /></template>
-        <footer class="workspace-footer">
-          <span
-            ><span class="footer-dot" />{{
-              isMock
-                ? "所有数据、训练与诊断均为本地模拟"
-                : "数据由边缘设备服务提供"
-            }}</span
-          ><span>EdgeSense <span class="muted">/</span> v0.1.0</span>
-        </footer>
+          <div v-else-if="!store.data" class="empty-state glass">
+            <Wifi :size="32" />
+            <h3>暂时无法连接服务</h3>
+            <p>{{ store.error }}</p>
+            <button class="button primary" @click="initialize">重新连接</button>
+          </div>
+          <template v-else
+            ><div v-if="!store.syncing" class="notice error">
+              连接已中断，显示的是最近一次数据。{{ store.error
+              }}<button class="text-button" @click="initialize">重试</button>
+            </div>
+            <RouterView
+          /></template>
+          <footer class="workspace-footer">
+            <span
+              ><span class="footer-dot" />{{
+                isMock
+                  ? "所有数据、训练与诊断均为本地模拟"
+                  : "数据由边缘设备服务提供"
+              }}</span
+            ><span>EdgeSense <span class="muted">/</span> v0.1.0</span>
+          </footer>
+        </div>
       </main>
     </div>
     <TransitionGroup name="toast" tag="div" class="toasts" aria-live="polite">

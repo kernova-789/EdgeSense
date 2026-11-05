@@ -59,6 +59,7 @@ export function useMotion(options: MotionOptions) {
     return (
       !mounted ||
       document.hidden ||
+      document.documentElement.dataset.sidebarMotion === "true" ||
       motionPreference.value === "reduced" ||
       query?.matches
     );
@@ -532,7 +533,7 @@ export function useMotion(options: MotionOptions) {
     preferenceObserver = new MutationObserver(onPreferenceChange);
     preferenceObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-motion"],
+      attributeFilter: ["data-motion", "data-sidebar-motion"],
     });
     document.addEventListener("click", onClick, { passive: true });
     document.addEventListener("focusin", onControlFocus);

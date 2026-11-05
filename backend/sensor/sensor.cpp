@@ -12,11 +12,6 @@
 
 namespace edgesense {
 namespace {
-// 构造失败 Result<T>：data 无值，error 保存业务原因及可选 errno。
-template <typename T> Result<T> failure(std::string error_code, std::string error_message,
-                                      int system_errno = 0) {
-  return {std::nullopt, Error{std::move(error_code), std::move(error_message), system_errno}};
-}
 
 // 只去掉首尾的空格、制表符和换行，不修改中间内容。
 std::string trim(std::string attribute_text) {
@@ -25,20 +20,6 @@ std::string trim(std::string attribute_text) {
   return attribute_text.substr(
       first_non_whitespace,
       attribute_text.find_last_not_of(" \t\r\n") - first_non_whitespace + 1);
-}
-
-// 将常见 errno 映射为稳定名称；未列出的错误仍保留其数字编号。
-const char *errno_code(int system_errno) {
-  switch (system_errno) {
-  case ENOENT: return "ENOENT";
-  case ENODEV: return "ENODEV";
-  case ENODATA: return "ENODATA";
-  case EACCES: return "EACCES";
-  case EBUSY: return "EBUSY";
-  case EINTR: return "EINTR";
-  case ETIMEDOUT: return "ETIMEDOUT";
-  default: return "io_error";
-  }
 }
 
 } // namespace
@@ -51,8 +32,7 @@ Result<std::string> read_attribute(const std::filesystem::path &attribute_path) 
   if (file_descriptor < 0) {
     // 后续函数可能改变 errno，先保存本次失败编号。
     const int system_errno = errno;
-    return failure<std::string>(errno_code(system_errno), attribute_path.string() + ": " +
-        std::error_code(system_errno, std::generic_category()).message(), system_errno);
+    return io_failure<std::string>(attribute_path.string(), system_errno);
   }
   // 局部 RAII 对象：函数提前返回或抛异常，也会自动关闭 fd。
   struct FileDescriptorGuard {
@@ -72,8 +52,7 @@ Result<std::string> read_attribute(const std::filesystem::path &attribute_path) 
     if (bytes_read < 0) {
       const int system_errno = errno;
       if (system_errno == EINTR) continue; // 只重试被中断的读取，不重发触发/写命令。
-      return failure<std::string>(errno_code(system_errno), attribute_path.string() + ": " +
-          std::error_code(system_errno, std::generic_category()).message(), system_errno);
+      return io_failure<std::string>(attribute_path.string(), system_errno);
     }
     if (bytes_read == 0) break; // EOF：文本已读完；正数才表示本次取得的字节数。
     // bytes_read 已确认为正，再转为 size_t；追加前限制总文本不超过 64 KiB。
@@ -142,8 +121,9 @@ Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path 
     for (const auto *candidate_model : {"xyzs", "xyz"}) {
       const auto iio_base_name = std::string("ssf_mems_") + candidate_model;
       if (*iio_name_result.data == iio_base_name) { model_name = candidate_model; role_name = "feature"; }
-      if (*iio_name_result.data == iio_base_name + "_raw") { model_name = candidate_model; role_name = "raw"; }
-      if (*iio_name_result.data == iio_base_name + "_sound") { model_name = candidate_model; role_name = "sound"; }
+      else if (*iio_name_result.data == iio_base_name + "_raw") { model_name = candidate_model; role_name = "raw"; }
+      else if (*iio_name_result.data == iio_base_name + "_sound") { model_name = candidate_model; role_name = "sound"; }
+      if (!model_name.empty()) break;
     }
     if (model_name.empty()) continue;
     const auto actual_device_path = std::filesystem::canonical(device_link, filesystem_error); // 解析实际路径和符号链接。

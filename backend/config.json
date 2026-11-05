@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "iioRoot": "/sys/bus/iio/devices",
+  "host": "0.0.0.0",
+  "port": 8080,
+  "pollIntervalMs": 1000,
+  "staleAfterMs": 15000,
+  "enableSoundCapture": false,
+  "corsOrigins": [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://www.edgesense.com",
+    "http://www.edgesense.com:5173",
+    "http://www.edgesense.com:8080"
+  ],
+  "sensors": [
+    {
+      "id": "sensor-1",
+      "name": "RS485-1 温振声测点",
+      "port": "RS485-1",
+      "model": "xyzs",
+      "parent": "serial0-0",
+      "baudRate": 128000,
+      "sampleRate": 5333.4
+    },
+    {
+      "id": "sensor-2",
+      "name": "RS485-2 温振声测点",
+      "port": "RS485-2",
+      "model": "xyzs",
+      "parent": "serial1-0",
+      "baudRate": 128000,
+      "sampleRate": 5333.4
+    }
+  ]
+}

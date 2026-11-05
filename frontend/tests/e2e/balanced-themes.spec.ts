@@ -149,7 +149,7 @@ test.describe("经典配色触屏", () => {
         await page.getByRole("link", { name: "公司介绍", exact: true }).tap();
         await expect(
           page.getByRole("heading", {
-            name: "示例占位科技有限公司",
+            name: "获利少年王科技有限公司",
             exact: true,
           }),
         ).toBeVisible();

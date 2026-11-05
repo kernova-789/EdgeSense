@@ -1,0 +1,108 @@
+/* Sidebar layout; chrome-motion.css supplies the bounded transitions. */
+.sidebar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  align-self: stretch;
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.sidebar-toggle:hover {
+  background: var(--green-soft);
+  color: var(--green-dark);
+}
+.sidebar-toggle:focus-visible {
+  outline-offset: -3px;
+}
+.sidebar .brand {
+  margin-bottom: 24px;
+}
+
+@media (min-width: 721px) {
+  .app-shell.sidebar-collapsed {
+    --shell-width: 78px;
+  }
+  .app-shell:is(.sidebar-collapsed, .sidebar-expanded) .workspace {
+    margin-left: calc(var(--shell-width) + var(--shell-gap));
+  }
+  .app-shell .sidebar {
+    padding-left: 13px;
+    padding-right: 13px;
+  }
+  .sidebar .brand {
+    height: 52px;
+    min-height: 52px;
+  }
+  .sidebar .sidebar-label {
+    flex: 0 0 20px;
+    height: 20px;
+    line-height: 20px;
+  }
+  .sidebar .nav-link {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .sidebar-collapsed .brand {
+    justify-content: flex-start;
+    padding-left: 7.5px;
+    padding-right: 0;
+    gap: 0;
+  }
+  .sidebar-collapsed .nav-link {
+    justify-content: flex-start;
+    padding-left: 16.5px;
+    padding-right: 0;
+    gap: 0;
+  }
+  .sidebar-expanded .sidebar .brand {
+    justify-content: flex-start;
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+  .sidebar-expanded .sidebar .brand > span:last-child,
+  .sidebar-expanded .sidebar .sidebar-label,
+  .sidebar-expanded .sidebar .nav-link > span,
+  .sidebar-expanded .sidebar .help-button > svg:last-child {
+    display: block;
+  }
+  .sidebar-expanded .sidebar .nav-link {
+    justify-content: flex-start;
+    padding-left: 13px;
+    padding-right: 13px;
+  }
+}
+
+@media (min-width: 721px) and (max-width: 1100px) {
+  .app-shell.sidebar-expanded {
+    --shell-width: 214px;
+  }
+  :root[data-text-size="large"] .app-shell.sidebar-expanded {
+    --shell-width: 250px;
+  }
+}
+
+/* Keep the same vertical geometry in both sidebar states. */
+@media (min-width: 721px) and (max-height: 800px) {
+  .app-shell .sidebar {
+    padding-top: 16px;
+    padding-bottom: 12px;
+  }
+  .sidebar .brand {
+    margin-bottom: 16px;
+  }
+  .sidebar .sidebar-label {
+    margin-bottom: 10px;
+  }
+}
+
+@media (max-width: 720px) {
+  .sidebar .brand {
+    margin-bottom: 16px;
+  }
+}
