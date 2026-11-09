@@ -1,4 +1,4 @@
-#include "sensor/channels.hpp"
+#include "sensor/feature/channels.hpp"
 
 #include "sensor/models/channels.hpp"
 

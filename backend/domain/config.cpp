@@ -1,6 +1,6 @@
+#include "sensor/iio/text.hpp"
 #include "domain/config.hpp"
 
-#include "sensor/sensor.hpp"
 #include <nlohmann/json.hpp>
 
 #include <algorithm>

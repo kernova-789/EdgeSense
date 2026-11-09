@@ -1,101 +1,11 @@
 #include "sensor/sensor.hpp"
-
-#include "sensor/channels.hpp"
-#include "sensor/acquisition_state.hpp"
-#include "sensor/units.hpp"
-#include <array>
-#include <cerrno>
-#include <charconv>
-#include <cmath>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
+#include "sensor/iio/text.hpp"
+#include "sensor/iio/acquisition_state.hpp"
+#include "sensor/models/attributes.hpp"
+#include "sensor/feature/observe.hpp"
+#include "sensor/sound/state.hpp"
+#include <algorithm>
 namespace edgesense {
-namespace {
-
-// 只去掉首尾的空格、制表符和换行，不修改中间内容。
-std::string trim(std::string attribute_text) {
-  const auto first_non_whitespace = attribute_text.find_first_not_of(" \t\r\n");
-  if (first_non_whitespace == std::string::npos) return {};
-  return attribute_text.substr(
-      first_non_whitespace,
-      attribute_text.find_last_not_of(" \t\r\n") - first_non_whitespace + 1);
-}
-
-} // namespace
-
-// 读取有长度上限的文本，返回原始错误；也供配置文件读取复用。
-//从文件路径中读出字符串内容
-Result<std::string> read_attribute(const std::filesystem::path &attribute_path) {
-  // :: 指定全局 Linux 函数；只读、exec 时关闭。O_NONBLOCK 不等于读取超时。
-  const int file_descriptor = ::open(attribute_path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-  if (file_descriptor < 0) {
-    // 后续函数可能改变 errno，先保存本次失败编号。
-    const int system_errno = errno;
-    return io_failure<std::string>(attribute_path.string(), system_errno);
-  }
-  // 局部 RAII 对象：函数提前返回或抛异常，也会自动关闭 fd。
-  struct FileDescriptorGuard {
-    int owned_fd; // 由这个守卫负责关闭的文件描述符。
-    ~FileDescriptorGuard() { ::close(owned_fd); } // 正常返回或异常退出都会关闭。
-  } descriptor_guard{file_descriptor};
-  struct stat file_info{};
-  // fstat 将文件状态写入 file_info，成功返回 0；S_ISREG 检查是否为普通文件。
-  // || 短路：fstat 失败时，不再检查尚不可用的 st_mode。
-  if (::fstat(file_descriptor, &file_info) != 0 || !S_ISREG(file_info.st_mode))
-    return failure<std::string>("invalid_attribute", "属性必须为普通文件：" + attribute_path.string());
-  std::string attribute_text;
-  // 文本按 4096 字节分块读取，与原始采样点数量无关。
-  std::array<char, 4096> read_buffer{};
-  for (;;) {
-    const auto bytes_read = ::read(file_descriptor, read_buffer.data(), read_buffer.size());
-    if (bytes_read < 0) {
-      const int system_errno = errno;
-      if (system_errno == EINTR) continue; // 只重试被中断的读取，不重发触发/写命令。
-      return io_failure<std::string>(attribute_path.string(), system_errno);
-    }
-    if (bytes_read == 0) break; // EOF：文本已读完；正数才表示本次取得的字节数。
-    // bytes_read 已确认为正，再转为 size_t；追加前限制总文本不超过 64 KiB。
-    if (attribute_text.size() + static_cast<std::size_t>(bytes_read) > 65536)
-      return failure<std::string>("attribute_too_large", "属性超过 64 KiB 上限");
-    attribute_text.append(read_buffer.data(), static_cast<std::size_t>(bytes_read)); // 按实际字节数追加。
-  }
-  // 拒绝内容中的 NUL 字节；它不是文本字符 '0'。
-  if (attribute_text.find('\0') != std::string::npos)
-    return failure<std::string>("invalid_attribute", "文本包含 NUL");
-  attribute_text = trim(std::move(attribute_text)); // 去首尾空白；全空白文本也视为无效。
-  if (attribute_text.empty()) return failure<std::string>("empty_attribute", "属性为空：" + attribute_path.string());
-  return {std::move(attribute_text), std::nullopt}; // 成功：文本交给 Result，error 无值。
-}
-
-// 严格解析完整的十进制整数；不接受溢出或 "2500abc" 这样的尾随内容。
-//将字符串数字转换为数字
-Result<std::int64_t> parse_integer(const std::string &number_text) {
-  std::int64_t integer_value = 0;
-  // 解析整段文本；数字写入 integer_value，parse_status 保存状态和停止位置。
-  const auto parse_status = std::from_chars(number_text.data(), number_text.data() + number_text.size(), integer_value);
-  // ec == std::errc{} 表示无转换错误；ptr == 末尾表示整个文本都被解析。
-  if (number_text.empty() || parse_status.ec != std::errc{} ||
-      parse_status.ptr != number_text.data() + number_text.size())
-    return failure<std::int64_t>("invalid_integer", "不是有效的十进制整数");
-  return {integer_value, std::nullopt};
-}
-
-// 与整数解析统一使用 from_chars；拒绝尾随内容、越界和非有限数值。
-//把整段文本解析成一个有限的 double 数值，当前主要用于解析 scale 和 offset
-Result<double> parse_decimal(const std::string &number_text) {
-  double decimal_value = 0;
-  // 默认支持普通小数和科学计数法；不依赖 locale，不跳过空白，不接受开头正号。
-  const auto parse_status = std::from_chars(
-      number_text.data(), number_text.data() + number_text.size(), decimal_value);
-  // 错误码、停止位置和有限性必须全部通过；越界包括溢出及下溢为零。
-  if (number_text.empty() || parse_status.ec != std::errc{} ||
-      parse_status.ptr != number_text.data() + number_text.size() || !std::isfinite(decimal_value))
-    return failure<double>("invalid_decimal", "不是有限的十进制数");
-  return {decimal_value, std::nullopt};
-}
-
 // 扫描支持的 IIO 实例，解析符号链接后按实际父路径配对各角色。
 Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path &iio_root) {
   std::error_code filesystem_error;
@@ -174,135 +84,47 @@ Result<DeviceMapping> select_device(const std::vector<DeviceMapping> &discovered
 }
 
 // 完成一轮观察：发现 → 选择 → 读取/解析 → 换算；定时与线程由 Collector 管理。
-Observation observe_sensor(const std::filesystem::path &iio_root,
-                           const SensorConfig &sensor_config, int stale_after_ms,
-                           AttributeCache *attribute_cache,
-                           std::chrono::steady_clock::time_point cache_now) {
-  Observation observation;
-  observation.received_at = utc_now();
-  observation.age_observed_at = std::chrono::steady_clock::now();
-  const auto discovery_result = discover_devices(iio_root);
-  if (!discovery_result) {
-    if (attribute_cache) *attribute_cache = {};
-    observation.error = discovery_result.error;
-    return observation;
+DeviceObservation observe_sensor(const std::filesystem::path &iio_root,
+    const SensorConfig &config, int stale_after_ms, AttributeCache *cache,
+    std::chrono::steady_clock::time_point cache_now, std::optional<DeviceRole> route) {
+  DeviceObservation result;
+  const auto &specs = attributes_for_model(config.model);
+  result.sound.supported = std::any_of(specs.begin(), specs.end(), [](const auto &entry) { return entry.second.device_role == "sound"; });
+  result.received_at = utc_now();
+  const auto discovered = discover_devices(iio_root);
+  if (!discovered) { if (cache) *cache = {}; result.error = discovered.error; return result; }
+  const auto selected = select_device(*discovered.data, config);
+  if (!selected) { if (cache) *cache = {}; result.error = selected.error; return result; }
+  result.mapping = *selected.data;
+  AttributeReader reader(*result.mapping, config.revision, specs,
+                          result.properties, cache, cache_now);
+  const auto online = reader.read("feature", "sensor_online");
+  if (!online) result.error = online.error;
+  else if (*online.data != "0" && *online.data != "1")
+    result.error = Error{"invalid_online_status", "在线状态不是 0 或 1"};
+  else result.online = *online.data == "1";
+  const auto state = read_acquisition_snapshot(reader);
+  if (state) result.acquisition = *state.data;
+  else if (!result.error) result.error = state.error;
+  if (!route || *route == DeviceRole::feature) {
+    result.feature = observe_features(reader, channels_for_model(config.model), result.online, stale_after_ms, state);
+    if (result.feature.report.after_state) result.acquisition = result.feature.report.after_state;
   }
-  const auto selection_result = select_device(*discovery_result.data, sensor_config);
-  if (!selection_result) {
-    if (attribute_cache) *attribute_cache = {};
-    observation.error = selection_result.error;
-    return observation;
+  if (!route || *route == DeviceRole::sound) {
+    result.sound = observe_sound(reader);
+    if (reader.supports("feature", "sensor_alternating_sound_en"))
+      reader.read("feature", "sensor_alternating_sound_en");
   }
-  observation.mapping = *selection_result.data;
-  AttributeReader attribute_reader(*observation.mapping, sensor_config.revision,
-                                   observation, attribute_cache, cache_now);
-  const auto read_and_record_attribute = [&](const std::string &attribute_path) {
-    return attribute_reader.read("feature", attribute_path);
-  };
-  const auto online_attribute = read_and_record_attribute("sensor_online");
-  observation.online = online_attribute && *online_attribute.data == "1";
-  if (!online_attribute) observation.error = online_attribute.error;
-  else if (*online_attribute.data != "0" && *online_attribute.data != "1")
-    observation.error = Error{"invalid_online_status", "在线状态不是 0 或 1"};
-  const auto age_attribute = read_and_record_attribute("sensor_sample_age_ms");
-  // 单调时钟用于计算年龄增长；系统时钟用于估算 UTC，不是硬件采样时间戳。
-  observation.age_observed_at = std::chrono::steady_clock::now();
-  const auto age_read_wall_time = std::chrono::system_clock::now();
-  if (age_attribute) {
-    const auto parsed_age = parse_integer(*age_attribute.data);
-    if (parsed_age && *parsed_age.data >= 0 && *parsed_age.data <= 86400000)
-      observation.sample_age_ms = static_cast<std::uint64_t>(*parsed_age.data); // 确认非负后再转无符号。
-    else observation.error = Error{"invalid_sample_age", "样本年龄无效或超过一天"};
+  reader.read_remaining(route);
+  if (const auto error = reader.verify_identity()) {
+    result.error = error;
+    result.online = false;
+    result.acquisition.reset();
+    result.feature.report.error = error;
+    result.feature.report.phase = OperationPhase::failed;
+    for (auto &entry : result.feature.measurements) entry.second.quantity.reset();
   }
-  const auto mode_attribute = read_and_record_attribute("sensor_acquisition_mode");
-  if (mode_attribute && (*mode_attribute.data == "feature" ||
-                         *mode_attribute.data == "raw" ||
-                         *mode_attribute.data == "alternating"))
-    observation.acquisition_mode = *mode_attribute.data;
-  else if (mode_attribute && *mode_attribute.data == "sound" && !observation.error)
-    observation.error = Error{"unsupported_acquisition_mode", "当前快照契约尚未支持自动 sound 模式，实际模式见驱动属性"};
-  else if (!observation.error)
-    observation.error = mode_attribute.error ? mode_attribute.error :
-        std::optional<Error>(Error{"invalid_acquisition_mode", "驱动采集模式无效"});
-  // 清单决定读取策略；命令入口只检查存在性，静态/慢速属性使用独立设备缓存。
-  attribute_reader.read_remaining();
-  const auto scheduler = observation.attributes.find("feature/sensor_acquisition_status");
-  if (scheduler != observation.attributes.end() && scheduler->second.text && !scheduler->second.error) {
-    const auto parsed = parse_acquisition_state(*scheduler->second.text);
-    if (!parsed) attribute_reader.record_validation_error("feature/sensor_acquisition_status", *parsed.error);
-  }
-  const auto sound_status_attribute = observation.attributes.find("sound/sound_capture_status");
-  if (sound_status_attribute != observation.attributes.end() &&
-      sound_status_attribute->second.text && !sound_status_attribute->second.error) {
-    const auto parsed_status = parse_sound_status(*sound_status_attribute->second.text);
-    if (parsed_status) observation.sound_status = *parsed_status.data;
-    else attribute_reader.record_validation_error("sound/sound_capture_status", *parsed_status.error);
-  }
-  if (!selection_result.data->raw_path.empty()) {
-    const auto &raw_active_attribute = observation.attributes.at("raw/raw_active");
-    // 仅推断路线，不证明批次完整。
-    if (raw_active_attribute.text && *raw_active_attribute.text == "1")
-      observation.acquisition_phase = "raw";
-  }
-  if (observation.acquisition_mode == "raw") observation.acquisition_phase = "raw";
-  if (observation.sample_age_ms)
-    observation.feature_at = iso_time(age_read_wall_time -
-                                     std::chrono::milliseconds(*observation.sample_age_ms));
-  // optional 的布尔判断表示“有值”，因此 sample_age_ms == 0 仍可视为新鲜。
-  const bool inputs_fresh = !observation.error && observation.online && observation.sample_age_ms &&
-      *observation.sample_age_ms < static_cast<std::uint64_t>(stale_after_ms);
-  for (const auto &channel_spec : channels_for_model(sensor_config.model)) {
-    Measurement measurement;
-    const auto attribute_base = "in_" + channel_spec.channel_name; // 如 temp → in_temp，再拼 _raw/_scale/_offset。
-    const auto raw_attribute = read_and_record_attribute(attribute_base + "_raw");
-    if (!raw_attribute) measurement.error = raw_attribute.error;
-    else {
-      const auto parsed_raw = parse_integer(*raw_attribute.data);
-      measurement.raw = parsed_raw.data;
-      measurement.error = parsed_raw.error;
-      if (parsed_raw) {
-        // 当前驱动特征编码：温度 s16、标志 u8、其余 u16，不是物理量范围。
-        const auto minimum_raw = channel_spec.channel_name == "temp" ? -32768 : 0;
-        const auto maximum_raw = channel_spec.channel_name == "temp" ? 32767 :
-            channel_spec.channel_name == "count6_startup_flags" ? 255 : 65535;
-        if (*parsed_raw.data < minimum_raw || *parsed_raw.data > maximum_raw)
-          measurement.error = Error{"invalid_raw_range", "原始特征超出该通道的扫描位宽范围"};
-      }
-    }
-    if (channel_spec.has_scale) {
-      const auto scale_attribute = read_and_record_attribute(attribute_base + "_scale");
-      if (!scale_attribute) measurement.error = scale_attribute.error;
-      else {
-        const auto parsed_scale = parse_decimal(*scale_attribute.data);
-        measurement.scale = parsed_scale.data;
-        if (!parsed_scale) measurement.error = parsed_scale.error;
-      }
-    } else measurement.scale = 1.0; // 位字段无 scale，按比例 1 保留数值。
-    // 只有可选 offset 属性不存在时按 0；权限或其他读取错误仍阻止换算。
-    const auto offset_attribute = read_and_record_attribute(attribute_base + "_offset");
-    if (offset_attribute) {
-      const auto parsed_offset = parse_decimal(*offset_attribute.data);
-      measurement.offset = parsed_offset.data;
-      if (!parsed_offset) measurement.error = parsed_offset.error;
-    } else if (offset_attribute.error->system_errno == ENOENT) measurement.offset = 0.0;
-    else measurement.error = offset_attribute.error;
-    if (!inputs_fresh) measurement.error = Error{"input_unavailable", "设备离线、无有效样本年龄或输入已过期"};
-    // 这是当前后端的暂缓策略，不表示驱动没有提供自定义单位定义。
-    if (channel_spec.iio_unit == Unit::device_defined)
-      measurement.error = Error{"unit_unconfirmed", "该自定义通道的物理单位/比例尚未确认；保留 raw/scale，物理值待确认"};
-    // optional 只检查有无内容；有效的 raw=0、offset=0 都能进入换算。
-    if (!measurement.error && measurement.raw && measurement.scale && measurement.offset) {
-      const auto conversion_result = convert_raw(static_cast<double>(*measurement.raw), *measurement.scale,
-                                                  *measurement.offset, channel_spec.iio_unit,
-                                                  channel_spec.output_unit);
-      measurement.quantity = conversion_result.data;
-      measurement.error = conversion_result.error;
-    }
-    observation.measurements[channel_spec.channel_name] = std::move(measurement); // 将本通道结果交给本轮观察。
-  }
-  // 逐项 sysfs 读取不是同步特征历史；一致记录需后续接入 feature buffer。
-  observation.received_at = utc_now();
-  return observation;
+  result.received_at = utc_now();
+  return result;
 }
-
 } // namespace edgesense

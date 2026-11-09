@@ -1,4 +1,4 @@
-#include "sensor/iio_scan.hpp"
+#include "sensor/iio/scan.hpp"
 
 #include <algorithm>
 #include <charconv>

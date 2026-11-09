@@ -1,3 +1,4 @@
+#include "sensor/feature/observe.hpp"
 #include "api/server.hpp"
 
 #include "api/serialization.hpp"
@@ -146,7 +147,7 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
     if (reply.operation->state == "succeeded") {
       const auto observation = collector.observations().at(index);
       // 旧任务查询不会拿另一任务的新批次冒充自己的结果。
-      if (observation.sound_batch && observation.sound_batch->operation_id == reply.operation->id)
+      if (observation.sound.batch && observation.sound.batch->operation_id == reply.operation->id)
         document["result"] = telemetry_json(config, index, observation);
     }
     json_response(response, document, reply.http_status);
@@ -201,21 +202,19 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
     std::size_t ready_sensor_count = 0;
     std::size_t acquiring_sensor_count = 0;
     for (const auto &observation : observations) {
-      const bool has_converted_measurement = std::any_of(observation.measurements.begin(), observation.measurements.end(),
+      const bool has_converted_measurement = std::any_of(observation.feature.measurements.begin(), observation.feature.measurements.end(),
           [](const auto &measurement_entry) { return measurement_entry.second.quantity.has_value(); });
-      const bool connected = observation.mapping && observation.online && !observation.cleanup_required;
+      const bool connected = observation.mapping && observation.online;
       const bool acquiring_sound = config.enable_sound_capture && connected &&
-          observation.sound_capture_busy && !observation.sound_capture_waiting_cleanup;
+          observation.sound.busy && !observation.sound.waiting_cleanup && !observation.sound.cleanup_required;
       if (acquiring_sound) ++acquiring_sensor_count;
-      const auto sound_age = std::chrono::steady_clock::now() - observation.sound_batch_observed_at;
-      const bool fresh_sound = config.enable_sound_capture && connected && observation.sound_batch &&
-          observation.sound_batch->complete &&
-          observation.sound_batch->device_generation == observation.device_generation &&
+      const auto sound_age = std::chrono::steady_clock::now() - observation.sound.batch_observed_at;
+      const bool fresh_sound = config.enable_sound_capture && connected && !observation.sound.cleanup_required && observation.sound.batch &&
+          observation.sound.batch->device_generation == observation.device_generation &&
           sound_age >= std::chrono::steady_clock::duration::zero() &&
           sound_age < std::chrono::milliseconds{config.stale_after_ms};
-      if (!observation.cleanup_required && !observation.sound_capture_waiting_cleanup &&
-          ((observation_fresh(config, observation) && has_converted_measurement) ||
-           acquiring_sound || fresh_sound)) ++ready_sensor_count;
+      if ((feature_fresh(observation.feature, observation.online, config.stale_after_ms, observation.acquisition ? &observation.acquisition->state : nullptr) && has_converted_measurement) ||
+           acquiring_sound || fresh_sound) ++ready_sensor_count;
     }
     json_response(response, {{"status", ready_sensor_count == observations.size() ? "ready" : "degraded"},
       {"readySensors", ready_sensor_count}, {"acquiringSensors", acquiring_sensor_count},

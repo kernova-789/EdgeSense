@@ -1,6 +1,8 @@
+#include "sensor/sound/state.hpp"
+#include "sensor/models/attributes.hpp"
 #include "api/serialization.hpp"
-#include "sensor/attributes.hpp"
-#include "sensor/acquisition_state.hpp"
+#include "sensor/iio/attributes.hpp"
+#include "sensor/iio/acquisition_state.hpp"
 #include "sensor/sensor.hpp"
 
 #include <algorithm>
@@ -74,21 +76,19 @@ void feature_input(const fs::path &feature, const std::string &model = "xyzs") {
   write(feature / "in_temp_scale", "10");
 }
 
-const AttributeSpec *find_spec(const std::vector<AttributeSpec> &specs,
+const AttributeSpec *find_spec(const AttributeProfile &specs,
                                const std::string &role, const std::string &path) {
-  const auto found = std::find_if(specs.begin(), specs.end(), [&](const auto &spec) {
-    return spec.device_role == role && spec.attribute_path == path;
-  });
-  return found == specs.end() ? nullptr : &*found;
+  const auto found = specs.find(role + "/" + path);
+  return found == specs.end() ? nullptr : &found->second;
 }
 
 void verify_profiles() {
   for (const auto *model : {"xyz", "xyzs"}) {
     const auto &specs = attributes_for_model(model);
-    std::set<std::string> keys;
-    for (const auto &spec : specs) {
-      check(keys.insert(spec.device_role + "/" + spec.attribute_path).second,
-            "duplicate profile entry");
+    for (const auto &entry : specs) {
+      const auto &spec = entry.second;
+      check(entry.first == spec.device_role + "/" + spec.attribute_path,
+            "profile key disagrees with definition");
       check(!fs::path(spec.attribute_path).is_absolute() &&
                 spec.attribute_path.find("..") == std::string::npos,
             "profile exposes an unsafe path");
@@ -162,34 +162,47 @@ void verify_sound_and_unsupported() {
   check(::read(watch.fd, access_events.data(), access_events.size()) == -1 && errno == EAGAIN,
         "write-only or unregistered attribute was opened");
   auto document = telemetry_json(config, 0, observation);
-  check(observation.sound_status.has_value(), "valid sound status discarded");
-  check(document.at("soundStatus").at("captures") == 7, "parsed captures missing");
+  check(observation.sound.status.has_value(), "valid sound status discarded");
+  check(document.at("sound").at("status").at("captures") == 7, "parsed captures missing");
   check(document.at("mapping").at("soundDevice") == sound.string(), "sound mapping not exposed");
   check(!document.at("deviceCapabilities").at("soundCapture").at("available").get<bool>(),
         "read-only stage claims executable sound capture");
   config.enable_sound_capture = true;
-  check(!sound_capture_precondition(observation) &&
+  check(!sound_capture_precondition(observation.online, observation.sound, observation.properties, observation.acquisition) &&
         telemetry_json(config, 0, observation).at("deviceCapabilities").at("soundCapture").at("available").get<bool>(),
         "feature consumer blocked manual sound or capability disagreed with admission");
   auto automatic = observation;
-  automatic.attributes.at("feature/sensor_acquisition_status").text =
+  automatic.properties.at("feature/sensor_acquisition_status").text =
       "connection=ready route=none busy=0 manual_active=0 manual_pending=0 idle_reason=buffer_disabled "
       "requested_mode=sound applied_mode=sound config_version=2 applied_config_version=2 config_pending=0";
-  check(sound_capture_precondition(automatic)->code == "automatic_sound_active" &&
+  automatic.acquisition->state.requested_mode = "sound";
+  automatic.acquisition->state.applied_mode = "sound";
+  check(sound_capture_precondition(automatic.online, automatic.sound, automatic.properties, automatic.acquisition)->code == "automatic_sound_active" &&
         telemetry_json(config, 0, automatic).at("deviceCapabilities").at("soundCapture").at("reason") == "automatic_sound_active",
         "idle automatic sound was not rejected consistently");
-  automatic.attributes.erase("feature/sensor_acquisition_status");
-  check(sound_capture_precondition(automatic)->code == "acquisition_status_unavailable",
+  automatic.properties.erase("feature/sensor_acquisition_status");
+  automatic.acquisition.reset();
+  check(sound_capture_precondition(automatic.online, automatic.sound, automatic.properties, automatic.acquisition)->code == "acquisition_status_unavailable",
         "legacy driver silently fell back to mode switching");
-  for (const auto *path : {"feature/sensor_sound_capture", "feature/sensor_firmware_update",
-                           "feature/unregistered_attribute"})
-    check(observation.attributes.count(path) == 0, "write-only or unregistered attribute was read");
-  check(!observation.error && observation.measurements.at("temp").quantity.has_value(),
+  for (const auto *path : {"feature/sensor_sound_capture", "feature/sensor_firmware_update"}) {
+    const auto &command = observation.properties.at(path);
+    check(command.present == std::optional<bool>(true) && !command.text && command.read_at.empty(),
+          "write-only attribute was read instead of probed");
+  }
+  check(!observation.properties.count("feature/unregistered_attribute"), "unregistered attribute was read");
+  check(!document.contains("attributeCapabilities"), "duplicate attribute output retained");
+  const auto partial = observe_sensor(config.iio_root, sensor, 15000, nullptr,
+      std::chrono::steady_clock::now(), DeviceRole::sound);
+  const auto unread = telemetry_json(config, 0, partial).at("attributes").at("feature/in_temp_raw");
+  check(unread.at("supported") == true && unread.at("present").is_null() &&
+      unread.at("value").is_null() && unread.at("at").is_null() && unread.at("error").is_null(),
+      "unobserved supported property confused with missing or unsupported");
+  check(!observation.error && observation.feature.measurements.at("temp").quantity.has_value(),
         "optional metadata failure poisoned valid feature value");
-  const auto &offset = document.at("attributeCapabilities").at("feature/in_temp_offset");
+  const auto &offset = document.at("attributes").at("feature/in_temp_offset");
   check(offset.at("supported") == true && offset.at("present") == false,
         "optional missing offset reported unsupported");
-  check(*observation.measurements.at("temp").offset == 0.0,
+  check(*observation.feature.measurements.at("temp").offset == 0.0,
         "missing optional offset stopped zero fallback");
 
   for (const auto &invalid_status : {
@@ -201,50 +214,51 @@ void verify_sound_and_unsupported() {
            valid_status + " invalid-token"}) {
     write(sound / "sound_capture_status", invalid_status);
     observation = observe_sensor(config.iio_root, sensor, 15000);
-    check(!observation.sound_status, "malformed sound status accepted");
-    const auto &attribute = observation.attributes.at("sound/sound_capture_status");
-    check(attribute.text.has_value() && attribute.error && attribute.error->code == "invalid_sound_status",
+    check(!observation.sound.status, "malformed sound status accepted");
+    const auto &attribute = observation.properties.at("sound/sound_capture_status");
+    check(attribute.text.has_value() && attribute.present == std::optional<bool>(true) &&
+              attribute.error && attribute.error->code == "invalid_sound_status",
           "malformed status did not preserve text and explicit parse error");
-    check(!observation.error && observation.measurements.at("temp").quantity.has_value(),
+    check(!observation.error && observation.feature.measurements.at("temp").quantity.has_value(),
           "malformed sound status stopped independent feature observation");
   }
   write(sound / "sound_capture_status",
         "error=-5 captures=7 buffer_drops=0 ignored_bytes=0 crc_errors=0 sequence_gaps=0 packets=64 active=0");
   observation = observe_sensor(config.iio_root, sensor, 15000);
-  check(observation.sound_status && observation.sound_status->error == -5,
+  check(observation.sound.status && observation.sound.status->error == -5,
         "valid negative driver errno or reordered status rejected");
 
   write(sound / "sound_capture_status",
         "active=0 packets=0 sequence_gaps=0 crc_errors=0 ignored_bytes=0 buffer_drops=0 captures=0 error=0");
   observation = observe_sensor(config.iio_root, sensor, 15000);
-  check(observation.sound_status && observation.sound_status->packets == 0 &&
-            observation.sound_status->captures == 0,
+  check(observation.sound.status && observation.sound.status->packets == 0 &&
+            observation.sound.status->captures == 0,
         "valid pre-capture status confused with missing sound data");
-  const auto scheduler_text = *observation.attributes.at("feature/sensor_acquisition_status").text;
+  const auto scheduler_text = *observation.properties.at("feature/sensor_acquisition_status").text;
   write(feature / "sensor_acquisition_status", "connection=ready route=raw");
   observation = observe_sensor(config.iio_root, sensor, 15000);
-  check(!observation.error && observation.measurements.at("temp").quantity &&
-        observation.attributes.at("feature/sensor_acquisition_status").error->code == "invalid_acquisition_status" &&
-        sound_capture_precondition(observation)->code == "invalid_acquisition_status",
+  check(observation.error && !observation.feature.report.succeeded() &&
+        observation.properties.at("feature/sensor_acquisition_status").error->code == "invalid_acquisition_status" &&
+        sound_capture_precondition(observation.online, observation.sound, observation.properties, observation.acquisition)->code == "invalid_acquisition_status",
         "invalid scheduler state poisoned feature values or lost the admission error");
   fs::remove(feature / "sensor_acquisition_status");
   observation = observe_sensor(config.iio_root, sensor, 15000);
-  check(!observation.error && observation.measurements.at("temp").quantity &&
-        sound_capture_precondition(observation)->code == "acquisition_status_unavailable",
+  check(observation.error && !observation.feature.report.succeeded() &&
+        sound_capture_precondition(observation.online, observation.sound, observation.properties, observation.acquisition)->code == "acquisition_status_unavailable",
         "legacy read-only observation broke or manual sound silently fell back");
   write(feature / "sensor_acquisition_status", scheduler_text);
   fs::remove(sound / "sound_capture_status");
   observation = observe_sensor(config.iio_root, sensor, 15000);
-  check(!observation.sound_status && !observation.error &&
-            observation.measurements.at("temp").quantity.has_value(),
+  check(!observation.sound.status && !observation.error &&
+            observation.feature.measurements.at("temp").quantity.has_value(),
         "missing optional sound status poisoned valid feature observation");
-  check(observation.attribute_capabilities.at("sound/sound_capture_status").present ==
+  check(observation.properties.at("sound/sound_capture_status").present ==
             std::optional<bool>(false),
         "missing supported sound status not reported as absent");
 
   fs::remove(fixture.path / "iio" / sound.filename());
   document = telemetry_json(config, 0, observe_sensor(config.iio_root, sensor, 15000));
-  check(document.at("soundStatus").is_null() && document.at("mapping").at("soundDevice").is_null(),
+  check(document.at("sound").at("status").is_null() && document.at("mapping").at("soundDevice").is_null(),
         "missing sound role retained old status");
   check(document.at("deviceCapabilities").at("soundCapture").at("supported") == true &&
             document.at("deviceCapabilities").at("soundCapture").at("reason") == "device_missing",
@@ -260,7 +274,7 @@ void verify_sound_and_unsupported() {
   check(document.at("deviceCapabilities").at("soundCapture").at("supported") == false &&
             document.at("deviceCapabilities").at("soundCapture").at("reason") == "model_not_supported",
         "XYZ sound support guessed from an absent path");
-  const auto &unsupported = document.at("attributeCapabilities").at("feature/sensor_sound_capture");
+  const auto &unsupported = document.at("attributes").at("feature/sensor_sound_capture");
   check(unsupported.at("supported") == false && unsupported.at("present").is_null(),
         "unsupported attribute confused with missing supported attribute");
 }
@@ -279,36 +293,36 @@ void verify_cache() {
                           started + std::chrono::seconds{seconds});
   };
   auto first = observe(0);
-  const auto first_static_time = first.attributes.at("feature/sensor_acquisition_mode_available").read_at;
+  const auto first_static_time = first.properties.at("feature/sensor_acquisition_mode_available").read_at;
   write(feature / "sensor_acquisition_mode_available", "feature");
   write(feature / "sensor_baudrate", "256000");
   write(feature / "in_temp_raw", "2700");
   auto next = observe(1);
-  check(*next.attributes.at("feature/sensor_acquisition_mode_available").text == "raw feature alternating",
+  check(*next.properties.at("feature/sensor_acquisition_mode_available").text == "raw feature alternating",
         "session attribute reread each observation");
-  check(next.attributes.at("feature/sensor_acquisition_mode_available").read_at == first_static_time,
+  check(next.properties.at("feature/sensor_acquisition_mode_available").read_at == first_static_time,
         "cached read timestamp was renewed");
-  check(*next.attributes.at("feature/sensor_baudrate").text == "128000",
+  check(*next.properties.at("feature/sensor_baudrate").text == "128000",
         "slow serial attribute reread before deadline");
-  check(next.measurements.at("temp").quantity &&
-            std::abs(next.measurements.at("temp").quantity->output_value - 27) < 1e-9,
+  check(next.feature.measurements.at("temp").quantity &&
+            std::abs(next.feature.measurements.at("temp").quantity->output_value - 27) < 1e-9,
         "periodic measurement stopped refreshing");
 
   // 静态读取失败不能被永久缓存：同一设备恢复提供属性后下一轮可读到。
-  check(!next.attributes.at("feature/sensor_poll_mode_available").text, "fixture unexpectedly has poll modes");
+  check(!next.properties.at("feature/sensor_poll_mode_available").text, "fixture unexpectedly has poll modes");
   write(feature / "sensor_poll_mode_available", "fixed adaptive");
   next = observe(2);
-  check(next.attributes.at("feature/sensor_poll_mode_available").text == std::optional<std::string>("fixed adaptive"),
+  check(next.properties.at("feature/sensor_poll_mode_available").text == std::optional<std::string>("fixed adaptive"),
         "failed session read permanently cached");
   next = observe(31);
-  check(next.attributes.at("feature/sensor_baudrate").text == std::optional<std::string>("256000"),
+  check(next.properties.at("feature/sensor_baudrate").text == std::optional<std::string>("256000"),
         "slow serial attribute did not refresh after 30 seconds");
-  check(*next.attributes.at("feature/sensor_acquisition_mode_available").text == "raw feature alternating",
+  check(*next.properties.at("feature/sensor_acquisition_mode_available").text == "raw feature alternating",
         "session attribute incorrectly expired with slow reads");
 
   sensor.revision = "changed-config";
   next = observe(32);
-  check(*next.attributes.at("feature/sensor_acquisition_mode_available").text == "feature",
+  check(*next.properties.at("feature/sensor_acquisition_mode_available").text == "feature",
         "configuration revision did not invalidate session metadata");
 
   // 保留旧目录以避免 inode 被立即复用，然后在同一路径创建新设备。
@@ -317,9 +331,9 @@ void verify_cache() {
   write(feature / "sensor_acquisition_mode_available", "raw feature");
   write(feature / "sensor_baudrate", "115200");
   next = observe(33);
-  check(*next.attributes.at("feature/sensor_acquisition_mode_available").text == "raw feature",
+  check(*next.properties.at("feature/sensor_acquisition_mode_available").text == "raw feature",
         "same-path replacement reused stale session metadata");
-  check(*next.attributes.at("feature/sensor_baudrate").text == "115200",
+  check(*next.properties.at("feature/sensor_baudrate").text == "115200",
         "replacement inherited previous device slow cache");
 
   // 消失后又以同一路径、同一目录恢复，也必须建立新的会话缓存。
@@ -332,7 +346,7 @@ void verify_cache() {
   fs::create_directory_symlink(feature, feature_link);
   next = observe(35);
   check(next.mapping &&
-            next.attributes.at("feature/sensor_acquisition_mode_available").text ==
+            next.properties.at("feature/sensor_acquisition_mode_available").text ==
                 std::optional<std::string>("alternating"),
         "same-directory reconnect reused metadata from the old session");
 }

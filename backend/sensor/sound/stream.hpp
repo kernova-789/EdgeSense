@@ -1,7 +1,7 @@
 #pragma once
 
-#include "sensor/iio_scan.hpp"
-#include "sensor/sound_device_io.hpp"
+#include "sensor/iio/scan.hpp"
+#include "sensor/iio/device_io.hpp"
 #include <atomic>
 #include <functional>
 
@@ -21,7 +21,6 @@ struct SoundStreamRequest {
 };
 
 // 只消费已打开的流；触发线程在返回前由 RAII 回收，不配置或关闭 Buffer。
-Result<SoundSamples> consume_sound_stream(IioStream &stream, const SoundStreamRequest &request,
-                                        SoundCaptureEvidence &evidence);
+Result<SoundSamples> consume_sound_stream(IioStream &stream, const SoundStreamRequest &request);
 
 } // namespace edgesense

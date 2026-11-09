@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sensor/sound_capture.hpp"
+#include "sensor/sound/capture.hpp"
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -18,19 +18,15 @@ struct SoundOperationRequest {
   std::string client_request_id;          // 一次用户动作的稳定标识，用于去重。
 };
 
-// 任务状态快照；保留请求和执行证据，样本本体放在 Observation::sound_batch。
+// 任务状态快照；保留请求和执行证据，样本本体放在 DeviceObservation::sound.batch。
 struct SoundOperation {
   std::string id;               // 服务生成的任务 ID。
   std::string sensor_id;        // 所属传感器的稳定业务 ID。
-  std::string attribute_key;    // 此任务操作的属性键。
-  std::string requested_value;  // 此任务请求写入的文本。
   std::string state;            // queued/running/succeeded/failed。
   std::string message;          // 当前进度或失败原因，供页面显示。
   std::string submitted_at;     // 受理时间，UTC 文本。
-  std::string finished_at;      // 终态时间，未结束时为空。
   SoundOperationRequest request; // 原请求，供重复请求比对和执行前复核。
-  std::optional<Error> error;   // 执行失败的结构化原因。
-  std::optional<SoundCaptureEvidence> evidence; // 该任务独立的采集和清理证据。
+  OperationReport report;       // 与其他路线共用的操作记录。
   std::string batch_id;         // 成功批次的 ID，不重复存储样本数组。
   std::chrono::steady_clock::time_point execution_started_at{}; // 执行超时的单调计时起点。
 };

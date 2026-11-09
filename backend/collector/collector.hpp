@@ -1,7 +1,7 @@
 #pragma once
 
-#include "domain/types.hpp"
-#include "sensor/attribute_reader.hpp"
+#include "domain/observation.hpp"
+#include "sensor/iio/attribute_reader.hpp"
 #include "collector/sound_operations.hpp"
 #include <condition_variable>
 #include <mutex>
@@ -22,7 +22,7 @@ public:
   void start(); // 已运行时直接返回。
   void stop(); // 唤醒并回收全部工作线程，可重复调用。
   void collect_once(); // 仅在线程未运行时同步读一轮，供 --once 使用。
-  std::vector<Observation> observations() const; // 加锁复制，调用者使用独立快照。
+  std::vector<DeviceObservation> observations() const; // 加锁复制，调用者使用独立快照。
   const Config &config() const { return config_; } // 返回生命周期内不变的配置引用。
   // HTTP 入口只提交请求，实际设备动作交给声音任务线程。
   OperationReply submit_sound(std::size_t index, const SoundOperationRequest &request);
@@ -31,7 +31,7 @@ public:
 
 private:
   void collect(std::size_t index); // 读指定传感器，再替换对应缓存。
-  void collect_locked(std::size_t index); // 调用方持有该设备 I/O 锁。
+  void collect_locked(std::size_t index, std::optional<DeviceRole> route = std::nullopt); // 调用方持有该设备 I/O 锁。
   // 检查开关、修订、设备代次和当前缓存状态。
   std::optional<Error> validate_sound(std::size_t index, const SoundOperationRequest &request) const;
   // 持设备 I/O 锁执行一次声音会话，复核身份后发布不可变批次。
@@ -41,7 +41,7 @@ private:
   mutable std::mutex mutex_; // 保护运行标志与缓存；mutable 允许 const 方法加锁。
   std::condition_variable wake_; // 停止时提前结束轮询间隔的等待。
   bool running_ = false; // true 允许运行，false 未启动或已请求停止；访问时受 mutex_ 保护。
-  std::vector<Observation> observations_; // 下标与 config_.sensors 一一对应。
+  std::vector<DeviceObservation> observations_; // 下标与 config_.sensors 一一对应。
   std::vector<AttributeCache> attribute_caches_; // 每设备的静态/慢速缓存，访问时持对应 I/O 锁。
   std::vector<std::unique_ptr<std::mutex>> device_io_mutexes_; // 串行观察与声音任务中的慢速设备操作。
   std::vector<std::string> device_fingerprints_; // 最近观察到的目录/修订指纹，变化时清理旧批次。

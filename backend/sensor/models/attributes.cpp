@@ -1,13 +1,24 @@
-#include "sensor/attributes.hpp"
+#include "sensor/iio/attributes.hpp"
 
 #include "sensor/models/attributes.hpp"
 #include <map>
+#include <stdexcept>
 #include <utility>
 
 namespace edgesense {
 namespace {
 using Access = AttributeAccess;
 using Policy = AttributeReadPolicy;
+
+AttributeProfile make_profile(std::vector<AttributeSpec> specs) {
+  AttributeProfile profile;
+  for (auto &spec : specs) {
+    const auto key = spec.device_role + "/" + spec.attribute_path;
+    if (!profile.emplace(key, std::move(spec)).second)
+      throw std::logic_error("重复的属性规范: " + key);
+  }
+  return profile;
+}
 } // namespace
 
 // 为一个扫描字段添加 _en、_index、_type 的读取约定。
@@ -102,24 +113,20 @@ void append_common_attribute_specs(std::vector<AttributeSpec> &attribute_list,
 }
 
 // 通过型号注册表取得固定描述，不在采集流程中堆叠型号分支。
-const std::vector<AttributeSpec> &attributes_for_model(const std::string &model_name) {
-  static const std::map<std::string, std::vector<AttributeSpec>> attribute_tables{
-      {"xyz", xyz_attributes()}, {"xyzs", xyzs_attributes()}};
+const AttributeProfile &attributes_for_model(const std::string &model_name) {
+  static const std::map<std::string, AttributeProfile> attribute_tables{
+      {"xyz", make_profile(xyz_attributes())}, {"xyzs", make_profile(xyzs_attributes())}};
   return attribute_tables.at(model_name);
 }
 
 // 合并已知型号的描述，供能力输出明确标示不支持项。
-const std::vector<AttributeSpec> &all_attribute_specs() {
+const AttributeProfile &all_attribute_specs() {
   static const auto combined_attributes = [] {
-    std::map<std::string, AttributeSpec> unique_attributes;
+    AttributeProfile unique_attributes;
     for (const std::string model_name : {"xyz", "xyzs"})
       for (const auto &attribute : attributes_for_model(model_name))
-        unique_attributes.emplace(attribute.device_role + "/" + attribute.attribute_path, attribute);
-    std::vector<AttributeSpec> attribute_list;
-    attribute_list.reserve(unique_attributes.size());
-    for (auto &attribute_entry : unique_attributes)
-      attribute_list.push_back(std::move(attribute_entry.second));
-    return attribute_list;
+        unique_attributes.emplace(attribute);
+    return unique_attributes;
   }();
   return combined_attributes;
 }

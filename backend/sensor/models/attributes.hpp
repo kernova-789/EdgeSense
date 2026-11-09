@@ -1,9 +1,12 @@
 #pragma once
 
-#include "sensor/attributes.hpp"
-#include "sensor/channels.hpp"
+#include "sensor/iio/attributes.hpp"
+#include "sensor/feature/channels.hpp"
 
 namespace edgesense {
+
+const AttributeProfile &attributes_for_model(const std::string &model);
+const AttributeProfile &all_attribute_specs();
 
 std::vector<AttributeSpec> xyz_attributes(); // 构建 XYZ 的完整属性清单。
 std::vector<AttributeSpec> xyzs_attributes(); // 构建 XYZS 的完整属性清单。

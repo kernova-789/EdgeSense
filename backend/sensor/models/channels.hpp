@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sensor/channels.hpp"
+#include "sensor/feature/channels.hpp"
 
 namespace edgesense {
 

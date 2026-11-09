@@ -91,12 +91,11 @@ def main():
         once = subprocess.run([str(binary), "--config", str(config_path), "--once"],
                               capture_output=True, text=True, timeout=5, check=True)
         initial = json.loads(once.stdout)
-        assert initial["snapshot"]["sensors"][0]["temperature"] == 25
-        assert initial["snapshot"]["sensors"][1]["temperature"] == -5
-        assert initial["telemetry"][0]["latestValues"]["velocity_x_rms"]["iioUnit"] == "m/s"
-        assert initial["telemetry"][0]["latestValues"]["velocity_x_rms"]["value"] == 0.25
+        assert initial["snapshot"]["sensors"][0]["feature"]["values"]["temp"]["value"] == 25
+        assert initial["snapshot"]["sensors"][1]["feature"]["values"]["temp"]["value"] == -5
+        assert initial["telemetry"][0]["feature"]["values"]["velocity_x_rms"]["iioUnit"] == "m/s"
+        assert initial["telemetry"][0]["feature"]["values"]["velocity_x_rms"]["value"] == 0.25
         assert initial["telemetry"][0]["mapping"]["soundDevice"] == str(sound)
-        assert initial["telemetry"][0]["mapping"]["soundName"] == "ssf_mems_xyzs_sound"
         assert initial["telemetry"][1]["mapping"]["soundDevice"] is None
         # 契约样例只保留在忽略的构建目录，不能当作真实传感器测量。
         (binary.parent / "contract-fixture.json").write_text(json.dumps(initial), encoding="utf-8")
@@ -141,36 +140,37 @@ def main():
             ready = wait_for("/api/v1/health/ready", lambda status, _: status == 200)
             assert ready["readySensors"] == 2
             status, snapshot, _ = request("/api/v1/snapshot")
-            assert status == 200 and snapshot["jointAvailable"] is False
-            assert snapshot["sensors"][0]["rmsUnit"] == "m/s²"
-            assert snapshot["sensors"][0]["sound"] is None
-            assert snapshot["sensors"][0]["rawResult"] == "unknown"
+            assert status == 200 and "jointAvailable" not in snapshot
+            assert snapshot["sensors"][0]["feature"]["values"]["accel_x_rms"]["unit"] == "m/s²"
+            assert snapshot["sensors"][0]["feature"]["values"]["count0_sound_rms_db"]["value"] is None
+            assert "rawResult" not in snapshot["sensors"][0]
             status, telemetry, _ = request("/api/v1/sensors/sensor-1/telemetry")
-            assert status == 200 and telemetry["source"] == "device"
-            assert telemetry["rawBatch"] is None and telemetry["features"] == []
-            assert telemetry["coherent"] is False
-            assert telemetry["latestValues"]["count0_sound_rms_db"]["error"]["code"] == "unit_unconfirmed"
+            assert status == 200 and telemetry["model"] == "xyzs"
+            assert "rawBatch" not in telemetry and "features" not in telemetry
+            assert telemetry["feature"]["coherent"] is False
+            assert telemetry["feature"]["values"]["count0_sound_rms_db"]["error"]["code"] == "unit_unconfirmed"
             for capabilities in [snapshot["serviceCapabilities"], telemetry["serviceCapabilities"]]:
                 assert capabilities["readOnly"] is True
-                for capability in ["configuration", "learning", "history", "remoteSupport", "iioWrite",
-                                   "soundCapture", "rawCapture", "firmwareUpdate", "monitoring"]:
+                for capability in ["configuration", "soundCapture", "rawCapture", "firmwareUpdate"]:
                     assert capabilities[capability] is False, capability
             assert telemetry["deviceCapabilities"]["soundCapture"]["supported"] is True
             assert telemetry["deviceCapabilities"]["soundCapture"]["available"] is False
             assert telemetry["deviceCapabilities"]["soundCapture"]["reason"]
-            assert telemetry["soundStatus"] == {
+            assert telemetry["sound"]["status"] == {
                 "active": False, "packets": 64, "sequenceGaps": 0, "crcErrors": 0,
                 "ignoredBytes": 0, "bufferDrops": 0, "captures": 2, "error": 0,
             }
             assert telemetry["attributes"]["sound/sampling_frequency"]["value"] == "16000"
             assert telemetry["attributes"]["sound/sound_batch_samples"]["value"] == "4096"
-            sound_metadata = telemetry["attributeCapabilities"]["sound/sound_capture_status"]
+            assert "attributeCapabilities" not in telemetry
+            sound_metadata = telemetry["attributes"]["sound/sound_capture_status"]
             assert sound_metadata["supported"] is True and sound_metadata["present"] is True
             assert sound_metadata["access"] == "read" and sound_metadata["readPolicy"] == "periodic"
             for trigger in ["feature/sensor_sound_capture", "feature/sensor_raw_capture"]:
-                assert trigger not in telemetry["attributes"], "write-only trigger was read"
-                assert telemetry["attributeCapabilities"][trigger]["access"] == "write"
-                assert telemetry["attributeCapabilities"][trigger]["readPolicy"] == "never"
+                assert telemetry["attributes"][trigger]["value"] is None, "write-only trigger was read"
+                assert telemetry["attributes"][trigger]["at"] is None, "probe reported a read timestamp"
+                assert telemetry["attributes"][trigger]["access"] == "write"
+                assert telemetry["attributes"][trigger]["readPolicy"] == "never"
             assert request("/api/v1/sensors/other/telemetry")[0] == 404
             assert request("/api/v1/does-not-exist", headers={"Accept": "text/html"})[0] == 404
             # 写接口拒绝执行；跨域来源必须匹配配置。
@@ -197,14 +197,14 @@ def main():
             write(sound / "sound_capture_status", "active=0 packets=64 error=not-an-integer")
             invalid_sound = wait_for(
                 "/api/v1/sensors/sensor-1/telemetry",
-                lambda _, value: value.get("soundStatus") is None and
+                lambda _, value: value.get("sound", {}).get("status") is None and
                 bool(value["attributes"]["sound/sound_capture_status"].get("error")),
             )
-            assert invalid_sound["latestValues"]["temp"]["value"] == 25
+            assert invalid_sound["feature"]["values"]["temp"]["value"] == 25
             assert request("/api/v1/health/ready")[0] == 200
             write(sound / "sound_capture_status", sound_status)
             wait_for("/api/v1/sensors/sensor-1/telemetry",
-                     lambda _, value: (value.get("soundStatus") or {}).get("captures") == 2)
+                     lambda _, value: (value.get("sound", {}).get("status") or {}).get("captures") == 2)
 
             # 节点消失与型号不支持不同；恢复后重新建立声音角色映射。
             sound_link = root / "iio" / sound.name
@@ -215,30 +215,30 @@ def main():
             )
             assert missing_sound["deviceCapabilities"]["soundCapture"]["supported"] is True
             assert missing_sound["deviceCapabilities"]["soundCapture"]["available"] is False
-            assert missing_sound["soundStatus"] is None
-            assert missing_sound["latestValues"]["temp"]["value"] == 25
+            assert missing_sound["sound"]["status"] is None
+            assert missing_sound["feature"]["values"]["temp"]["value"] == 25
             sound_link.symlink_to(sound, target_is_directory=True)
             wait_for("/api/v1/sensors/sensor-1/telemetry",
                      lambda _, value: value["mapping"]["soundDevice"] == str(sound))
 
             # 改变第一只设备的输入，检查坏值、零值、过期和另一只设备隔离。
             write(first / "in_temp_raw", "broken")
-            wait_for("/api/v1/snapshot", lambda _, value: value["sensors"][0]["temperature"] is None)
+            wait_for("/api/v1/snapshot", lambda _, value: value["sensors"][0]["feature"]["values"]["temp"]["value"] is None)
             write(first / "in_temp_raw", 0)
-            wait_for("/api/v1/snapshot", lambda _, value: value["sensors"][0]["temperature"] == 0)
+            wait_for("/api/v1/snapshot", lambda _, value: value["sensors"][0]["feature"]["values"]["temp"]["value"] == 0)
             write(first / "sensor_sample_age_ms", 60000)
-            stale = wait_for("/api/v1/snapshot", lambda _, value: value["sensors"][0]["temperature"] is None)
-            assert stale["sensors"][1]["temperature"] == -5
+            stale = wait_for("/api/v1/snapshot", lambda _, value: value["sensors"][0]["feature"]["values"]["temp"]["value"] is None)
+            assert stale["sensors"][1]["feature"]["values"]["temp"]["value"] == -5
             assert request("/api/v1/health/ready")[0] == 503
             assert request("/api/v1/health/live")[0] == 200
             write(first / "sensor_sample_age_ms", 0)
             # 移除后以新 IIO 编号重连，稳定 sensorId 和父设备映射保持对应。
             (root / "iio" / first.name).unlink()
-            wait_for("/api/v1/sensors/sensor-1/telemetry", lambda _, value: value.get("error", {}).get("code") == "missing_feature_device")
+            wait_for("/api/v1/sensors/sensor-1/telemetry", lambda _, value: (value.get("error") or {}).get("code") == "missing_feature_device")
             replacement = device(root, "serial0-0", 77)
-            rebound = wait_for("/api/v1/sensors/sensor-1/telemetry", lambda _, value: str(replacement) == value["mapping"]["featureDevice"])
-            assert rebound["sensorId"] == "sensor-1"
-            assert request("/api/v1/snapshot")[1]["sensors"][1]["temperature"] == -5
+            rebound = wait_for("/api/v1/sensors/sensor-1/telemetry", lambda _, value: str(replacement) == (value.get("mapping") or {}).get("featureDevice"))
+            assert rebound["id"] == "sensor-1"
+            assert request("/api/v1/snapshot")[1]["sensors"][1]["feature"]["values"]["temp"]["value"] == -5
             # 检查正常信号退出；finally 保证断言失败时也不会遗留服务进程。
             process.send_signal(signal.SIGTERM)
             out, err = process.communicate(timeout=5)

@@ -112,7 +112,7 @@ void independent_serial_queues_and_idempotency() {
   release[0] = true; release[1] = true;
   check(terminal(operations, 0, first.operation->id).state == "succeeded", "first task failed");
   const auto stale = terminal(operations, 0, waiting.operation->id);
-  check(stale.state == "failed" && stale.error && stale.error->code == "device_changed",
+  check(stale.state == "failed" && stale.report.error && stale.report.error->code == "device_changed",
         "queued generation was not revalidated");
   check(terminal(operations, 1, other.operation->id).state == "succeeded", "independent task failed");
   check(entered[0] == 1 && entered[1] == 1, "invalid or duplicate task triggered executor");
@@ -130,8 +130,8 @@ void recovery_blocks_waiting_and_new_work() {
     ++calls;
     while (!release && !stopping) std::this_thread::sleep_for(1ms);
     SoundCaptureOutcome outcome;
-    outcome.error = Error{"cleanup_failed", "cleanup failed"};
-    outcome.cleanup_required = true;
+    outcome.report.error = Error{"cleanup_failed", "cleanup failed"};
+    outcome.report.cleanup_required = true;
     return outcome;
   }, {});
   operations.start();
@@ -142,7 +142,7 @@ void recovery_blocks_waiting_and_new_work() {
   release = true;
   check(terminal(operations, 0, first.operation->id).state == "failed", "cleanup failure reported success");
   const auto blocked = terminal(operations, 0, waiting.operation->id);
-  check(blocked.state == "failed" && blocked.error && blocked.error->code == "cleanup_required",
+  check(blocked.state == "failed" && blocked.report.error && blocked.report.error->code == "cleanup_required",
         "queued task ran after unconfirmed cleanup");
   check(calls == 1, "cleanup-required queue invoked executor again");
   check(operations.cleanup_required(0), "cleanup-required state lost");
@@ -158,7 +158,7 @@ void exceptions_and_stopping() {
   throwing.start();
   const auto bad = throwing.submit(0, request("throws"));
   const auto failed = terminal(throwing, 0, bad.operation->id);
-  check(failed.state == "failed" && failed.error && failed.error->code == "operation_failed",
+  check(failed.state == "failed" && failed.report.error && failed.report.error->code == "operation_failed",
         "execution exception escaped worker");
   check(throwing.cleanup_required(0), "execution exception did not require cleanup");
 
@@ -168,7 +168,7 @@ void exceptions_and_stopping() {
     ++calls;
     while (!stop_requested) std::this_thread::sleep_for(1ms);
     SoundCaptureOutcome outcome;
-    outcome.error = Error{"capture_stopped", "stopped after joining trigger"};
+    outcome.report.error = Error{"capture_stopped", "stopped after joining trigger"};
     return outcome;
   }, {});
   stopping.start();
@@ -178,7 +178,7 @@ void exceptions_and_stopping() {
   stopping.stop();
   const auto stopped = stopping.get(0, waiting.operation->id);
   check(stopped.operation && stopped.operation->state == "failed" &&
-            stopped.operation->error->code == "service_stopping",
+            stopped.operation->report.error->code == "service_stopping",
         "stop did not fail unexecuted waiting task");
   check(calls == 1, "stop executed waiting trigger");
   check(stopping.get(0, active.operation->id).operation->state == "failed", "stop returned before active executor joined");

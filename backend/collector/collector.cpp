@@ -1,5 +1,5 @@
 #include "collector.hpp"
-#include "sensor/acquisition_state.hpp"
+#include "sensor/sound/state.hpp"
 
 #include "sensor/sensor.hpp"
 #include <stdexcept>
@@ -35,17 +35,16 @@ void Collector::collect(std::size_t index) {
 }
 
 // 完成一轮状态观察，更新设备代次并替换发布缓存。
-void Collector::collect_locked(std::size_t index) {
-  Observation observation;
+void Collector::collect_locked(std::size_t index, std::optional<DeviceRole> route) {
+  DeviceObservation observation;
   try {
     // 文件读取可能较慢，放在锁外，避免阻塞其他传感器和 HTTP 缓存读取。
     observation = observe_sensor(config_.iio_root, config_.sensors.at(index), config_.stale_after_ms,
-                                 &attribute_caches_.at(index));
+                                 &attribute_caches_.at(index), std::chrono::steady_clock::now(), route);
   } catch (const std::exception &error) {
     // 单只设备异常变成该项错误，不中断其他采集线程。
     observation.error = Error{"collector_failed", error.what()};
     observation.received_at = utc_now();
-    observation.age_observed_at = std::chrono::steady_clock::now();
   }
   // lock_guard 构造时加锁，离开作用域自动解锁，只保护缓存替换。
   const auto identity = observation.mapping ? attribute_caches_.at(index).device_fingerprint : "";
@@ -59,8 +58,15 @@ void Collector::collect_locked(std::size_t index) {
       "device-" + run_id_ + "-" + std::to_string(index) + "-" + std::to_string(generation_counters_.at(index));
   std::lock_guard<std::mutex> lock(mutex_);
   if (!identity_changed) {
-    observation.sound_batch = observations_.at(index).sound_batch;
-    observation.sound_batch_observed_at = observations_.at(index).sound_batch_observed_at;
+    observation.sound.batch = observations_.at(index).sound.batch;
+    observation.sound.batch_observed_at = observations_.at(index).sound.batch_observed_at;
+    if (route) {
+      const auto &previous = observations_.at(index);
+      if (*route != DeviceRole::feature) observation.feature = previous.feature;
+      if (*route != DeviceRole::sound) observation.sound = previous.sound;
+      for (const auto &entry : previous.properties)
+        observation.properties.emplace(entry.first, entry.second);
+    }
   }
   observations_.at(index) = std::move(observation);
 }
@@ -80,7 +86,7 @@ std::optional<Error> Collector::validate_sound(std::size_t index, const SoundOpe
     return Error{"device_generation_conflict", "设备已断开或重新注册，请重新读取状态"};
   if (!observation.mapping || observation.mapping->sound_path.empty())
     return Error{"device_missing", "尚未发现声音 IIO 设备"};
-  return sound_capture_precondition(observation);
+  return sound_capture_precondition(observation.online, observation.sound, observation.properties, observation.acquisition);
 }
 
 // 在设备 I/O 锁内复核身份、执行采集并发布经过确认的批次。
@@ -88,10 +94,10 @@ SoundCaptureOutcome Collector::execute_sound(std::size_t index, const SoundOpera
     const std::string &operation_id, const std::atomic<bool> &stopping) {
   std::lock_guard<std::mutex> device_lock(*device_io_mutexes_.at(index));
   SoundCaptureOutcome outcome;
-  if (stopping) { outcome.error = Error{"service_stopping", "服务停止，未执行触发"}; return outcome; }
+  if (stopping) { outcome.report.error = Error{"service_stopping", "服务停止，未执行触发"}; return outcome; }
   // 在真正执行前重新发现和校验，排队期间的重连不能把任务移交给新实例。
-  collect_locked(index);
-  if (const auto error = validate_sound(index, request)) { outcome.error = error; return outcome; }
+  collect_locked(index, DeviceRole::sound);
+  if (const auto error = validate_sound(index, request)) { outcome.report.error = error; return outcome; }
   DeviceMapping mapping;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -101,17 +107,18 @@ SoundCaptureOutcome Collector::execute_sound(std::size_t index, const SoundOpera
       capture_sound(mapping, request.expected_revision, request.expected_device_generation, operation_id, stopping);
   // 任务可能建立了声音固定布局，下一轮重新读取元数据缓存。
   attribute_caches_.at(index).entries.clear();
-  collect_locked(index);
+  collect_locked(index, DeviceRole::sound);
   {
     std::lock_guard<std::mutex> lock(mutex_);
     auto &observation = observations_.at(index);
     if (observation.device_generation != request.expected_device_generation) {
       outcome.batch.reset();
-      if (!outcome.error) outcome.error = Error{"device_generation_conflict", "采集期间设备身份变化，未发布声音批次"};
+      if (!outcome.report.error) outcome.report.error = Error{"device_generation_conflict", "采集期间设备身份变化，未发布声音批次"};
+      finish_operation(outcome.report);
     }
-    if (!outcome.error && !outcome.cleanup_required && outcome.batch) {
-      observation.sound_batch = outcome.batch;
-      observation.sound_batch_observed_at = std::chrono::steady_clock::now();
+    if (outcome.report.succeeded() && outcome.batch) {
+      observation.sound.batch = outcome.batch;
+      observation.sound.batch_observed_at = std::chrono::steady_clock::now();
     }
   }
   return outcome;
@@ -185,16 +192,16 @@ void Collector::stop() {
 }
 
 // 复制发布缓存后附上队列状态，HTTP 序列化不占用设备 I/O 锁。
-std::vector<Observation> Collector::observations() const {
-  std::vector<Observation> result;
+std::vector<DeviceObservation> Collector::observations() const {
+  std::vector<DeviceObservation> result;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     result = observations_;
   }
   for (std::size_t index = 0; index < result.size(); ++index) {
-    result.at(index).sound_capture_busy = sound_operations_.busy(index);
-    result.at(index).cleanup_required = sound_operations_.cleanup_required(index);
-    result.at(index).sound_capture_waiting_cleanup = sound_operations_.waiting_for_cleanup(index);
+    result.at(index).sound.busy = sound_operations_.busy(index);
+    result.at(index).sound.cleanup_required = sound_operations_.cleanup_required(index);
+    result.at(index).sound.waiting_cleanup = sound_operations_.waiting_for_cleanup(index);
   }
   return result;
 }

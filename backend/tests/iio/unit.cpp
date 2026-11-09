@@ -1,8 +1,10 @@
+#include "sensor/sound/state.hpp"
+#include "sensor/iio/text.hpp"
 #include "api/serialization.hpp"
 #include "collector/collector.hpp"
 #include "domain/config.hpp"
 #include "sensor/sensor.hpp"
-#include "sensor/units.hpp"
+#include "sensor/feature/units.hpp"
 
 #include <cmath>
 #include <fstream>
@@ -121,6 +123,7 @@ int main() {
     write(first / "sensor_online", "1");
     write(first / "sensor_sample_age_ms", "10");
     write(first / "sensor_acquisition_mode", "feature");
+    write(first / "sensor_acquisition_status", "connection=ready route=feature busy=0 manual_active=0 manual_pending=0 idle_reason=interval requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0");
     write(first / "in_temp_raw", "2500");
     write(first / "in_temp_scale", "10");
     write(first / "in_accel_x_rms_raw", "100");
@@ -133,26 +136,26 @@ int main() {
     write(first / "in_count0_sound_rms_db_raw", "4500");
     write(first / "in_count0_sound_rms_db_scale", "0.01");
     auto sample = observe_sensor(temporary.path / "iio", sensor, 15000);
-    near(sample.measurements.at("temp").quantity->output_value, 25);
-    near(sample.measurements.at("accel_x_rms").quantity->output_value, 9.80665);
-    near(sample.measurements.at("accel_x_high_freq_rms").quantity->output_value, 2);
-    near(sample.measurements.at("velocity_x_low_freq_rms").quantity->output_value, 0.25);
-    near(sample.measurements.at("count6_startup_flags").quantity->output_value, 3);
-    check(sample.measurements.count("distance_x_peak_to_peak") == 0, "XYZ displacement channel leaked into XYZS");
-    check(sample.measurements.at("count0_sound_rms_db").error->code == "unit_unconfirmed", "sound conflict concealed");
-    check(!sample.measurements.at("accel_y_rms").quantity, "missing measurement replaced with zero");
+    near(sample.feature.measurements.at("temp").quantity->output_value, 25);
+    near(sample.feature.measurements.at("accel_x_rms").quantity->output_value, 9.80665);
+    near(sample.feature.measurements.at("accel_x_high_freq_rms").quantity->output_value, 2);
+    near(sample.feature.measurements.at("velocity_x_low_freq_rms").quantity->output_value, 0.25);
+    near(sample.feature.measurements.at("count6_startup_flags").quantity->output_value, 3);
+    check(sample.feature.measurements.count("distance_x_peak_to_peak") == 0, "XYZ displacement channel leaked into XYZS");
+    check(sample.feature.measurements.at("count0_sound_rms_db").error->code == "unit_unconfirmed", "sound conflict concealed");
+    check(!sample.feature.measurements.at("accel_y_rms").quantity, "missing measurement replaced with zero");
     Config config;
     config.iio_root = temporary.path / "iio";
     config.sensors = {sensor};
     auto telemetry = telemetry_json(config, 0, sample);
-    check(telemetry.at("features").empty() && telemetry.at("coherent") == false, "sysfs round called coherent history");
-    check(telemetry.at("latestValues").at("temp").at("iioValue") == 25000, "IIO native value missing");
-    for (const auto &measurement_entry : telemetry.at("latestValues").items())
-      check(measurement_entry.value().at("at") == sample.feature_at, "shared feature time changed in telemetry");
+    check(!telemetry.contains("features") && telemetry.at("feature").at("coherent") == false, "sysfs round called coherent history");
+    check(telemetry.at("feature").at("values").at("temp").at("iioValue") == 25000, "IIO native value missing");
+    for (const auto &measurement_entry : telemetry.at("feature").at("values").items())
+      check(measurement_entry.value().at("at") == sample.feature.feature_at, "shared feature time changed in telemetry");
     auto snapshot = snapshot_json(config, {sample});
-    check(snapshot.at("sensors")[0].at("sound").is_null(), "unconfirmed dB presented as physical sound");
-    check(snapshot.at("sensors")[0].at("featureResult") == "unknown", "unassessed called normal");
-    check(!snapshot.at("sensors")[0].at("configurationConfirmed").get<bool>(), "configuration falsely confirmed");
+    check(snapshot.at("sensors")[0].at("feature").at("values").at("count0_sound_rms_db").at("value").is_null(), "unconfirmed dB presented as physical sound");
+    check(!snapshot.at("sensors")[0].contains("featureResult"), "unassessed called normal");
+    check(!snapshot.at("sensors")[0].contains("configurationConfirmed"), "configuration falsely confirmed");
 
     // 独立 XYZ 夹具验证位移换算，防止型号拆分后误用 XYZS 通道。
     {
@@ -161,40 +164,41 @@ int main() {
       write(xyz_feature_path / "sensor_online", "1");
       write(xyz_feature_path / "sensor_sample_age_ms", "10");
       write(xyz_feature_path / "sensor_acquisition_mode", "feature");
+    write(xyz_feature_path / "sensor_acquisition_status", "connection=ready route=feature busy=0 manual_active=0 manual_pending=0 idle_reason=interval requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0");
       write(xyz_feature_path / "in_temp_raw", "2500");
       write(xyz_feature_path / "in_temp_scale", "10");
       write(xyz_feature_path / "in_distance_x_peak_to_peak_raw", "3");
       write(xyz_feature_path / "in_distance_x_peak_to_peak_scale", "0.000001");
       SensorConfig xyz_config{"xyz-sensor", "XYZ fixture", "RS485-1", "xyz", "serial0-0"};
       const auto xyz_observation = observe_sensor(xyz_fixture.path / "iio", xyz_config, 15000);
-      near(xyz_observation.measurements.at("temp").quantity->output_value, 25);
-      near(xyz_observation.measurements.at("distance_x_peak_to_peak").quantity->output_value, 3);
-      check(xyz_observation.measurements.count("accel_x_high_freq_rms") == 0, "XYZS high-frequency channel leaked into XYZ");
-      check(xyz_observation.measurements.count("count0_sound_rms_db") == 0, "XYZS sound channel leaked into XYZ");
+      near(xyz_observation.feature.measurements.at("temp").quantity->output_value, 25);
+      near(xyz_observation.feature.measurements.at("distance_x_peak_to_peak").quantity->output_value, 3);
+      check(xyz_observation.feature.measurements.count("accel_x_high_freq_rms") == 0, "XYZS high-frequency channel leaked into XYZ");
+      check(xyz_observation.feature.measurements.count("count0_sound_rms_db") == 0, "XYZS sound channel leaked into XYZ");
     }
 
     // 4. 缓存过期、坏值、超范围、有效零值和离线不能混淆。
-    sample.age_observed_at -= std::chrono::seconds(20);
-    check(snapshot_json(config, {sample}).at("sensors")[0].at("temperature").is_null(), "stuck collector renews old data");
+    sample.feature.age_observed_at -= std::chrono::seconds(20);
+    check(snapshot_json(config, {sample}).at("sensors")[0].at("feature").at("values").at("temp").at("value").is_null(), "stuck collector renews old data");
     write(first / "in_temp_raw", "not-a-number");
     sample = observe_sensor(config.iio_root, sensor, config.stale_after_ms);
-    check(!sample.measurements.at("temp").quantity, "invalid temperature accepted");
+    check(!sample.feature.measurements.at("temp").quantity, "invalid temperature accepted");
     write(first / "in_temp_raw", "70000");
     sample = observe_sensor(config.iio_root, sensor, config.stale_after_ms);
-    check(sample.measurements.at("temp").error->code == "invalid_raw_range", "out-of-range feature accepted");
+    check(sample.feature.measurements.at("temp").error->code == "invalid_raw_range", "out-of-range feature accepted");
     write(first / "in_temp_raw", "0");
     sample = observe_sensor(config.iio_root, sensor, config.stale_after_ms);
-    near(sample.measurements.at("temp").quantity->output_value, 0);
+    near(sample.feature.measurements.at("temp").quantity->output_value, 0);
     write(first / "sensor_sample_age_ms", "60000");
     sample = observe_sensor(config.iio_root, sensor, config.stale_after_ms);
-    check(!sample.measurements.at("temp").quantity, "stale input accepted");
+    check(!sample.feature.measurements.at("temp").quantity, "stale input accepted");
     write(first / "sensor_sample_age_ms", "0");
     write(first / "sensor_online", "broken");
     sample = observe_sensor(config.iio_root, sensor, config.stale_after_ms);
     check(sample.error && sample.error->code == "invalid_online_status", "invalid online state accepted");
     write(first / "sensor_online", "0");
     sample = observe_sensor(config.iio_root, sensor, config.stale_after_ms);
-    check(!sample.measurements.at("temp").quantity, "offline cached data accepted");
+    check(!sample.feature.measurements.at("temp").quantity, "offline cached data accepted");
 
     // 5. 缺失、过大文本、目录和 FIFO 应返回错误，不能作为属性值读取。
     const auto missing = read_attribute(temporary.path / "missing");

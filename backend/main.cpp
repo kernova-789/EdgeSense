@@ -1,3 +1,4 @@
+#include "sensor/feature/observe.hpp"
 #include "api/serialization.hpp"
 #include "api/server.hpp"
 #include "domain/config.hpp"
@@ -71,9 +72,9 @@ int main(int argc, char **argv) {
       for (std::size_t i = 0; i < observations.size(); ++i) {
         once_document["telemetry"].push_back(edgesense::telemetry_json(collector.config(), i, observations[i]));
         // 当前单次模式以“所有传感器都有新鲜且可换算的温度”为成功标准。
-        const auto temperature_iterator = observations[i].measurements.find("temp");
-        all_temperatures_valid = all_temperatures_valid && edgesense::observation_fresh(collector.config(), observations[i]) &&
-            temperature_iterator != observations[i].measurements.end() && temperature_iterator->second.quantity.has_value();
+        const auto temperature_iterator = observations[i].feature.measurements.find("temp");
+        all_temperatures_valid = all_temperatures_valid && edgesense::feature_fresh(observations[i].feature, observations[i].online, collector.config().stale_after_ms, observations[i].acquisition ? &observations[i].acquisition->state : nullptr) &&
+            temperature_iterator != observations[i].feature.measurements.end() && temperature_iterator->second.quantity.has_value();
       }
       std::cout << once_document.dump(2) << '\n';
       return all_temperatures_valid ? 0 : 1;

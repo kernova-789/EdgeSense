@@ -1,4 +1,4 @@
-#include "sensor/sound_stream.hpp"
+#include "sensor/sound/stream.hpp"
 
 #include "domain/sound_contract.hpp"
 #include <exception>
@@ -67,15 +67,13 @@ struct StreamCaptureContext {
 };
 } // namespace
 
-Result<SoundSamples> consume_sound_stream(IioStream &stream, const SoundStreamRequest &request,
-                                        SoundCaptureEvidence &evidence) {
+Result<SoundSamples> consume_sound_stream(IioStream &stream, const SoundStreamRequest &request) {
   if (!request.layout.record_size_bytes ||
       request.layout.record_size_bytes > std::numeric_limits<std::size_t>::max() / Contract::buffer_length)
     return failure<SoundSamples>("invalid_scan_layout", "声音扫描记录长度无效");
   if (request.stopping.load()) return failure<SoundSamples>("service_stopping", "服务停止，未触发声音采集");
   // 分配解码状态及样本容量之后才创建触发线程。
   StreamCaptureContext context(request.layout);
-  evidence.trigger_attempted = true;
   PendingSoundTrigger trigger(request.trigger);
   for (;;) {
     try {
@@ -90,7 +88,6 @@ Result<SoundSamples> consume_sound_stream(IioStream &stream, const SoundStreamRe
         auto bytes = stream.read_stream(request.layout.record_size_bytes * Contract::buffer_length);
         if (!bytes) { context.fail_read(*bytes.error); empty = true; break; }
         if (bytes.data->empty()) { empty = true; break; }
-        evidence.received_bytes += bytes.data->size();
         context.accept(*bytes.data);
       }
     } catch (const std::exception &error) { context.fail_read({"sound_capture_failed", error.what()}); }
@@ -102,10 +99,8 @@ Result<SoundSamples> consume_sound_stream(IioStream &stream, const SoundStreamRe
     if (completed_before_drain && (empty || context.reading_failed)) break;
     if (context.reading_failed) std::this_thread::sleep_for(poll_interval);
   }
-  evidence.trigger_succeeded = !trigger.error();
   if (trigger.error()) context.fail(*trigger.error());
   if (const auto error = context.decoder.finish()) context.fail(*error);
-  evidence.received_samples = evidence.received_bytes / request.layout.record_size_bytes;
   if (context.samples.values.size() != Contract::batch_samples)
     context.fail({"incomplete_sound_batch", "未收到恰好 4096 条有效声音扫描记录"});
   if (context.error) return failure<SoundSamples>(*context.error);

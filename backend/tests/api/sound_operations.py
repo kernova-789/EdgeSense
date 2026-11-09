@@ -125,9 +125,9 @@ def run_contract(binary, production_binary):
             assert snapshot["serviceCapabilities"]["readOnly"] is False
             assert snapshot["serviceCapabilities"]["soundCapture"] is True
             assert all(snapshot["serviceCapabilities"][key] is False for key in [
-                "iioWrite", "configuration", "rawCapture", "firmwareUpdate", "learning", "remoteSupport"])
-            assert telemetry["soundBatch"] is None
-            assert telemetry["cleanupRequired"] is False and "recoveryRequired" not in telemetry
+                "configuration", "rawCapture", "firmwareUpdate"])
+            assert telemetry["sound"]["batch"] is None
+            assert telemetry["sound"]["cleanupRequired"] is False and "recoveryRequired" not in telemetry
             operation_path = "/sensors/sensor-1/iio/operations"
             valid = command(telemetry, "one-action")
             for payload in [{}, {**valid, "expectedRevision": ""},
@@ -183,20 +183,21 @@ def run_contract(binary, production_binary):
             assert status == 202
             assert server.request(operation_path, "POST", command(telemetry, "overflow"))[0] == 409
             first_done = server.until(operation_path + "/" + first["id"], lambda _, value: value.get("state") == "succeeded")
-            assert first_done["finishedAt"] and first_done["evidence"]["triggerSucceeded"] is True
-            assert "savedSettings" not in first_done["evidence"]
-            assert "restoreErrors" not in first_done["evidence"]
-            assert first_done["evidence"]["cleanupErrors"] == []
+            assert first_done["report"]["finishedAt"] and first_done["report"]["phase"] == "completed"
+            assert "evidence" not in first_done
+            assert first_done["report"]["cleanupErrors"] == []
+            assert first_done["report"]["route"] == "sound"
+            assert "beforeStatus" not in first_done["report"]
             server.until(operation_path + "/" + second["id"], lambda _, value: value.get("state") == "succeeded")
             assert (feature / "buffer/enable").read_text().strip() == "1"
             assert (raw / "buffer/enable").read_text().strip() == "1"
             write(feature / "buffer/enable", 0)
             write(raw / "buffer/enable", 0)
-            latest = server.until("/sensors/sensor-1/telemetry", lambda _, value: (value.get("soundBatch") or {}).get("operationId") == second["id"])
-            batch = latest["soundBatch"]
+            latest = server.until("/sensors/sensor-1/telemetry", lambda _, value: (value.get("sound", {}).get("batch") or {}).get("operationId") == second["id"])
+            batch = latest["sound"]["batch"]
             assert batch["samples"][1] == 2, "duplicate request caused an additional execution"
             assert batch["samples"][0] == -2147483648 and batch["samples"][-1] == 2147483647
-            assert len(batch["samples"]) == 4096 and batch["quality"]["receivedSamples"] == 4096
+            assert len(batch["samples"]) == 4096 and batch["quality"]["packets"] == 64
             assert batch["firstIioTimestampNs"] == "900000000000000001"
             assert batch["lastIioTimestampNs"] == batch["firstIioTimestampNs"]
             assert batch["revision"] == telemetry["revision"] == latest["revision"]
@@ -204,12 +205,12 @@ def run_contract(binary, production_binary):
             # 声音动作使特征失效时，健康检查按独立声音路线判断。
             feature_age = sounds[0].parent / "iio:device1" / "sensor_sample_age_ms"
             write(feature_age, 60000)
-            server.until("/sensors/sensor-1/telemetry", lambda _, value: value.get("fresh") is False)
+            server.until("/sensors/sensor-1/telemetry", lambda _, value: value.get("feature", {}).get("fresh") is False)
             assert server.request("/health/ready")[0] == 200, "valid sound route was rejected because feature values expired"
             write(feature_age, 0)
-            server.until("/sensors/sensor-1/telemetry", lambda _, value: value.get("fresh") is True)
+            server.until("/sensors/sensor-1/telemetry", lambda _, value: value.get("feature", {}).get("fresh") is True)
             _, snapshot, _ = server.request("/snapshot")
-            assert all("soundBatch" not in sensor for sensor in snapshot["sensors"])
+            assert all((sensor["sound"]["batch"] is None or "samples" not in sensor["sound"]["batch"]) for sensor in snapshot["sensors"])
             wire_fixture = {"snapshot": snapshot, "telemetry": [latest]}
             for sensor_id in ["sensor-2", "sensor-3"]:
                 wire_fixture["telemetry"].append(server.request("/sensors/" + sensor_id + "/telemetry")[1])
@@ -220,7 +221,7 @@ def run_contract(binary, production_binary):
             sound_link = root / "iio" / sounds[0].name
             sound_link.unlink()
             missing = server.until("/sensors/sensor-1/telemetry", lambda _, value: value["mapping"]["soundDevice"] is None)
-            assert missing["soundBatch"] is None
+            assert missing["sound"]["batch"] is None
             _, duplicate_missing, _ = server.request(operation_path, "POST", valid)
             assert duplicate_missing["id"] == first["id"], "disconnect lost accepted idempotency record"
             sound_link.symlink_to(sounds[0], target_is_directory=True)
@@ -241,8 +242,8 @@ def run_contract(binary, production_binary):
             status, operation, _ = server.request(path, "POST", command(telemetry, "production-refuses-fake-device"))
             assert status == 202
             failed = server.until(path + "/" + operation["id"], lambda _, value: value.get("state") == "failed")
-            assert failed.get("error"), "production fake-device refusal lacks evidence"
-            assert server.request("/sensors/sensor-1/telemetry")[1]["soundBatch"] is None
+            assert failed.get("report", {}).get("error"), "production fake-device refusal lacks evidence"
+            assert server.request("/sensors/sensor-1/telemetry")[1]["sound"]["batch"] is None
             assert (sounds[0].parent / "iio:device1" / "sensor_sound_capture").read_text().strip() == "never-trigger"
         finally:
             server.close()

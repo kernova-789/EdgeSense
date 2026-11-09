@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <map>
 #include <vector>
 
 namespace edgesense {
@@ -28,10 +29,9 @@ struct AttributeSpec {
   AttributeReadPolicy read_policy = AttributeReadPolicy::periodic; // 读取调度规则。
 };
 
-// 按型号取得固定描述表；不访问 sysfs，未知型号抛 out_of_range。
-const std::vector<AttributeSpec> &attributes_for_model(const std::string &model_name);
-// 两型号属性的并集，用于明确标示当前型号不支持的属性；不会据此全部读取。
-const std::vector<AttributeSpec> &all_attribute_specs();
+// 属性键 → 静态规范；组合层提供生命周期覆盖读取器的不可变表。
+using AttributeProfile = std::map<std::string, AttributeSpec>;
+
 const char *attribute_access_name(AttributeAccess access); // 枚举转 API 访问方式文本。
 const char *attribute_read_policy_name(AttributeReadPolicy policy); // 枚举转 API 刷新策略文本。
 

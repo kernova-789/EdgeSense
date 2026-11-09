@@ -26,7 +26,7 @@ int main(int argc, char **argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds{5});
           edgesense::SoundCaptureOutcome outcome;
           if (stopping) {
-            outcome.error = edgesense::Error{"capture_stopped", "test executor stopped"};
+            outcome.report.error = edgesense::Error{"capture_stopped", "test executor stopped"};
             return outcome;
           }
           auto batch = std::make_shared<edgesense::SoundBatch>();
@@ -44,11 +44,10 @@ int main(int argc, char **argv) {
           batch->quality.packets = 64;
           batch->quality.captures = static_cast<std::uint32_t>(sequence);
           outcome.batch = std::move(batch);
-          outcome.evidence.trigger_attempted = true;
-          outcome.evidence.trigger_succeeded = true;
-          outcome.evidence.received_samples = 4096;
-          outcome.evidence.received_bytes = 65536;
-          outcome.evidence.source_clock = "monotonic";
+          outcome.report.route = edgesense::DeviceRole::sound;
+          outcome.report.kind = edgesense::OperationKind::batch_capture;
+          outcome.report.started_at = edgesense::utc_now();
+          edgesense::finish_operation(outcome.report);
           return outcome;
         });
     std::signal(SIGINT, stop);

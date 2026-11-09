@@ -1,5 +1,7 @@
 # EdgeSense 后端声音采集模块架构优化与优雅重构方案
 
+当前架构和契约以 [2026-11-09 采集架构记录](ACQUISITION_ARCHITECTURE_2026-11-09.md) 为准；本文保留原阶段方案或验收记录。
+
 > **文档状态**：方案提议（Draft Proposal）  
 > **制定日期**：2026-11-06  
 > **目标范围**：`backend/sensor/sound_capture.cpp`、`backend/collector/`、`SoundDeviceIo` 接口体系

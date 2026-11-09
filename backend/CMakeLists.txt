@@ -13,19 +13,23 @@ find_package(Threads REQUIRED)
 
 # 设备与采集逻辑独立于 HTTP，便于在主机夹具中验证。
 add_library(edgesense_backend STATIC
+    sensor/iio/text.cpp
+    sensor/iio/session.cpp
+    sensor/feature/observe.cpp
+    sensor/sound/state.cpp
     sensor/sensor.cpp
     sensor/sensor.hpp
-    sensor/channels.cpp
-    sensor/attributes.cpp
-    sensor/attribute_reader.cpp
-    sensor/acquisition_state.cpp
-    sensor/iio_scan.cpp
-    sensor/sound_capture.cpp
-    sensor/sound_device_io.cpp
-    sensor/sound_stream.cpp
+    sensor/feature/channels.cpp
+    sensor/models/attributes.cpp
+    sensor/iio/attribute_reader.cpp
+    sensor/iio/acquisition_state.cpp
+    sensor/iio/scan.cpp
+    sensor/sound/capture.cpp
+    sensor/iio/device_io.cpp
+    sensor/sound/stream.cpp
     sensor/models/xyz.cpp
     sensor/models/xyzs.cpp
-    sensor/units.cpp
+    sensor/feature/units.cpp
     domain/config.cpp
     collector/collector.cpp
     collector/sound_operations.cpp
@@ -77,8 +81,14 @@ if(BUILD_TESTING)
     add_executable(edgesense_sound_operation_tests tests/sound/operations.cpp)
     target_link_libraries(edgesense_sound_operation_tests PRIVATE edgesense_backend)
     add_test(NAME backend_sound_operations COMMAND edgesense_sound_operation_tests)
+    add_executable(edgesense_acquisition_tests tests/acquisition/unit.cpp)
+    target_link_libraries(edgesense_acquisition_tests PRIVATE edgesense_backend)
+    add_test(NAME backend_acquisition COMMAND edgesense_acquisition_tests)
+    set_tests_properties(backend_acquisition PROPERTIES TIMEOUT 20)
     set_tests_properties(backend_sound_capture backend_sound_operations PROPERTIES TIMEOUT 20)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME backend_architecture COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/acquisition/architecture.py")
     # 生成器表达式取得当前构建配置下服务程序的实际路径。
     add_test(NAME backend_http COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/integration.py"

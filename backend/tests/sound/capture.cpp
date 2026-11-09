@@ -1,7 +1,7 @@
-#include "sensor/iio_scan.hpp"
-#include "sensor/sound_capture.hpp"
-#include "sensor/acquisition_state.hpp"
-#include "sensor/sound_stream.hpp"
+#include "sensor/iio/scan.hpp"
+#include "sensor/sound/capture.hpp"
+#include "sensor/iio/acquisition_state.hpp"
+#include "sensor/sound/stream.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -82,7 +82,7 @@ void scan_tests() {
         feature_layout.data->fields.back().byte_offset == 64, "feature scalar/flag/timestamp72 layout failed");
 }
 
-class FakeSoundIo : public SoundDeviceIo {
+class FakeSoundIo : public IioDeviceIo {
 public:
   DeviceMapping mapping{"/physical/serial0-0", "xyzs", "/physical/serial0-0/iio:device1",
                          "/physical/serial0-0/iio:device2", "/physical/serial0-0/iio:device3", {}};
@@ -276,7 +276,7 @@ SoundCaptureOutcome capture(FakeSoundIo &io, std::chrono::milliseconds timeout =
 void capture_tests() {
   FakeSoundIo io;
   auto result = capture(io);
-  check(result.batch && !result.error && !result.cleanup_required, "valid fake capture failed");
+  check(result.batch && !result.report.error && !result.report.cleanup_required, "valid fake capture failed");
   check(result.batch->samples.size() == 4096 && result.batch->samples.front() == -2048 &&
         result.batch->samples.back() == 2047 && result.batch->device_generation == "generation",
         "sound samples/generation were not preserved");
@@ -303,9 +303,9 @@ void capture_tests() {
   const auto second = capture(io);
   check(second.batch && io.trigger_count == 2 && io.releases == 2 && !io.owned && !io.opened,
         "second capture could not reuse the disabled baseline");
-  check(result.evidence.received_samples == 4096 && result.evidence.received_bytes == 65536 &&
-      result.evidence.trigger_succeeded && result.evidence.before_status->captures == 7 &&
-      result.evidence.after_status->captures == 8, "capture evidence incomplete");
+  check(result.report.succeeded() && result.report.before_state && result.report.after_state &&
+        result.report.before_state->state.route == "raw" && result.batch->quality.captures == 8 &&
+        !result.report.started_at.empty() && !result.report.finished_at.empty(), "shared operation report incomplete");
 
   FakeSoundIo wrapping;
   wrapping.captures = std::numeric_limits<std::uint32_t>::max();
@@ -315,7 +315,7 @@ void capture_tests() {
   FakeSoundIo late;
   late.complete_after_empty = true;
   result = capture(late);
-  check(result.batch && !result.error && result.evidence.received_samples == 4096 && late.trigger_count == 1,
+  check(result.batch && !result.report.error && result.batch->samples.size() == 4096 && late.trigger_count == 1,
         "completion arriving after an empty read discarded the final batch");
 
   for (unsigned scenario = 0; scenario < 8; ++scenario) {
@@ -329,12 +329,12 @@ void capture_tests() {
     if (scenario == 6) bad.trigger_eintr = true;
     if (scenario == 7) bad.cleanup_failure = true;
     const auto failed = capture(bad);
-    check(failed.error && !failed.batch && bad.trigger_count == 1 && !bad.opened,
+    check(failed.report.error && !failed.batch && bad.trigger_count == 1 && !bad.opened,
           "invalid/uncertain sound became a success or trigger repeated");
-    if (scenario == 6) check(failed.error->code == "EINTR", "ambiguous trigger errno lost");
-    if (scenario == 7) check(failed.cleanup_required && !failed.evidence.cleanup_errors.empty(),
+    if (scenario == 6) check(failed.report.error->code == "EINTR", "ambiguous trigger errno lost");
+    if (scenario == 7) check(failed.report.cleanup_required && !failed.report.cleanup_errors.empty(),
                               "cleanup failure not quarantined");
-    else check(!failed.cleanup_required, "normal validation failure unexpectedly prevented cleanup");
+    else check(!failed.report.cleanup_required, "normal validation failure unexpectedly prevented cleanup");
   }
   FakeSoundIo active;
   active.files[active.mapping.raw_path / "buffer/enable"] = "1";
@@ -350,13 +350,13 @@ void capture_tests() {
   FakeSoundIo active_sound;
   active_sound.files[active_sound.mapping.sound_path / "buffer/enable"] = "1";
   result = capture(active_sound);
-  check(result.error && result.error->code == "external_buffer_active" && active_sound.writes.empty(),
+  check(result.report.error && result.report.error->code == "external_buffer_active" && active_sound.writes.empty(),
         "external buffer was taken over");
 
   FakeSoundIo changed;
   changed.change_on_trigger = true;
   result = capture(changed);
-  check(result.error && result.cleanup_required && !result.batch,
+  check(result.report.error && result.report.cleanup_required && !result.batch,
         "replacement accepted or cleanup attempted to replacement");
   check(changed.files.at(changed.mapping.sound_path / "buffer/enable") == "1",
         "replacement was modified during cleanup");
@@ -364,19 +364,19 @@ void capture_tests() {
   FakeSoundIo slow;
   slow.delay_ms = 20;
   result = capture(slow, std::chrono::milliseconds{1});
-  check(result.error && result.error->code == "sound_capture_timeout" && slow.trigger_count == 1 &&
-        !slow.opened && !result.cleanup_required, "timeout retriggered or skipped join/cleanup");
+  check(result.report.error && result.report.error->code == "sound_capture_timeout" && slow.trigger_count == 1 &&
+        !slow.opened && !result.report.cleanup_required, "timeout retriggered or skipped join/cleanup");
 
   FakeSoundIo stopped;
   const std::atomic<bool> stop{true};
   result = capture_sound(stopped.mapping, "r", "g", "o", stop, &stopped);
-  check(result.error && result.error->code == "service_stopping" && stopped.writes.empty(),
+  check(result.report.error && result.report.error->code == "service_stopping" && stopped.writes.empty(),
         "stopped service triggered hardware");
 
   FakeSoundIo clock;
   clock.change_clock = true;
   result = capture(clock);
-  check(result.error && result.error->code == "capture_context_changed" && !result.batch,
+  check(result.report.error && result.report.error->code == "capture_context_changed" && !result.batch,
         "changed timestamp clock accepted");
 
   FakeSoundIo unknown_clock;
@@ -387,20 +387,20 @@ void capture_tests() {
   FakeSoundIo unconfirmed;
   unconfirmed.disable_unconfirmed = true;
   result = capture(unconfirmed);
-  check(result.error && result.cleanup_required && !result.batch, "unconfirmed buffer stop accepted");
+  check(result.report.error && result.report.cleanup_required && !result.batch, "unconfirmed buffer stop accepted");
   check(unconfirmed.files.at(unconfirmed.mapping.sound_path / "buffer/length") == "8192",
         "baseline changed while buffer stop unconfirmed");
 
   FakeSoundIo config;
   config.change_config = true;
   result = capture(config);
-  check(result.error && result.error->code == "capture_context_changed" && !result.batch &&
+  check(result.report.error && result.report.error->code == "capture_context_changed" && !result.batch &&
         config.files.at(config.mapping.feature_path / "sensor_acquisition_mode") == "feature" &&
-        !result.cleanup_required, "external mode change accepted or overwritten during cleanup");
+        !result.report.cleanup_required, "external mode change accepted or overwritten during cleanup");
   FakeSoundIo version;
   version.change_version = true;
   result = capture(version);
-  check(result.error && result.error->code == "capture_context_changed" && !result.batch,
+  check(result.report.error && result.report.error->code == "capture_context_changed" && !result.batch,
         "configuration version change accepted because mode text stayed the same");
 
   FakeSoundIo active_raw;
@@ -423,9 +423,9 @@ void capture_tests() {
     if (scenario == 4) blocked.files.erase(blocked.mapping.feature_path / "sensor_acquisition_status");
     if (scenario == 5) blocked.files[blocked.mapping.feature_path / "sensor_acquisition_status"] = "route=raw";
     result = capture(blocked);
-    check(result.error && !result.batch && blocked.writes.empty() && !result.cleanup_required &&
+    check(result.report.error && !result.batch && blocked.writes.empty() && !result.report.cleanup_required &&
           blocked.trigger_count == 0, "unsafe/unknown scheduler state still mutated device");
-    if (scenario < 3) check(result.error->code == "automatic_sound_active", "automatic sound conflict misclassified");
+    if (scenario < 3) check(result.report.error->code == "automatic_sound_active", "automatic sound conflict misclassified");
   }
   auto valid_state = FakeSoundIo::schedule();
   check(parse_acquisition_state(valid_state).data.has_value(), "valid scheduler state rejected");
@@ -460,14 +460,14 @@ void cleanup_tests() {
     if (scenario == 5) { io.trigger_eintr = true; io.cleanup_failure = true; }
     if (scenario == 6) { io.configure_exception = true; io.cleanup_failure = true; }
     const auto result = capture(io);
-    check(result.error && !result.batch && !io.opened && !io.owned && io.releases == 1 &&
+    check(result.report.error && !result.batch && !io.opened && !io.owned && io.releases == 1 &&
           !io.premature_cleanup && !io.trigger_inflight.load(),
           "exception path leaked resources or cleaned up an in-flight trigger");
-    check(result.cleanup_required == (scenario >= 4), "cleanup uncertainty was lost or fabricated");
+    check(result.report.cleanup_required == (scenario >= 4), "cleanup uncertainty was lost or fabricated");
     if (scenario == 2 || scenario == 5)
-      check(result.error->code == "EINTR", "cleanup failure replaced the original ambiguous write error");
+      check(result.report.error->code == "EINTR", "cleanup failure replaced the original ambiguous write error");
     if (scenario == 6)
-      check(result.error->code == "sound_capture_failed" && !result.evidence.cleanup_errors.empty(),
+      check(result.report.error->code == "operation_failed" && !result.report.cleanup_errors.empty(),
             "preparation exception lost its cleanup evidence");
   }
   FakeSoundIo stopping_io;
@@ -475,8 +475,8 @@ void cleanup_tests() {
   stopping_io.stop_on_trigger = &stopping;
   stopping_io.delay_ms = 20;
   const auto result = capture_sound(stopping_io.mapping, "r", "g", "o", stopping, &stopping_io);
-  check(result.error && result.error->code == "service_stopping" && stopping_io.trigger_count == 1 &&
-        !stopping_io.premature_cleanup && !stopping_io.owned && !stopping_io.opened && !result.cleanup_required,
+  check(result.report.error && result.report.error->code == "service_stopping" && stopping_io.trigger_count == 1 &&
+        !stopping_io.premature_cleanup && !stopping_io.owned && !stopping_io.opened && !result.report.cleanup_required,
         "stop during trigger skipped drain/join/baseline cleanup");
 }
 
@@ -504,7 +504,6 @@ void stream_interface_test() {
       {"in_timestamp", 3, "le:s64/64>>0"}});
   check(layout.data.has_value(), "stream fixture layout invalid");
   MemoryStream stream;
-  SoundCaptureEvidence evidence;
   const std::atomic<bool> stopped{false};
   unsigned triggers = 0;
   const auto result = consume_sound_stream(stream, {*layout.data, stopped,
@@ -519,10 +518,10 @@ void stream_interface_test() {
           put(stream.bytes, index * 16 + 8, 1000 + index, 8);
         }
         return std::nullopt;
-      }}, evidence);
+      }});
   check(result && result.data->values.size() == 4096 && result.data->values.front() == 42 &&
         result.data->first_timestamp_ns == 1000 && result.data->last_timestamp_ns == 5095 &&
-        triggers == 1 && evidence.trigger_succeeded, "isolated stream consumer lost samples or retriggered");
+        triggers == 1, "isolated stream consumer lost samples or retriggered");
 }
 
 void native_guard_test() {
@@ -548,8 +547,7 @@ void native_guard_test() {
         "trigger trap fixture creation failed");
   const std::atomic<bool> stopped{false};
   const auto result = capture_sound(mapping, "r", "g", "op", stopped);
-  check(result.error && result.error->code == "invalid_iio_device" && !result.evidence.trigger_attempted &&
-        result.evidence.scan_layout.empty(), "production accepted ordinary sysfs fixture as real character device");
+  check(result.report.error && result.report.error->code == "invalid_iio_device" && !result.report.before_state && !result.report.after_state, "production accepted ordinary sysfs fixture as real character device");
   std::string mode;
   std::ifstream(mapping.feature_path / "sensor_acquisition_mode") >> mode;
   check(mode == "alternating", "character-device preflight failure modified sysfs fixture");

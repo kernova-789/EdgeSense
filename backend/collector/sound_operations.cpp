@@ -56,9 +56,9 @@ void SoundOperations::stop() {
       for (const auto &id : device.pending_operation_ids) {
         auto &operation = device.operations_by_id.at(id);
         operation.state = "failed";
-        operation.error = Error{"service_stopping", "服务停止，尚未执行声音触发"};
-        operation.message = operation.error->message;
-        operation.finished_at = utc_now();
+        operation.report.error = Error{"service_stopping", "服务停止，尚未执行声音触发"};
+        operation.message = operation.report.error->message;
+        finish_operation(operation.report);
       }
       device.pending_operation_ids.clear();
     }
@@ -112,9 +112,9 @@ OperationReply SoundOperations::submit(std::size_t sensor_index, const SoundOper
   SoundOperation operation;
   operation.id = "sound-" + run_id_ + "-" + std::to_string(++next_operation_number_);
   operation.sensor_id = sensors_.at(sensor_index).id;
-  operation.attribute_key = request.attribute_key;
-  operation.requested_value = request.requested_value;
   operation.state = "queued";
+  operation.report.route = DeviceRole::sound;
+  operation.report.kind = OperationKind::batch_capture;
   operation.message = "声音采集已排队";
   operation.submitted_at = utc_now();
   operation.request = request;
@@ -174,9 +174,9 @@ void SoundOperations::run_device_queue(std::size_t sensor_index) {
       if (device.cleanup_required) {
         auto &blocked = device.operations_by_id.at(operation.id);
         blocked.state = "failed";
-        blocked.error = Error{"cleanup_required", "前一任务的声音 Buffer 清理未确认，未执行本次触发"};
-        blocked.message = blocked.error->message;
-        blocked.finished_at = utc_now();
+        blocked.report.error = Error{"cleanup_required", "前一任务的声音 Buffer 清理未确认，未执行本次触发"};
+        blocked.message = blocked.report.error->message;
+        finish_operation(blocked.report);
         continue;
       }
       device.has_running_operation = true;
@@ -186,28 +186,34 @@ void SoundOperations::run_device_queue(std::size_t sensor_index) {
       device.operations_by_id.at(operation.id).message = "声音采集中，正在并行接收 IIO 数据";
     }
     SoundCaptureOutcome outcome;
+    const auto started_at = utc_now();
+    bool executing = false;
     try {
-      if (validator_) outcome.error = validator_(sensor_index, operation.request);
-      if (!outcome.error) outcome = executor_(sensor_index, operation.request, operation.id, stop_requested_);
+      if (validator_) outcome.report.error = validator_(sensor_index, operation.request);
+      if (!outcome.report.error) { executing = true; outcome = executor_(sensor_index, operation.request, operation.id, stop_requested_); }
     } catch (const std::exception &error) {
-      outcome.error = Error{"operation_failed", error.what()};
-      outcome.cleanup_required = true;
+      outcome.report.error = Error{"operation_failed", error.what()};
+      outcome.report.cleanup_required = executing;
     } catch (...) {
-      outcome.error = Error{"operation_failed", "声音执行器异常，设备状态需要确认"};
-      outcome.cleanup_required = true;
+      outcome.report.error = Error{"operation_failed", "声音执行器异常，设备状态需要确认"};
+      outcome.report.cleanup_required = executing;
     }
+    outcome.report.route = DeviceRole::sound;
+    outcome.report.kind = OperationKind::batch_capture;
+    if (outcome.report.started_at.empty()) outcome.report.started_at = started_at;
+    if (!outcome.report.error && !outcome.batch)
+      outcome.report.error = Error{"incomplete_sound_batch", "执行器未返回经过确认的完整批次"};
+    finish_operation(outcome.report);
     std::lock_guard<std::mutex> lock(mutex_);
     auto &device = device_queues_.at(sensor_index);
     auto &stored = device.operations_by_id.at(operation.id);
-    stored.state = !outcome.error && outcome.batch ? "succeeded" : "failed";
-    stored.error = outcome.error;
-    if (stored.state == "failed" && !stored.error)
-      stored.error = Error{"incomplete_sound_batch", "执行器未返回经过确认的完整声音批次"};
-    stored.message = stored.error ? stored.error->message : "声音采集、完整性校验和Buffer 清理均已完成";
-    stored.evidence = std::move(outcome.evidence);
-    if (outcome.batch) stored.batch_id = outcome.batch->id;
-    stored.finished_at = utc_now();
-    device.cleanup_required = device.cleanup_required || outcome.cleanup_required;
+    stored.state = outcome.report.succeeded() && outcome.batch ? "succeeded" : "failed";
+    stored.report = std::move(outcome.report);
+    if (stored.state == "failed" && !stored.report.error)
+      stored.report.error = Error{"incomplete_sound_batch", "执行器未返回经过确认的完整声音批次"};
+    stored.message = stored.report.error ? stored.report.error->message : "声音采集、完整性校验和Buffer 清理均已完成";
+    if (stored.state == "succeeded" && outcome.batch) stored.batch_id = outcome.batch->id;
+    device.cleanup_required = device.cleanup_required || stored.report.cleanup_required;
     device.has_running_operation = false;
   }
 }
