@@ -130,25 +130,25 @@ void recovery_blocks_waiting_and_new_work() {
     ++calls;
     while (!release && !stopping) std::this_thread::sleep_for(1ms);
     SoundCaptureOutcome outcome;
-    outcome.error = Error{"restore_failed", "restore failed"};
-    outcome.recovery_required = true;
+    outcome.error = Error{"cleanup_failed", "cleanup failed"};
+    outcome.cleanup_required = true;
     return outcome;
   }, {});
   operations.start();
-  const auto first = operations.submit(0, request("restore-fails"));
-  until([&] { return calls == 1; }, "restore task did not start");
+  const auto first = operations.submit(0, request("cleanup-fails"));
+  until([&] { return calls == 1; }, "cleanup task did not start");
   const auto waiting = operations.submit(0, request("already-waiting"));
-  check(waiting.operation.has_value(), "recovery test waiting task rejected too early");
+  check(waiting.operation.has_value(), "cleanup test waiting task rejected too early");
   release = true;
-  check(terminal(operations, 0, first.operation->id).state == "failed", "restore failure reported success");
+  check(terminal(operations, 0, first.operation->id).state == "failed", "cleanup failure reported success");
   const auto blocked = terminal(operations, 0, waiting.operation->id);
-  check(blocked.state == "failed" && blocked.error && blocked.error->code == "recovery_required",
-        "queued task ran after unresolved restoration");
-  check(calls == 1, "recovery-required queue invoked executor again");
-  check(operations.recovery_required(0), "recovery-required state lost");
+  check(blocked.state == "failed" && blocked.error && blocked.error->code == "cleanup_required",
+        "queued task ran after unconfirmed cleanup");
+  check(calls == 1, "cleanup-required queue invoked executor again");
+  check(operations.cleanup_required(0), "cleanup-required state lost");
   const auto rejected = operations.submit(0, request("new-work"));
-  check(rejected.http_status == 409 && rejected.error->code == "recovery_required",
-        "new work accepted before recovery");
+  check(rejected.http_status == 409 && rejected.error->code == "cleanup_required",
+        "new work accepted before cleanup");
 }
 
 void exceptions_and_stopping() {
@@ -160,7 +160,7 @@ void exceptions_and_stopping() {
   const auto failed = terminal(throwing, 0, bad.operation->id);
   check(failed.state == "failed" && failed.error && failed.error->code == "operation_failed",
         "execution exception escaped worker");
-  check(throwing.recovery_required(0), "execution exception did not require recovery");
+  check(throwing.cleanup_required(0), "execution exception did not require cleanup");
 
   std::atomic<int> calls{0};
   SoundOperations stopping(sensors(), [&](auto, const auto &, const auto &,

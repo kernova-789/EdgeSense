@@ -134,6 +134,8 @@ XYZS 的 `soundStatus` 来自 `sound/sound_capture_status` 的八个字段。格
 
 本机配置 `enableSoundCapture:true` 后，`serviceCapabilities.readOnly=false`、`soundCapture=true`；`configuration`、`iioWrite`、`rawCapture`、`firmwareUpdate` 等仍为 `false`。实例是否能够受理还需查看 `deviceCapabilities.soundCapture.available/reason`。型号支持、服务实现和当前实例状态相互独立。
 
+新版驱动适配后，手动任务只管理声音 Buffer，不切换采集模式、不等待振动空闲，已有 feature/raw Buffer 可以保持启用。声音 Buffer 已被其他消费者启用仍拒绝接管。调度状态缺失/无效时拒绝声音动作；`sound` 自动模式或交替模式启用声音路线时返回 409、`automatic_sound_active`，由设备配置方预先停用自动声音，服务不修改模式或路线开关。交替配置尚未生效返回 `driver_configuration_pending`。这是当前单批流归属约束，没有新增自动声音消费或模式设置 API。
+
 POST `/api/v1/sensors/:id/iio/operations` 仅接受声音入口：
 
 ```json

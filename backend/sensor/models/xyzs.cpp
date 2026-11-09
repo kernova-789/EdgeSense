@@ -1,5 +1,6 @@
 #include "sensor/models/channels.hpp"
 #include "sensor/models/attributes.hpp"
+#include "domain/sound_contract.hpp"
 
 namespace edgesense {
 
@@ -27,6 +28,9 @@ std::vector<Channel> xyzs_channels() {
 std::vector<AttributeSpec> xyzs_attributes() {
   std::vector<AttributeSpec> attribute_list;
   append_common_attribute_specs(attribute_list, xyzs_channels());
+  for (const auto *attribute_path : {"sensor_alternating_sound_en", "sensor_sound_duration_ms"})
+    attribute_list.push_back({"feature", attribute_path, AttributeAccess::read_write,
+                              false, AttributeReadPolicy::periodic});
   for (const auto *attribute_path : {"sensor_parameter_switch", "sensor_firmware_version"})
     attribute_list.push_back({"feature", attribute_path, AttributeAccess::read_only,
                               false, AttributeReadPolicy::slow});
@@ -45,8 +49,7 @@ std::vector<AttributeSpec> xyzs_attributes() {
                             false, AttributeReadPolicy::session});
   attribute_list.push_back({"sound", "sound_capture_status", AttributeAccess::read_only,
                             false, AttributeReadPolicy::periodic});
-  for (const auto *channel_base : {"in_count0_sound", "in_count1_packet_sequence",
-                                   "in_count2_sample_index", "in_timestamp"})
+  for (const auto *channel_base : SoundHardwareContract::channels)
     append_scan_attribute_specs(attribute_list, "sound", channel_base);
   return attribute_list;
 }

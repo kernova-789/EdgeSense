@@ -14,7 +14,7 @@ ctest --test-dir backend/build --output-on-failure
 
 声音任务测试使用显式注入的设备 I/O 或执行器，与生产设备入口分开：
 
-- `sound/capture.cpp` / `backend_sound_capture`：扫描布局、端序/符号/移位、短读、完整声音批次、坏序号/质量/时间戳、超时/停止、设备更换和恢复失败等。
+- `sound/capture.cpp` / `backend_sound_capture`：扫描布局、端序/符号/移位、短读、完整声音批次、坏序号/质量/时间戳、超时/停止、设备更换和停流失败；新版驱动调度状态、振动忙时提交、其他 Buffer 共存、自动声音冲突和配置版本变化。验证固定基准配置保留、连续两次独立单批任务、配置/启用/消费/清理异常下的 RAII 收尾，以及只依赖 IioStream 的独立消费者。
 - `sound/operations.cpp` / `backend_sound_operations`：每设备串行与设备间独立、有限排队、请求幂等、旧代次、异常、恢复保护、停止 join，以及任务记录预算不淘汰原请求。
 - `api/sound_operations.py` / `backend_sound_http`：声音白名单、修订与代次、跨设备查询隔离、CORS、异步任务、重复请求、完整批次 JSON 和声音健康路线。`api/sound_server.cpp` 仅链接成测试服务注入合成批次；生产服务没有此执行器或普通文件仿真开关，另有用例确认它拒绝虚假的 IIO 字符设备。
 
@@ -28,3 +28,5 @@ ctest --test-dir backend/build --output-on-failure
 
 阶段 1 的当前执行结果、前端检查和未执行的板端项目见 [交付记录](../../docs/BACKEND_STAGE1_REPORT.md)。
 声音触发与收流本轮记录见 [声音开发记录](../../docs/BACKEND_SOUND_REPORT.md)。
+新版驱动适配范围与验证见 [2026-11-06 适配记录](sound/DRIVER_COMPATIBILITY_2026-11-06.md)。
+后续移除快照回滚、拆分阶段及 RAII 收尾的验证见 [声音会话重构记录](sound/SOUND_CAPTURE_REFACTOR_2026-11-06.md)。

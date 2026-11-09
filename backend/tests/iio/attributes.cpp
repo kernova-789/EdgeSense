@@ -1,5 +1,6 @@
 #include "api/serialization.hpp"
 #include "sensor/attributes.hpp"
+#include "sensor/acquisition_state.hpp"
 #include "sensor/sensor.hpp"
 
 #include <algorithm>
@@ -66,6 +67,9 @@ void feature_input(const fs::path &feature, const std::string &model = "xyzs") {
   write(feature / "sensor_online", "1");
   write(feature / "sensor_sample_age_ms", "0");
   write(feature / "sensor_acquisition_mode", "feature");
+  write(feature / "sensor_acquisition_status",
+      "connection=ready route=raw busy=1 manual_active=1 manual_pending=0 idle_reason=none "
+      "requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0");
   write(feature / "in_temp_raw", "2500");
   write(feature / "in_temp_scale", "10");
 }
@@ -117,6 +121,14 @@ void verify_profiles() {
         "XYZS sound trigger not explicitly write-only");
   check(find_spec(xyzs, "sound", "sound_capture_status") != nullptr,
         "XYZS sound status missing");
+  for (const auto *model : {"xyz", "xyzs"}) {
+    const auto *status = find_spec(attributes_for_model(model), "feature", "sensor_acquisition_status");
+    check(status && status->read_policy == AttributeReadPolicy::periodic,
+          "scheduler status not refreshed each observation");
+  }
+  check(find_spec(xyz, "feature", "sensor_alternating_sound_en") == nullptr &&
+        find_spec(xyzs, "feature", "sensor_alternating_sound_en") != nullptr,
+        "automatic sound selection mixed between model profiles");
   check(find_spec(xyzs, "feature", "in_count6_startup_flags_scale") == nullptr,
         "startup flags incorrectly requires scale");
 }
@@ -131,6 +143,8 @@ void verify_sound_and_unsupported() {
   const std::string valid_status =
       "active=0 packets=64 sequence_gaps=0 crc_errors=0 ignored_bytes=0 buffer_drops=0 captures=7 error=0";
   write(sound / "sound_capture_status", valid_status);
+  write(sound / "buffer/enable", "0");
+  write(feature / "buffer/enable", "1");
   check(::mkfifo((feature / "sensor_sound_capture").c_str(), 0600) == 0, "trigger FIFO failed");
   check(::mkfifo((feature / "sensor_firmware_update").c_str(), 0600) == 0, "firmware FIFO failed");
   check(::mkfifo((feature / "unregistered_attribute").c_str(), 0600) == 0, "unknown FIFO failed");
@@ -153,6 +167,20 @@ void verify_sound_and_unsupported() {
   check(document.at("mapping").at("soundDevice") == sound.string(), "sound mapping not exposed");
   check(!document.at("deviceCapabilities").at("soundCapture").at("available").get<bool>(),
         "read-only stage claims executable sound capture");
+  config.enable_sound_capture = true;
+  check(!sound_capture_precondition(observation) &&
+        telemetry_json(config, 0, observation).at("deviceCapabilities").at("soundCapture").at("available").get<bool>(),
+        "feature consumer blocked manual sound or capability disagreed with admission");
+  auto automatic = observation;
+  automatic.attributes.at("feature/sensor_acquisition_status").text =
+      "connection=ready route=none busy=0 manual_active=0 manual_pending=0 idle_reason=buffer_disabled "
+      "requested_mode=sound applied_mode=sound config_version=2 applied_config_version=2 config_pending=0";
+  check(sound_capture_precondition(automatic)->code == "automatic_sound_active" &&
+        telemetry_json(config, 0, automatic).at("deviceCapabilities").at("soundCapture").at("reason") == "automatic_sound_active",
+        "idle automatic sound was not rejected consistently");
+  automatic.attributes.erase("feature/sensor_acquisition_status");
+  check(sound_capture_precondition(automatic)->code == "acquisition_status_unavailable",
+        "legacy driver silently fell back to mode switching");
   for (const auto *path : {"feature/sensor_sound_capture", "feature/sensor_firmware_update",
                            "feature/unregistered_attribute"})
     check(observation.attributes.count(path) == 0, "write-only or unregistered attribute was read");
@@ -192,6 +220,19 @@ void verify_sound_and_unsupported() {
   check(observation.sound_status && observation.sound_status->packets == 0 &&
             observation.sound_status->captures == 0,
         "valid pre-capture status confused with missing sound data");
+  const auto scheduler_text = *observation.attributes.at("feature/sensor_acquisition_status").text;
+  write(feature / "sensor_acquisition_status", "connection=ready route=raw");
+  observation = observe_sensor(config.iio_root, sensor, 15000);
+  check(!observation.error && observation.measurements.at("temp").quantity &&
+        observation.attributes.at("feature/sensor_acquisition_status").error->code == "invalid_acquisition_status" &&
+        sound_capture_precondition(observation)->code == "invalid_acquisition_status",
+        "invalid scheduler state poisoned feature values or lost the admission error");
+  fs::remove(feature / "sensor_acquisition_status");
+  observation = observe_sensor(config.iio_root, sensor, 15000);
+  check(!observation.error && observation.measurements.at("temp").quantity &&
+        sound_capture_precondition(observation)->code == "acquisition_status_unavailable",
+        "legacy read-only observation broke or manual sound silently fell back");
+  write(feature / "sensor_acquisition_status", scheduler_text);
   fs::remove(sound / "sound_capture_status");
   observation = observe_sensor(config.iio_root, sensor, 15000);
   check(!observation.sound_status && !observation.error &&

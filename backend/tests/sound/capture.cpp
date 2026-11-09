@@ -1,10 +1,13 @@
 #include "sensor/iio_scan.hpp"
 #include "sensor/sound_capture.hpp"
+#include "sensor/acquisition_state.hpp"
+#include "sensor/sound_stream.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -85,7 +88,9 @@ public:
                          "/physical/serial0-0/iio:device2", "/physical/serial0-0/iio:device3", {}};
   std::map<fs::path, std::string> files;
   std::vector<std::pair<fs::path, std::string>> writes;
+  std::map<fs::path, unsigned> reads;
   std::mutex mutex;
+  std::condition_variable condition;
   std::vector<std::uint8_t> bytes;
   std::size_t position = 0;
   unsigned trigger_count = 0;
@@ -98,11 +103,26 @@ public:
   bool trigger_eintr = false;
   bool changed = false;
   bool change_on_trigger = false;
-  bool restore_failure = false;
+  bool cleanup_failure = false;
   bool disable_unconfirmed = false;
-  bool mode_unconfirmed = false;
+  bool change_config = false;
+  bool change_version = false;
+  bool apply_pending_config = false;
+  bool complete_after_empty = false;
+  bool writer_waiting = false;
+  bool release_trigger = false;
   bool change_clock = false;
   bool opened = false;
+  bool owned = false;
+  bool premature_cleanup = false;
+  bool acquire_failure = false;
+  bool configure_exception = false;
+  bool stream_exception = false;
+  bool cleanup_exception = false;
+  bool enable_eintr = false;
+  std::atomic<bool> *stop_on_trigger = nullptr;
+  std::atomic<bool> trigger_inflight{false};
+  unsigned releases = 0;
   unsigned delay_ms = 0;
   std::uint32_t captures = 7;
 
@@ -112,6 +132,8 @@ public:
     files[mapping.feature_path / "sensor_online"] = "1";
     files[mapping.raw_path / "raw_active"] = "0";
     files[mapping.feature_path / "sensor_acquisition_mode"] = "alternating";
+    files[mapping.feature_path / "sensor_acquisition_status"] = schedule();
+    files[mapping.feature_path / "sensor_alternating_sound_en"] = "0";
     files[mapping.sound_path / "buffer/length"] = "64";
     files[mapping.sound_path / "buffer/watermark"] = "8";
     files[mapping.sound_path / "sampling_frequency"] = "16000";
@@ -129,20 +151,39 @@ public:
   std::vector<std::string> names() const {
     return {"in_count0_sound", "in_count1_packet_sequence", "in_count2_sample_index", "in_timestamp"};
   }
+  static std::string schedule(const std::string &requested = "alternating",
+      const std::string &applied = "alternating", bool pending = false,
+      const std::string &version = "8") {
+    return "connection=ready route=raw busy=1 manual_active=1 manual_pending=0 idle_reason=none "
+      "requested_mode=" + requested + " applied_mode=" + applied +
+      " config_version=" + version + " applied_config_version=" + (pending ? "6" : version) +
+      " config_pending=" + (pending ? "1" : "0");
+  }
   std::string status(unsigned packets) const {
     return "active=0 packets=" + std::to_string(packets) + " sequence_gaps=" + (bad_quality ? "1" : "0") +
       " crc_errors=0 ignored_bytes=0 buffer_drops=0 captures=" + std::to_string(captures) + " error=0";
   }
   Result<std::string> read_text(const fs::path &path) override {
     std::lock_guard<std::mutex> lock(mutex);
+    ++reads[path];
+    if (configure_exception && path == mapping.sound_path / "scan_elements/in_count0_sound_type")
+      throw std::runtime_error("injected configuration read exception");
+    if (cleanup_exception && trigger_count && path == mapping.sound_path / "buffer/enable" && files.at(path) == "0")
+      throw std::runtime_error("injected cleanup read exception");
     const auto found = files.find(path);
     if (found == files.end()) return {std::nullopt, Error{"ENOENT", "missing test attribute", ENOENT}};
     return {found->second, std::nullopt};
   }
   std::optional<Error> write_text(const fs::path &path, const std::string &value) override {
     if (path == mapping.feature_path / "sensor_sound_capture") {
+      trigger_inflight.store(true);
+      if (stop_on_trigger) stop_on_trigger->store(true);
       std::this_thread::sleep_for(std::chrono::milliseconds{delay_ms});
-      std::lock_guard<std::mutex> lock(mutex);
+      std::unique_lock<std::mutex> lock(mutex);
+      if (complete_after_empty) {
+        writer_waiting = true;
+        condition.wait(lock, [&] { return release_trigger; });
+      }
       ++trigger_count;
       writes.emplace_back(path, value);
       ++captures;
@@ -156,18 +197,33 @@ public:
       }
       changed = change_on_trigger;
       if (change_clock) files[mapping.sound_path / "current_timestamp_clock"] = "monotonic";
+      if (change_config) {
+        files[mapping.feature_path / "sensor_acquisition_status"] = schedule("feature", "feature", false, "9");
+        files[mapping.feature_path / "sensor_acquisition_mode"] = "feature";
+      }
+      if (change_version) files[mapping.feature_path / "sensor_acquisition_status"] =
+          schedule("alternating", "alternating", false, "9");
+      if (apply_pending_config) files[mapping.feature_path / "sensor_acquisition_status"] =
+          schedule("feature", "feature");
+      condition.notify_all();
+      trigger_inflight.store(false);
       if (trigger_eintr) return Error{"EINTR", "injected ambiguous trigger", EINTR};
       return std::nullopt;
     }
     std::lock_guard<std::mutex> lock(mutex);
     writes.emplace_back(path, value);
+    if (path == mapping.sound_path / "buffer/enable" && value == "0" && trigger_inflight.load())
+      premature_cleanup = true;
     if (disable_unconfirmed && trigger_count && path == mapping.sound_path / "buffer/enable" && value == "0")
       return std::nullopt;
-    if (mode_unconfirmed && path == mapping.feature_path / "sensor_acquisition_mode" && value == "feature")
-      return std::nullopt;
-    if (restore_failure && trigger_count && path == mapping.sound_path / "buffer/length" && value == "64")
-      return Error{"restore_failed", "injected restore failure"};
+    if (cleanup_failure && path == mapping.sound_path / "buffer/enable" && value == "0")
+      return Error{"cleanup_failed", "injected cleanup failure"};
     files[path] = value;
+    if (path == mapping.sound_path / "buffer/enable" && value == "1") {
+      bytes.clear();
+      position = 0;
+      if (enable_eintr) return Error{"EINTR", "injected ambiguous buffer enable", EINTR};
+    }
     return std::nullopt;
   }
   Result<std::vector<std::string>> scan_channels(const fs::path &) override { return {names(), std::nullopt}; }
@@ -175,10 +231,26 @@ public:
     std::lock_guard<std::mutex> lock(mutex);
     return {changed ? "new-generation" : "test-generation", std::nullopt};
   }
-  std::optional<Error> acquire(const DeviceMapping &) override { return std::nullopt; }
+  std::optional<Error> acquire(const DeviceMapping &) override {
+    owned = true;
+    if (acquire_failure) return Error{"device_busy", "injected partial acquire failure"};
+    return std::nullopt;
+  }
+  void release() noexcept override { ++releases; owned = false; }
   std::optional<Error> open_stream(const fs::path &) override { opened = true; return std::nullopt; }
   Result<std::vector<std::uint8_t>> read_stream(std::size_t maximum) override {
-    std::lock_guard<std::mutex> lock(mutex);
+    std::unique_lock<std::mutex> lock(mutex);
+    if (stream_exception && reads_of_stream_++ > 0)
+      throw std::runtime_error("injected stream exception");
+    if (complete_after_empty && writer_waiting && !release_trigger) {
+      // 固定“已得到空读，生产者才发布数据”的顺序，再让完成标志可见。
+      release_trigger = true;
+      condition.notify_all();
+      condition.wait(lock, [&] { return trigger_count == 1; });
+      lock.unlock();
+      std::this_thread::sleep_for(std::chrono::milliseconds{2});
+      return {std::vector<std::uint8_t>{}, std::nullopt};
+    }
     const auto size = std::min({bytes.size() - position, chunk, maximum});
     std::vector<std::uint8_t> result(bytes.begin() + position, bytes.begin() + position + size);
     position += size;
@@ -188,7 +260,12 @@ public:
     std::this_thread::sleep_for(std::chrono::microseconds{100});
     return std::nullopt; // Deliberately no readiness signal; timeout-drain must still consume.
   }
-  void close_stream() noexcept override { opened = false; }
+  void close_stream() noexcept override {
+    if (trigger_inflight.load()) premature_cleanup = true;
+    opened = false;
+  }
+private:
+  unsigned reads_of_stream_ = 0;
 };
 
 SoundCaptureOutcome capture(FakeSoundIo &io, std::chrono::milliseconds timeout = std::chrono::seconds{5}) {
@@ -198,15 +275,34 @@ SoundCaptureOutcome capture(FakeSoundIo &io, std::chrono::milliseconds timeout =
 
 void capture_tests() {
   FakeSoundIo io;
-  auto saved = io.files;
   auto result = capture(io);
-  check(result.batch && !result.error && !result.recovery_required, "valid fake capture failed");
+  check(result.batch && !result.error && !result.cleanup_required, "valid fake capture failed");
   check(result.batch->samples.size() == 4096 && result.batch->samples.front() == -2048 &&
         result.batch->samples.back() == 2047 && result.batch->device_generation == "generation",
         "sound samples/generation were not preserved");
   check(io.trigger_count == 1 && !io.opened, "trigger repeat or leaked stream");
-  saved[io.mapping.sound_path / "sound_capture_status"] = io.files.at(io.mapping.sound_path / "sound_capture_status");
-  check(saved == io.files, "successful capture did not restore exact configuration");
+  for (const auto &write : io.writes)
+    check(write.first.parent_path() == io.mapping.sound_path / "buffer" ||
+          write.first.parent_path() == io.mapping.sound_path / "scan_elements" ||
+          write.first == io.mapping.feature_path / "sensor_sound_capture",
+          "sound task wrote a scheduler or another route setting");
+  for (const auto &write : io.writes)
+    check(write.second == "1" || write.first == io.mapping.sound_path / "buffer/enable" ||
+          (write.first == io.mapping.sound_path / "buffer/length" && write.second == "8192"),
+          "session wrote an obsolete setting during rollback");
+  check(io.files.at(io.mapping.sound_path / "buffer/enable") == "0" &&
+        io.files.at(io.mapping.sound_path / "buffer/length") == "8192" &&
+        io.files.at(io.mapping.sound_path / "buffer/watermark") == "1",
+        "session did not leave the disabled sound baseline");
+  for (const auto &name : io.names())
+    check(io.files.at(io.mapping.sound_path / "scan_elements" / (name + "_en")) == "1",
+          "sound scan settings were rolled back");
+  check(io.reads.at(io.mapping.sound_path / "buffer/length") == 1 &&
+        io.reads.at(io.mapping.sound_path / "buffer/watermark") == 1 && io.releases == 1 && !io.owned,
+        "obsolete setting snapshots or leaked device ownership");
+  const auto second = capture(io);
+  check(second.batch && io.trigger_count == 2 && io.releases == 2 && !io.owned && !io.opened,
+        "second capture could not reuse the disabled baseline");
   check(result.evidence.received_samples == 4096 && result.evidence.received_bytes == 65536 &&
       result.evidence.trigger_succeeded && result.evidence.before_status->captures == 7 &&
       result.evidence.after_status->captures == 8, "capture evidence incomplete");
@@ -215,6 +311,12 @@ void capture_tests() {
   wrapping.captures = std::numeric_limits<std::uint32_t>::max();
   wrapping.files[wrapping.mapping.sound_path / "sound_capture_status"] = wrapping.status(0);
   check(capture(wrapping).batch != nullptr, "capture counter wrap rejected");
+
+  FakeSoundIo late;
+  late.complete_after_empty = true;
+  result = capture(late);
+  check(result.batch && !result.error && result.evidence.received_samples == 4096 && late.trigger_count == 1,
+        "completion arriving after an empty read discarded the final batch");
 
   for (unsigned scenario = 0; scenario < 8; ++scenario) {
     FakeSoundIo bad;
@@ -225,34 +327,45 @@ void capture_tests() {
     if (scenario == 4) bad.bad_timestamp = true;
     if (scenario == 5) bad.bad_quality = true;
     if (scenario == 6) bad.trigger_eintr = true;
-    if (scenario == 7) bad.restore_failure = true;
+    if (scenario == 7) bad.cleanup_failure = true;
     const auto failed = capture(bad);
     check(failed.error && !failed.batch && bad.trigger_count == 1 && !bad.opened,
           "invalid/uncertain sound became a success or trigger repeated");
     if (scenario == 6) check(failed.error->code == "EINTR", "ambiguous trigger errno lost");
-    if (scenario == 7) check(failed.recovery_required && !failed.evidence.restore_errors.empty(),
-                              "restore failure not quarantined");
-    else check(!failed.recovery_required, "normal validation failure unexpectedly prevented restore");
+    if (scenario == 7) check(failed.cleanup_required && !failed.evidence.cleanup_errors.empty(),
+                              "cleanup failure not quarantined");
+    else check(!failed.cleanup_required, "normal validation failure unexpectedly prevented cleanup");
   }
   FakeSoundIo active;
   active.files[active.mapping.raw_path / "buffer/enable"] = "1";
+  active.files[active.mapping.feature_path / "buffer/enable"] = "1";
+  // 直接采集不依赖其他路线的启用状态或 raw_active 读回。
+  active.files.erase(active.mapping.raw_path / "raw_active");
   result = capture(active);
-  check(result.error && result.error->code == "external_buffer_active" && active.writes.empty(),
+  check(result.batch && active.trigger_count == 1 &&
+        active.files.at(active.mapping.raw_path / "buffer/enable") == "1" &&
+        active.files.at(active.mapping.feature_path / "buffer/enable") == "1",
+        "independent feature/raw consumers blocked or modified");
+
+  FakeSoundIo active_sound;
+  active_sound.files[active_sound.mapping.sound_path / "buffer/enable"] = "1";
+  result = capture(active_sound);
+  check(result.error && result.error->code == "external_buffer_active" && active_sound.writes.empty(),
         "external buffer was taken over");
 
   FakeSoundIo changed;
   changed.change_on_trigger = true;
   result = capture(changed);
-  check(result.error && result.recovery_required && !result.batch,
-        "replacement accepted or restore attempted to replacement");
+  check(result.error && result.cleanup_required && !result.batch,
+        "replacement accepted or cleanup attempted to replacement");
   check(changed.files.at(changed.mapping.sound_path / "buffer/enable") == "1",
-        "replacement was modified during restoration");
+        "replacement was modified during cleanup");
 
   FakeSoundIo slow;
   slow.delay_ms = 20;
   result = capture(slow, std::chrono::milliseconds{1});
   check(result.error && result.error->code == "sound_capture_timeout" && slow.trigger_count == 1 &&
-        !slow.opened && !result.recovery_required, "timeout retriggered or skipped join/restore");
+        !slow.opened && !result.cleanup_required, "timeout retriggered or skipped join/cleanup");
 
   FakeSoundIo stopped;
   const std::atomic<bool> stop{true};
@@ -274,20 +387,142 @@ void capture_tests() {
   FakeSoundIo unconfirmed;
   unconfirmed.disable_unconfirmed = true;
   result = capture(unconfirmed);
-  check(result.error && result.recovery_required && !result.batch, "unconfirmed buffer stop accepted");
+  check(result.error && result.cleanup_required && !result.batch, "unconfirmed buffer stop accepted");
   check(unconfirmed.files.at(unconfirmed.mapping.sound_path / "buffer/length") == "8192",
-        "layout/length restoration proceeded while buffer stop unconfirmed");
+        "baseline changed while buffer stop unconfirmed");
 
-  FakeSoundIo mode;
-  mode.mode_unconfirmed = true;
-  result = capture(mode);
-  check(result.error && mode.trigger_count == 0, "unconfirmed mode still triggered sound");
+  FakeSoundIo config;
+  config.change_config = true;
+  result = capture(config);
+  check(result.error && result.error->code == "capture_context_changed" && !result.batch &&
+        config.files.at(config.mapping.feature_path / "sensor_acquisition_mode") == "feature" &&
+        !result.cleanup_required, "external mode change accepted or overwritten during cleanup");
+  FakeSoundIo version;
+  version.change_version = true;
+  result = capture(version);
+  check(result.error && result.error->code == "capture_context_changed" && !result.batch,
+        "configuration version change accepted because mode text stayed the same");
 
   FakeSoundIo active_raw;
   active_raw.files[active_raw.mapping.raw_path / "raw_active"] = "1";
-  result = capture(active_raw, std::chrono::milliseconds{1});
-  check(result.error && result.error->code == "device_not_ready" && active_raw.trigger_count == 0,
-        "active raw route was ignored or trigger retried");
+  active_raw.files[active_raw.mapping.feature_path / "sensor_acquisition_status"] =
+      FakeSoundIo::schedule("feature", "raw", true);
+  active_raw.apply_pending_config = true;
+  result = capture(active_raw);
+  check(result.batch && active_raw.trigger_count == 1, "driver-owned manual raw window blocked sound submission");
+
+  for (unsigned scenario = 0; scenario < 6; ++scenario) {
+    FakeSoundIo blocked;
+    if (scenario == 0) blocked.files[blocked.mapping.feature_path / "sensor_alternating_sound_en"] = "1";
+    if (scenario == 1) blocked.files[blocked.mapping.feature_path / "sensor_acquisition_status"] =
+        FakeSoundIo::schedule("sound", "sound");
+    if (scenario == 2) blocked.files[blocked.mapping.feature_path / "sensor_acquisition_status"] =
+        FakeSoundIo::schedule("feature", "sound", true);
+    if (scenario == 3) blocked.files[blocked.mapping.feature_path / "sensor_acquisition_status"] =
+        FakeSoundIo::schedule("alternating", "raw", true);
+    if (scenario == 4) blocked.files.erase(blocked.mapping.feature_path / "sensor_acquisition_status");
+    if (scenario == 5) blocked.files[blocked.mapping.feature_path / "sensor_acquisition_status"] = "route=raw";
+    result = capture(blocked);
+    check(result.error && !result.batch && blocked.writes.empty() && !result.cleanup_required &&
+          blocked.trigger_count == 0, "unsafe/unknown scheduler state still mutated device");
+    if (scenario < 3) check(result.error->code == "automatic_sound_active", "automatic sound conflict misclassified");
+  }
+  auto valid_state = FakeSoundIo::schedule();
+  check(parse_acquisition_state(valid_state).data.has_value(), "valid scheduler state rejected");
+  check(parse_acquisition_state(FakeSoundIo::schedule("raw", "raw", false,
+        "18446744073709551615")).data.has_value(), "uint64 configuration version rejected");
+  const auto with_value = [&](const std::string &before, const std::string &after) {
+    auto text = valid_state;
+    text.replace(text.find(before), before.size(), after);
+    return text;
+  };
+  for (const auto &invalid : {with_value("busy=1", "busy=2"),
+      with_value("connection=ready", "connection=unknown"),
+      with_value("route=raw", "route=continuous"),
+      with_value("config_version=8", "config_version=8junk"),
+      with_value("config_version=8", "config_version=-1"),
+      with_value("config_pending=0", "config_pending=1"),
+      FakeSoundIo::schedule("raw", "raw", false, "18446744073709551616")})
+    check(!parse_acquisition_state(invalid), "invalid scheduler enum/number/consistency accepted");
+  for (const auto &invalid : {valid_state + " busy=1", valid_state + " invalid-token",
+      std::string("connection=ready"), valid_state + " config_version=-1"})
+    check(!parse_acquisition_state(invalid), "malformed scheduler state accepted");
+}
+
+void cleanup_tests() {
+  for (unsigned scenario = 0; scenario < 7; ++scenario) {
+    FakeSoundIo io;
+    if (scenario == 0) io.acquire_failure = true;
+    if (scenario == 1) io.configure_exception = true;
+    if (scenario == 2) io.enable_eintr = true;
+    if (scenario == 3) { io.stream_exception = true; io.delay_ms = 20; }
+    if (scenario == 4) io.cleanup_exception = true;
+    if (scenario == 5) { io.trigger_eintr = true; io.cleanup_failure = true; }
+    if (scenario == 6) { io.configure_exception = true; io.cleanup_failure = true; }
+    const auto result = capture(io);
+    check(result.error && !result.batch && !io.opened && !io.owned && io.releases == 1 &&
+          !io.premature_cleanup && !io.trigger_inflight.load(),
+          "exception path leaked resources or cleaned up an in-flight trigger");
+    check(result.cleanup_required == (scenario >= 4), "cleanup uncertainty was lost or fabricated");
+    if (scenario == 2 || scenario == 5)
+      check(result.error->code == "EINTR", "cleanup failure replaced the original ambiguous write error");
+    if (scenario == 6)
+      check(result.error->code == "sound_capture_failed" && !result.evidence.cleanup_errors.empty(),
+            "preparation exception lost its cleanup evidence");
+  }
+  FakeSoundIo stopping_io;
+  std::atomic<bool> stopping{false};
+  stopping_io.stop_on_trigger = &stopping;
+  stopping_io.delay_ms = 20;
+  const auto result = capture_sound(stopping_io.mapping, "r", "g", "o", stopping, &stopping_io);
+  check(result.error && result.error->code == "service_stopping" && stopping_io.trigger_count == 1 &&
+        !stopping_io.premature_cleanup && !stopping_io.owned && !stopping_io.opened && !result.cleanup_required,
+        "stop during trigger skipped drain/join/baseline cleanup");
+}
+
+// 消费阶段只需一个流桩和触发函数，无需实现 sysfs、设备发现或协作锁。
+class MemoryStream : public IioStream {
+public:
+  std::vector<std::uint8_t> bytes;
+  std::mutex mutex;
+  std::size_t position = 0;
+  std::optional<Error> open_stream(const fs::path &) override { return std::nullopt; }
+  std::optional<Error> wait_stream(std::chrono::milliseconds) override { return std::nullopt; }
+  Result<std::vector<std::uint8_t>> read_stream(std::size_t maximum) override {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto size = std::min({bytes.size() - position, maximum, std::size_t{127}});
+    std::vector<std::uint8_t> part(bytes.begin() + position, bytes.begin() + position + size);
+    position += size;
+    return {std::move(part), std::nullopt};
+  }
+  void close_stream() noexcept override {}
+};
+
+void stream_interface_test() {
+  const auto layout = make_scan_layout({{"in_count0_sound", 0, "le:s32/32>>0"},
+      {"in_count1_packet_sequence", 1, "le:u16/16>>0"}, {"in_count2_sample_index", 2, "le:u16/16>>0"},
+      {"in_timestamp", 3, "le:s64/64>>0"}});
+  check(layout.data.has_value(), "stream fixture layout invalid");
+  MemoryStream stream;
+  SoundCaptureEvidence evidence;
+  const std::atomic<bool> stopped{false};
+  unsigned triggers = 0;
+  const auto result = consume_sound_stream(stream, {*layout.data, stopped,
+      std::chrono::steady_clock::now() + std::chrono::seconds{5}, [&]() -> std::optional<Error> {
+        std::lock_guard<std::mutex> lock(stream.mutex);
+        ++triggers;
+        stream.bytes.resize(4096 * 16);
+        for (std::size_t index = 0; index < 4096; ++index) {
+          put(stream.bytes, index * 16, 42, 4);
+          put(stream.bytes, index * 16 + 4, index / 64, 2);
+          put(stream.bytes, index * 16 + 6, index % 64, 2);
+          put(stream.bytes, index * 16 + 8, 1000 + index, 8);
+        }
+        return std::nullopt;
+      }}, evidence);
+  check(result && result.data->values.size() == 4096 && result.data->values.front() == 42 &&
+        result.data->first_timestamp_ns == 1000 && result.data->last_timestamp_ns == 5095 &&
+        triggers == 1 && evidence.trigger_succeeded, "isolated stream consumer lost samples or retriggered");
 }
 
 void native_guard_test() {
@@ -314,7 +549,7 @@ void native_guard_test() {
   const std::atomic<bool> stopped{false};
   const auto result = capture_sound(mapping, "r", "g", "op", stopped);
   check(result.error && result.error->code == "invalid_iio_device" && !result.evidence.trigger_attempted &&
-        result.evidence.saved_settings.empty(), "production accepted ordinary sysfs fixture as real character device");
+        result.evidence.scan_layout.empty(), "production accepted ordinary sysfs fixture as real character device");
   std::string mode;
   std::ifstream(mapping.feature_path / "sensor_acquisition_mode") >> mode;
   check(mode == "alternating", "character-device preflight failure modified sysfs fixture");
@@ -325,6 +560,8 @@ int main() {
   try {
     scan_tests();
     capture_tests();
+    cleanup_tests();
+    stream_interface_test();
     native_guard_test();
     std::cout << checks << " scan/sound checks passed (synthetic IO only)\n";
     return 0;

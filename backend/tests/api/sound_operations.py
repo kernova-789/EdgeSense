@@ -37,10 +37,13 @@ def fixture(root):
         feature = device(root, parent, index * 10 + 1, "ssf_mems_" + model)
         device(root, parent, index * 10 + 2, "ssf_mems_" + model + "_raw")
         for name, value in {"sensor_online": 1, "sensor_sample_age_ms": 0,
-                            "sensor_acquisition_mode": "feature", "in_temp_raw": 2500,
+                            "sensor_acquisition_mode": "feature",
+                            "sensor_acquisition_status": "connection=ready route=feature busy=0 manual_active=0 manual_pending=0 idle_reason=interval requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0",
+                            "in_temp_raw": 2500,
                             "in_temp_scale": 10}.items():
             write(feature / name, value)
         if model == "xyzs":
+            write(feature / "sensor_alternating_sound_en", 0)
             write(feature / "sensor_sound_capture", "never-trigger")
             sound = device(root, parent, index * 10 + 3, "ssf_mems_xyzs_sound")
             sound_paths.append(sound)
@@ -124,6 +127,7 @@ def run_contract(binary, production_binary):
             assert all(snapshot["serviceCapabilities"][key] is False for key in [
                 "iioWrite", "configuration", "rawCapture", "firmwareUpdate", "learning", "remoteSupport"])
             assert telemetry["soundBatch"] is None
+            assert telemetry["cleanupRequired"] is False and "recoveryRequired" not in telemetry
             operation_path = "/sensors/sensor-1/iio/operations"
             valid = command(telemetry, "one-action")
             for payload in [{}, {**valid, "expectedRevision": ""},
@@ -146,6 +150,26 @@ def run_contract(binary, production_binary):
             xyz = server.until("/sensors/sensor-3/telemetry", lambda _, value: bool(value.get("deviceGeneration")))
             assert server.request("/sensors/sensor-3/iio/operations", "POST", command(xyz, "xyz"))[0] == 409
 
+            # 默认交替声音会产生额外批次；能力和 POST 都拒绝，服务不替用户切模式。
+            feature = sounds[0].parent / "iio:device1"
+            scheduler = feature / "sensor_acquisition_status"
+            original_status = scheduler.read_text()
+            write(scheduler, original_status.replace("requested_mode=feature", "requested_mode=alternating")
+                  .replace("applied_mode=feature", "applied_mode=alternating"))
+            write(feature / "sensor_alternating_sound_en", 1)
+            server.until("/sensors/sensor-1/telemetry", lambda _, value:
+                         value["deviceCapabilities"]["soundCapture"]["reason"] == "automatic_sound_active")
+            status, rejected, _ = server.request(operation_path, "POST", command(telemetry, "automatic-conflict"))
+            assert status == 409 and rejected["code"] == "automatic_sound_active"
+            write(feature / "sensor_alternating_sound_en", 0)
+            scheduler.write_text(original_status, encoding="utf-8")
+            # 特征和振动消费者可以继续使用各自 Buffer。
+            raw = sounds[0].parent / "iio:device2"
+            write(feature / "buffer/enable", 1)
+            write(raw / "buffer/enable", 1)
+            server.until("/sensors/sensor-1/telemetry", lambda _, value:
+                         value["deviceCapabilities"]["soundCapture"]["available"] is True)
+
             started = time.monotonic()
             status, first, _ = server.request(operation_path, "POST", valid)
             assert status == 202 and first["state"] in ["queued", "running"]
@@ -160,7 +184,14 @@ def run_contract(binary, production_binary):
             assert server.request(operation_path, "POST", command(telemetry, "overflow"))[0] == 409
             first_done = server.until(operation_path + "/" + first["id"], lambda _, value: value.get("state") == "succeeded")
             assert first_done["finishedAt"] and first_done["evidence"]["triggerSucceeded"] is True
+            assert "savedSettings" not in first_done["evidence"]
+            assert "restoreErrors" not in first_done["evidence"]
+            assert first_done["evidence"]["cleanupErrors"] == []
             server.until(operation_path + "/" + second["id"], lambda _, value: value.get("state") == "succeeded")
+            assert (feature / "buffer/enable").read_text().strip() == "1"
+            assert (raw / "buffer/enable").read_text().strip() == "1"
+            write(feature / "buffer/enable", 0)
+            write(raw / "buffer/enable", 0)
             latest = server.until("/sensors/sensor-1/telemetry", lambda _, value: (value.get("soundBatch") or {}).get("operationId") == second["id"])
             batch = latest["soundBatch"]
             assert batch["samples"][1] == 2, "duplicate request caused an additional execution"

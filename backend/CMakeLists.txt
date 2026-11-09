@@ -18,8 +18,11 @@ add_library(edgesense_backend STATIC
     sensor/channels.cpp
     sensor/attributes.cpp
     sensor/attribute_reader.cpp
+    sensor/acquisition_state.cpp
     sensor/iio_scan.cpp
     sensor/sound_capture.cpp
+    sensor/sound_device_io.cpp
+    sensor/sound_stream.cpp
     sensor/models/xyz.cpp
     sensor/models/xyzs.cpp
     sensor/units.cpp

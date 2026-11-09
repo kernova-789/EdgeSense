@@ -203,7 +203,7 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
     for (const auto &observation : observations) {
       const bool has_converted_measurement = std::any_of(observation.measurements.begin(), observation.measurements.end(),
           [](const auto &measurement_entry) { return measurement_entry.second.quantity.has_value(); });
-      const bool connected = observation.mapping && observation.online && !observation.recovery_required;
+      const bool connected = observation.mapping && observation.online && !observation.cleanup_required;
       const bool acquiring_sound = config.enable_sound_capture && connected &&
           observation.sound_capture_busy && !observation.sound_capture_waiting_cleanup;
       if (acquiring_sound) ++acquiring_sensor_count;
@@ -213,7 +213,7 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
           observation.sound_batch->device_generation == observation.device_generation &&
           sound_age >= std::chrono::steady_clock::duration::zero() &&
           sound_age < std::chrono::milliseconds{config.stale_after_ms};
-      if (!observation.recovery_required && !observation.sound_capture_waiting_cleanup &&
+      if (!observation.cleanup_required && !observation.sound_capture_waiting_cleanup &&
           ((observation_fresh(config, observation) && has_converted_measurement) ||
            acquiring_sound || fresh_sound)) ++ready_sensor_count;
     }

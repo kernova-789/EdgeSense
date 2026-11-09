@@ -40,6 +40,7 @@ flowchart LR
 | [sensor/units.cpp](../backend/sensor/units.cpp) | raw/scale/offset 与单位换算 | 错误和缺值不转换成零 |
 | [sensor/iio_scan.cpp](../backend/sensor/iio_scan.cpp) | 扫描类型、对齐、整数解码、短读拼接 | 数据格式取自驱动元数据 |
 | [sensor/sound_capture.cpp](../backend/sensor/sound_capture.cpp) | 声音设备所有权、触发、收流、校验和恢复 | 成功发布必须经过完整收尾 |
+| [sensor/acquisition_state.cpp](../backend/sensor/acquisition_state.cpp) | 新驱动调度状态解析和手动声音准入 | 能力、入队、执行复用同一规则 |
 | [collector/collector.cpp](../backend/collector/collector.cpp) | 连接观察、任务执行和发布缓存 | 每设备 I/O 锁与缓存锁分工 |
 | [collector/sound_operations.cpp](../backend/collector/sound_operations.cpp) | 声音任务排队、去重、查询和执行线程 | 请求 ID、任务 ID、终态证据 |
 | [api/server.cpp](../backend/api/server.cpp) | 路由、来源检查、请求校验及响应 | 只放开声音任务这一条写入路径 |
@@ -155,7 +156,9 @@ sequenceDiagram
 
 ### 5.2 扫描与 I/O 对象
 
-`SoundDeviceIo` 是可替换的设备接口：生产使用 `NativeSoundIo`，主机测试显式注入虚拟 I/O。真实实现检查 sysfs 和字符设备身份，持有物理设备协作锁，并通过固定的原目录 fd 执行属性写入。其他工具需要遵守相同协作约定；已经启用的外部 buffer 不会被服务接管。
+`SoundDeviceIo` 是可替换的设备接口：生产使用 `NativeSoundIo`，主机测试显式注入虚拟 I/O。真实实现检查 sysfs 和字符设备身份，持有物理设备协作锁，并通过固定的原目录 fd 执行属性写入。已经启用的外部声音 Buffer 不会被服务接管；特征/振动 Buffer 可以继续使用。声音会话仅修改自己的 Buffer，直接向驱动提交一次同步手动请求；等待当前振动批次收尾及批间插入由驱动完成。
+
+`AcquisitionState` 解析 `sensor_acquisition_status`，区分请求模式、生效模式及配置版本。相同规则用于 API 能力、任务准入和执行中的新鲜读回。当前单批 API 拒绝自动声音路线，交替配置等待生效时也暂缓，防止混入自动批次。任务前后主机配置版本变化则不发布数据；原模式从未由会话保存、修改或恢复。详见 [适配记录](../backend/tests/sound/DRIVER_COMPATIBILITY_2026-11-06.md)。
 
 `ScanFieldSpec` 保存驱动名称、索引和类型文本，`ScanType` 表示解析后的位编码，`ScanField.byte_offset` 表示字段在记录里的位置，`ScanLayout.record_size_bytes` 表示整条记录的字节数。`ScanStreamDecoder` 将任意长度的读取块拼成完整记录，残片保留到下一次输入。
 

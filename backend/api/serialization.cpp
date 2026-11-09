@@ -2,6 +2,7 @@
 
 #include "sensor/units.hpp"
 #include "sensor/attributes.hpp"
+#include "sensor/acquisition_state.hpp"
 #include <algorithm>
 
 namespace edgesense {
@@ -51,20 +52,10 @@ Json device_capabilities_json(const SensorConfig &sensor, const Observation &obs
   if (sound_enabled && sound.at("supported").get<bool>() && observation.mapping &&
       !observation.mapping->sound_path.empty()) {
     std::string reason;
-    if (observation.recovery_required) reason = "recovery_required";
+    if (observation.cleanup_required) reason = "cleanup_required";
     else if (observation.sound_capture_waiting_cleanup) reason = "operation_pending_cleanup";
     else if (observation.sound_capture_busy) reason = "device_busy";
-    else if (!observation.online) reason = "offline";
-    else if (!observation.sound_status) reason = "invalid_sound_status";
-    else if (observation.sound_status->active) reason = "device_busy";
-    for (const auto *role : {"feature", "raw", "sound"}) {
-      if (!reason.empty()) break;
-      if (std::string(role) == "raw" && observation.mapping->raw_path.empty()) continue;
-      const auto setting = observation.attributes.find(std::string(role) + "/buffer/enable");
-      if (setting == observation.attributes.end() || !setting->second.text || setting->second.error)
-        reason = "buffer_state_unknown";
-      else if (*setting->second.text != "0") reason = "external_buffer_active";
-    }
+    else if (const auto error = sound_capture_precondition(observation)) reason = error->code;
     sound["available"] = reason.empty();
     sound["reason"] = reason;
   }
@@ -239,7 +230,7 @@ Json telemetry_json(const Config &config, std::size_t index, const Observation &
   Json telemetry_document{{"sensorId", sensor.id}, {"source", "device"}, {"model", sensor.model},
       {"revision", sensor.revision}, {"receivedAt", observation.received_at},
       {"deviceGeneration", observation.device_generation}, {"soundBatch", sound_batch_json(observation.sound_batch)},
-      {"soundCaptureBusy", observation.sound_capture_busy}, {"recoveryRequired", observation.recovery_required},
+      {"soundCaptureBusy", observation.sound_capture_busy}, {"cleanupRequired", observation.cleanup_required},
       {"soundCaptureWaitingCleanup", observation.sound_capture_waiting_cleanup},
       {"mapping", {{"featureDevice", observation.mapping ? path_json(observation.mapping->feature_path) : Json(nullptr)},
                    {"rawDevice", observation.mapping ? path_json(observation.mapping->raw_path) : Json(nullptr)},
@@ -273,12 +264,12 @@ Json sound_operation_json(const SoundOperation &operation) {
   if (operation.evidence) {
     const auto &evidence = *operation.evidence;
     Json errors = Json::array();
-    for (const auto &error : evidence.restore_errors) errors.push_back(error_json(error));
-    document["evidence"] = {{"savedSettings", evidence.saved_settings}, {"scanLayout", evidence.scan_layout},
+    for (const auto &error : evidence.cleanup_errors) errors.push_back(error_json(error));
+    document["evidence"] = {{"scanLayout", evidence.scan_layout},
       {"sourceClock", evidence.source_clock}, {"beforeStatus", sound_status_json(evidence.before_status)},
       {"afterStatus", sound_status_json(evidence.after_status)}, {"triggerAttempted", evidence.trigger_attempted},
       {"triggerSucceeded", evidence.trigger_succeeded}, {"receivedSamples", evidence.received_samples},
-      {"receivedBytes", evidence.received_bytes}, {"restoreErrors", errors}};
+      {"receivedBytes", evidence.received_bytes}, {"cleanupErrors", errors}};
   }
   return document;
 }

@@ -1,6 +1,7 @@
 #include "sensor/sensor.hpp"
 
 #include "sensor/channels.hpp"
+#include "sensor/acquisition_state.hpp"
 #include "sensor/units.hpp"
 #include <array>
 #include <cerrno>
@@ -218,11 +219,18 @@ Observation observe_sensor(const std::filesystem::path &iio_root,
                          *mode_attribute.data == "raw" ||
                          *mode_attribute.data == "alternating"))
     observation.acquisition_mode = *mode_attribute.data;
+  else if (mode_attribute && *mode_attribute.data == "sound" && !observation.error)
+    observation.error = Error{"unsupported_acquisition_mode", "当前快照契约尚未支持自动 sound 模式，实际模式见驱动属性"};
   else if (!observation.error)
     observation.error = mode_attribute.error ? mode_attribute.error :
         std::optional<Error>(Error{"invalid_acquisition_mode", "驱动采集模式无效"});
   // 清单决定读取策略；命令入口只检查存在性，静态/慢速属性使用独立设备缓存。
   attribute_reader.read_remaining();
+  const auto scheduler = observation.attributes.find("feature/sensor_acquisition_status");
+  if (scheduler != observation.attributes.end() && scheduler->second.text && !scheduler->second.error) {
+    const auto parsed = parse_acquisition_state(*scheduler->second.text);
+    if (!parsed) attribute_reader.record_validation_error("feature/sensor_acquisition_status", *parsed.error);
+  }
   const auto sound_status_attribute = observation.attributes.find("sound/sound_capture_status");
   if (sound_status_attribute != observation.attributes.end() &&
       sound_status_attribute->second.text && !sound_status_attribute->second.error) {

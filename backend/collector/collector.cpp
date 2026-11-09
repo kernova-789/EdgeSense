@@ -1,4 +1,5 @@
 #include "collector.hpp"
+#include "sensor/acquisition_state.hpp"
 
 #include "sensor/sensor.hpp"
 #include <stdexcept>
@@ -52,7 +53,7 @@ void Collector::collect_locked(std::size_t index) {
   if (identity_changed) {
     device_fingerprints_.at(index) = identity;
     ++generation_counters_.at(index);
-    sound_operations_.reset_recovery(index);
+    sound_operations_.reset_cleanup_state(index);
   }
   observation.device_generation = identity.empty() ? "" :
       "device-" + run_id_ + "-" + std::to_string(index) + "-" + std::to_string(generation_counters_.at(index));
@@ -69,8 +70,8 @@ std::optional<Error> Collector::validate_sound(std::size_t index, const SoundOpe
   if (!config_.enable_sound_capture) return Error{"sound_capture_disabled", "配置尚未启用声音采集"};
   if (request.expected_revision != config_.sensors.at(index).revision)
     return Error{"revision_conflict", "配置修订已变化，请重新读取设备状态"};
-  if (sound_operations_.recovery_required(index))
-    return Error{"recovery_required", "设备配置恢复未确认，需要先恢复设备"};
+  if (sound_operations_.cleanup_required(index))
+    return Error{"cleanup_required", "声音 Buffer 清理未确认，需要先处理设备状态"};
   std::lock_guard<std::mutex> lock(mutex_);
   const auto &observation = observations_.at(index);
   if (config_.sensors.at(index).model != "xyzs")
@@ -79,10 +80,7 @@ std::optional<Error> Collector::validate_sound(std::size_t index, const SoundOpe
     return Error{"device_generation_conflict", "设备已断开或重新注册，请重新读取状态"};
   if (!observation.mapping || observation.mapping->sound_path.empty())
     return Error{"device_missing", "尚未发现声音 IIO 设备"};
-  if (!observation.online) return Error{"offline", "设备尚未上线"};
-  if (!observation.sound_status) return Error{"invalid_sound_status", "尚无有效声音状态读回"};
-  if (observation.sound_status->active) return Error{"device_busy", "驱动正在执行声音采集"};
-  return std::nullopt;
+  return sound_capture_precondition(observation);
 }
 
 // 在设备 I/O 锁内复核身份、执行采集并发布经过确认的批次。
@@ -101,7 +99,7 @@ SoundCaptureOutcome Collector::execute_sound(std::size_t index, const SoundOpera
   }
   outcome = sound_executor_ ? sound_executor_(index, request, operation_id, stopping) :
       capture_sound(mapping, request.expected_revision, request.expected_device_generation, operation_id, stopping);
-  // 任务临时修改过扫描/模式，下一轮重新建立元数据缓存。
+  // 任务可能建立了声音固定布局，下一轮重新读取元数据缓存。
   attribute_caches_.at(index).entries.clear();
   collect_locked(index);
   {
@@ -111,7 +109,7 @@ SoundCaptureOutcome Collector::execute_sound(std::size_t index, const SoundOpera
       outcome.batch.reset();
       if (!outcome.error) outcome.error = Error{"device_generation_conflict", "采集期间设备身份变化，未发布声音批次"};
     }
-    if (!outcome.error && !outcome.recovery_required && outcome.batch) {
+    if (!outcome.error && !outcome.cleanup_required && outcome.batch) {
       observation.sound_batch = outcome.batch;
       observation.sound_batch_observed_at = std::chrono::steady_clock::now();
     }
@@ -180,7 +178,7 @@ void Collector::stop() {
   // 解锁后通知和 join，否则线程退出时可能因等待同一把锁而卡住。
   // 正在进行的设备读取仍需返回，notify_all 只唤醒间隔等待。
   wake_.notify_all();
-  // 在途触发必须与收流、恢复一起结束，不能先销毁采集上下文。
+  // 在途触发必须与收流、清理一起结束，不能先销毁采集上下文。
   sound_operations_.stop();
   for (auto &worker : workers_) if (worker.joinable()) worker.join();
   workers_.clear();
@@ -195,7 +193,7 @@ std::vector<Observation> Collector::observations() const {
   }
   for (std::size_t index = 0; index < result.size(); ++index) {
     result.at(index).sound_capture_busy = sound_operations_.busy(index);
-    result.at(index).recovery_required = sound_operations_.recovery_required(index);
+    result.at(index).cleanup_required = sound_operations_.cleanup_required(index);
     result.at(index).sound_capture_waiting_cleanup = sound_operations_.waiting_for_cleanup(index);
   }
   return result;

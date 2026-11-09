@@ -32,7 +32,9 @@ def device(root, parent, number, role=""):
     if not role:
         for name, value in {
             "sensor_online": 1, "sensor_sample_age_ms": 0,
-            "sensor_acquisition_mode": "feature", "in_temp_raw": 2500,
+            "sensor_acquisition_mode": "feature",
+            "sensor_acquisition_status": "connection=ready route=feature busy=0 manual_active=0 manual_pending=0 idle_reason=interval requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0",
+            "in_temp_raw": 2500,
             "in_temp_scale": 10, "in_accel_x_rms_raw": 100,
             "in_accel_x_rms_scale": 0.0980665,
             "in_velocity_x_rms_raw": 25, "in_velocity_x_rms_scale": 0.00001,

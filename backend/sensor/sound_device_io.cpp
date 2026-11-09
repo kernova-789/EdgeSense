@@ -1,0 +1,225 @@
+#include "sensor/sound_device_io.hpp"
+
+#include "sensor/sensor.hpp"
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <fcntl.h>
+#include <limits>
+#include <poll.h>
+#include <sstream>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <unistd.h>
+#include <utility>
+
+namespace edgesense {
+namespace {
+namespace fs = std::filesystem;
+
+// 连临时写属性和尚未插入目录表的 fd 也立即取得所有权，异常不会泄漏。
+class FileDescriptor {
+public:
+  explicit FileDescriptor(int fd = -1) noexcept : fd_(fd) {}
+  ~FileDescriptor() { reset(); }
+  FileDescriptor(const FileDescriptor &) = delete;
+  FileDescriptor &operator=(const FileDescriptor &) = delete;
+  FileDescriptor(FileDescriptor &&other) noexcept : fd_(other.fd_) { other.fd_ = -1; }
+  int get() const noexcept { return fd_; }
+  explicit operator bool() const noexcept { return fd_ >= 0; }
+  void reset(int fd = -1) noexcept { if (fd_ >= 0) ::close(fd_); fd_ = fd; }
+private:
+  int fd_;
+};
+
+// 保存系统错误编号，并附上当前 I/O 操作的说明。
+Error io_error(const std::string &context, int number = errno) {
+  return Error::from_errno(context, number, "capture_io_error");
+}
+
+// 真实 Linux IIO 适配器；持有协作锁、原目录 fd 和声音流 fd。
+class NativeSoundIo final : public SoundDeviceIo {
+public:
+  // 自动关闭声音流、角色目录和协作锁描述符。
+  ~NativeSoundIo() override {
+    close_stream();
+    release();
+  }
+  void release() noexcept override {
+    role_directory_fds_.clear();
+    device_lock_fd_.reset();
+  }
+  // 复用有长度和文本校验的属性读取。
+  Result<std::string> read_text(const fs::path &path) override { return read_attribute(path); }
+  // 相对已固定的角色目录写入一次，避免路径替换导致写错设备。
+  std::optional<Error> write_text(const fs::path &path, const std::string &value) override {
+    FileDescriptor fd;
+    for (const auto &role : role_directory_fds_) {
+      const auto relative = path.lexically_relative(role.first);
+      if (!relative.empty() && *relative.begin() != "..") {
+        // 持有原目录 fd，路径重编号/替换不会把写重定向到新设备。
+        fd.reset(::openat(role.second.get(), relative.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW));
+        break;
+      }
+    }
+    if (!fd && role_directory_fds_.empty())
+      return Error{"device_not_owned", "未取得 IIO 设备所有权，不允许写入"};
+    if (!fd) return io_error("打开写属性 " + path.string());
+    const auto payload = value + "\n";
+    const auto written = ::write(fd.get(), payload.data(), payload.size());
+    const int saved_errno = errno;
+    // 有副作用的写不能因 EINTR 或短写重发；结果不确认即失败并收尾。
+    if (written < 0) return io_error("写属性 " + path.string(), saved_errno);
+    if (static_cast<std::size_t>(written) != payload.size())
+      return Error{"short_attribute_write", "属性写入不完整，未重试"};
+    return std::nullopt;
+  }
+  // 枚举有限的扫描开关名称，返回去掉 _en 的字段名。
+  Result<std::vector<std::string>> scan_channels(const fs::path &sound_device_path) override {
+    std::error_code error;
+    std::vector<std::string> names;
+    fs::directory_iterator iterator(sound_device_path / "scan_elements", error);
+    if (error) return failure<std::vector<std::string>>(io_error("读取扫描目录", error.value()));
+    for (; iterator != fs::directory_iterator{}; iterator.increment(error)) {
+      const auto name = iterator->path().filename().string();
+      if (name.size() > 3 && name.compare(name.size() - 3, 3, "_en") == 0)
+        names.push_back(name.substr(0, name.size() - 3));
+      if (names.size() > 128) return failure<std::vector<std::string>>("invalid_scan_layout", "扫描通道超过上限");
+    }
+    if (error) return failure<std::vector<std::string>>(io_error("遍历扫描目录", error.value()));
+    std::sort(names.begin(), names.end());
+    return {std::move(names), std::nullopt};
+  }
+  // 复核父路径、角色名、inode 和字符设备号，形成当前身份指纹。
+  Result<std::string> identity(const DeviceMapping &mapping) override {
+    std::ostringstream identity;
+    identity << mapping.parent << '\n' << mapping.model;
+    for (const auto &role : std::array<std::pair<const fs::path *, std::string>, 3>{{
+        {&mapping.feature_path, "ssf_mems_" + mapping.model},
+        {&mapping.raw_path, "ssf_mems_" + mapping.model + "_raw"},
+        {&mapping.sound_path, "ssf_mems_" + mapping.model + "_sound"}}}) {
+      if (role.first->empty()) continue;
+      struct stat file_status{};
+      if (::stat(role.first->c_str(), &file_status) || !S_ISDIR(file_status.st_mode))
+        return failure<std::string>("device_changed", "IIO 角色目录已移除或替换");
+      std::error_code error;
+      const auto actual = fs::canonical(*role.first, error);
+      if (error || actual.parent_path().string() != mapping.parent)
+        return failure<std::string>("device_changed", "IIO 角色的物理父路径不匹配");
+      const auto name = read_attribute(*role.first / "name");
+      if (!name || *name.data != role.second)
+        return failure<std::string>("device_changed", "IIO 角色名称不匹配");
+      identity << '\n' << actual.string() << ':' << file_status.st_dev << ':' << file_status.st_ino;
+    }
+    const auto device = device_number(mapping.sound_path);
+    if (!device) return failure<std::string>(*device.error);
+    struct stat character{};
+    const auto path = character_path(mapping.sound_path);
+    if (::lstat(path.c_str(), &character) || !S_ISCHR(character.st_mode) ||
+        character.st_rdev != *device.data)
+      return failure<std::string>("invalid_iio_device", "声音字符设备与 sysfs dev 不匹配");
+    identity << '\n' << character.st_dev << ':' << character.st_ino << ':' << character.st_rdev;
+    return {identity.str(), std::nullopt};
+  }
+  // 先校验身份，再持有物理设备协作锁并固定角色目录。
+  std::optional<Error> acquire(const DeviceMapping &mapping) override {
+    const auto verified = identity(mapping);
+    if (!verified) return verified.error;
+    // 协作锁按实际父路径共享；外部工具仍须遵守同一锁与运维约定。
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (const auto byte : mapping.parent) { hash ^= static_cast<unsigned char>(byte); hash *= 1099511628211ULL; }
+    const auto lock_path = "/run/lock/edgesense-sound-" + std::to_string(hash) + ".lock";
+    device_lock_fd_.reset(::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (!device_lock_fd_) return io_error("打开设备协作锁");
+    struct stat lock{};
+    if (::fstat(device_lock_fd_.get(), &lock) || !S_ISREG(lock.st_mode) || lock.st_uid != ::geteuid() || lock.st_nlink != 1)
+      return Error{"invalid_device_lock", "设备协作锁身份无效"};
+    if (::flock(device_lock_fd_.get(), LOCK_EX | LOCK_NB)) return Error{"device_busy", "另一服务持有该物理设备", errno};
+    for (const auto *role : {&mapping.feature_path, &mapping.raw_path, &mapping.sound_path}) {
+      if (role->empty()) continue;
+      FileDescriptor fd(::open(role->c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+      if (!fd) return io_error("固定 IIO 角色目录");
+      role_directory_fds_.emplace(*role, std::move(fd));
+    }
+    if (const auto current = identity(mapping); !current || *current.data != *verified.data)
+      return Error{"device_changed", "取得所有权期间 IIO 设备身份发生变化"};
+    return std::nullopt;
+  }
+  // 非阻塞打开声音字符设备，并复核打开后设备号。
+  std::optional<Error> open_stream(const fs::path &sound_device_path) override {
+    const auto expected = device_number(sound_device_path);
+    if (!expected) return expected.error;
+    sound_stream_fd_.reset(::open(character_path(sound_device_path).c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
+    if (!sound_stream_fd_) return io_error("打开声音字符设备");
+    struct stat file_status{};
+    if (::fstat(sound_stream_fd_.get(), &file_status) || !S_ISCHR(file_status.st_mode) || file_status.st_rdev != *expected.data) {
+      close_stream();
+      return Error{"invalid_iio_device", "打开的声音字符设备身份不匹配"};
+    }
+    return std::nullopt;
+  }
+  // 有界读取扫描字节；EAGAIN 表示暂时排空，其他失败保留原因。
+  Result<std::vector<std::uint8_t>> read_stream(std::size_t maximum_bytes) override {
+    std::vector<std::uint8_t> bytes(maximum_bytes);
+    ssize_t count;
+    unsigned interruptions = 0;
+    // 读取没有触发副作用，可以重试 EINTR；不能把中断当成已经排空。
+    do { count = ::read(sound_stream_fd_.get(), bytes.data(), bytes.size()); }
+    while (count < 0 && errno == EINTR && ++interruptions < 8);
+    if (count < 0) {
+      if (errno == EAGAIN || errno == EWOULDBLOCK)
+        return {std::vector<std::uint8_t>{}, std::nullopt};
+      return io_failure<std::vector<std::uint8_t>>("读取声音 IIO buffer");
+    }
+    if (count == 0) return failure<std::vector<std::uint8_t>>("iio_eof", "声音字符设备提前结束");
+    bytes.resize(static_cast<std::size_t>(count));
+    return {std::move(bytes), std::nullopt};
+  }
+  // 等待 POLLIN，设备移除或异常时报告错误。
+  std::optional<Error> wait_stream(std::chrono::milliseconds timeout) override {
+    struct pollfd descriptor{sound_stream_fd_.get(), POLLIN, 0};
+    const int result = ::poll(&descriptor, 1, static_cast<int>(timeout.count()));
+    if (result < 0 && errno != EINTR) return io_error("等待声音 IIO buffer");
+    if (result > 0 && (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)))
+      return Error{"iio_poll_error", "声音 IIO buffer 已移除或报告异常"};
+    return std::nullopt;
+  }
+  // 释放声音流，不释放当前会话仍持有的目录和协作锁。
+  void close_stream() noexcept override {
+    sound_stream_fd_.reset();
+  }
+private:
+  // 从声音 sysfs 节点名构造对应 /dev/iio:deviceN。
+  static fs::path character_path(const fs::path &sound_device_path) { return fs::path("/dev") / sound_device_path.filename(); }
+  // 校验节点名，并将 sysfs dev 中的主次设备号转成 dev_t。
+  Result<dev_t> device_number(const fs::path &sound_device_path) {
+    const auto name = sound_device_path.filename().string();
+    constexpr std::size_t prefix_size = 10; // "iio:device"
+    if (name.rfind("iio:device", 0) != 0 || name.size() <= prefix_size ||
+        !std::all_of(name.begin() + prefix_size, name.end(), [](unsigned char character) {
+          return character >= '0' && character <= '9';
+        })) return failure<dev_t>("invalid_iio_device", "声音目录不是标准 IIO 设备节点名");
+    const auto device_number_text = read_attribute(sound_device_path / "dev");
+    if (!device_number_text) return failure<dev_t>(*device_number_text.error);
+    const auto separator = device_number_text.data->find(':');
+    if (separator == std::string::npos) return failure<dev_t>("invalid_iio_device", "sysfs dev 格式无效");
+    const auto first = parse_integer(device_number_text.data->substr(0, separator));
+    const auto second = parse_integer(device_number_text.data->substr(separator + 1));
+    if (!first || !second || *first.data < 0 || *second.data < 0 ||
+        *first.data > std::numeric_limits<unsigned>::max() || *second.data > std::numeric_limits<unsigned>::max())
+      return failure<dev_t>("invalid_iio_device", "sysfs dev 主次设备号无效");
+    return {::makedev(static_cast<unsigned>(*first.data), static_cast<unsigned>(*second.data)), std::nullopt};
+  }
+  FileDescriptor device_lock_fd_;  // 物理设备协作锁。
+  FileDescriptor sound_stream_fd_; // 当前声音 IIO 字符设备。
+  std::map<fs::path, FileDescriptor> role_directory_fds_; // 原角色目录 → 已固定的目录。
+};
+
+} // namespace
+
+std::unique_ptr<SoundDeviceIo> make_native_sound_io() {
+  return std::make_unique<NativeSoundIo>();
+}
+
+} // namespace edgesense

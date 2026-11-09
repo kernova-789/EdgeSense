@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/sound_contract.hpp"
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -156,7 +157,6 @@ struct SoundStatus {
 
 // 一个声音任务独立保存的证据，不引用下一轮会被覆盖的 attributes。
 struct SoundCaptureEvidence {
-  std::map<std::string, std::string> saved_settings; // 采集前保存、收尾需要恢复的设置。
   std::string scan_layout;              // 本任务实际使用的扫描布局说明。
   std::string source_clock;             // 实际读回的 IIO 时间戳时钟，缺失时为 unknown。
   std::optional<SoundStatus> before_status; // 触发前驱动状态。
@@ -165,10 +165,10 @@ struct SoundCaptureEvidence {
   bool trigger_succeeded = false;       // 同步触发写是否成功返回。
   std::size_t received_samples = 0;      // 收到的字节数折算出的记录数，不等于通过校验的点数。
   std::size_t received_bytes = 0;        // 实际收到的扫描字节数。
-  std::vector<Error> restore_errors;     // 每项配置恢复或读回确认失败的原因。
+  std::vector<Error> cleanup_errors;     // 声音 Buffer 停止、设备核对或清理异常。
 };
 
-// 仅在完整性校验和配置恢复均成功后发布；声音保持未标定的原始计数。
+// 仅在完整性校验和 Buffer 清理均成功后发布；声音保持未标定的原始计数。
 struct SoundBatch {
   std::string id;                       // 服务生成的批次 ID，不单独依赖驱动完成计数。
   std::string operation_id;             // 产生该批数据的任务 ID。
@@ -176,8 +176,8 @@ struct SoundBatch {
   std::string device_generation;        // 采集时绑定的设备代次。
   std::string at;                       // 服务确认完成的 UTC 时间，不是传感器采样起点。
   std::string source_clock;             // IIO 源时间戳所属时钟。
-  double sample_rate = 16000;           // 已核对的声音采样率，Hz。
-  std::size_t expected_samples = 4096;   // 驱动能力要求的批次点数。
+  double sample_rate = SoundHardwareContract::frequency; // 已核对的声音采样率，Hz。
+  std::size_t expected_samples = SoundHardwareContract::batch_samples; // 固定批次点数。
   bool complete = true;                 // 发布时必须已通过全部完整性检查。
   std::vector<std::int32_t> samples;     // 顺序排列的未标定声音计数。
   std::int64_t first_iio_timestamp_ns = 0; // 第一条记录的主机 IIO 时间戳，ns。
@@ -206,7 +206,7 @@ struct Observation {
   std::string device_generation;                    // 本服务代次内的物理设备身份，重连后变化。
   bool sound_capture_busy = false;                 // 声音队列中有执行或等待任务。
   bool sound_capture_waiting_cleanup = false;        // 超时仍等待内核写返回，不能当作健康采集。
-  bool recovery_required = false;                  // 当前设备的配置恢复尚未确认。
+  bool cleanup_required = false;                  // 当前设备的声音 Buffer 清理尚未确认。
   std::chrono::steady_clock::time_point sound_batch_observed_at{}; // 独立声音批次的新鲜度基准。
   std::map<std::string, Measurement> measurements;   // 通道键 → 解析与换算结果。
   std::optional<Error> error;                       // 整轮发现、选择或状态错误。
