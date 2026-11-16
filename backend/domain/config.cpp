@@ -16,19 +16,23 @@ namespace {
 using Json = nlohmann::json; // 仅给类型起别名，方便当前文件书写。
 
 // 配置校验统一抛异常，由 main 输出错误并中止启动。
+// message 是配置错误说明，如 "model 只支持 xyzs / xyz"；不填机器错误码或配置值本身。
 void check(bool condition, const std::string &message) {
   if (!condition) throw std::runtime_error("配置错误：" + message);
 }
 
 // 白名单检查，避免拼错配置项后被悄悄忽略。
+// allowed_fields 是 JSON 字段名集合，如 {"id", "name", "model"}；不是这些字段的值。
 void keys(const Json &json_object, const std::set<std::string> &allowed_fields) {
   for (const auto &field_entry : json_object.items())
     check(allowed_fields.count(field_entry.key()) != 0, "未知配置项：" + field_entry.key());
 }
 
 // 读取必填字符串，同时检查长度及部分控制字符。
+// 返回 field_name 对应的配置文本；例 text(json, "id") 得到 "sensor-1"，必须非空且不含控制字符。
 std::string text(const Json &json_object, const char *field_name, std::size_t max_length = 256) {
   check(json_object.contains(field_name) && json_object.at(field_name).is_string(), std::string(field_name) + " 必须为字符串");
+  // 实际配置值，如字段 name 的 "电机轴承传感器"；这里只做通用字符串校验，具体枚举由调用方检查。
   const auto configured_text = json_object.at(field_name).get<std::string>();
   check(!configured_text.empty() && configured_text.size() <= max_length &&
             configured_text.find_first_of("\r\n\t") == std::string::npos &&
@@ -48,6 +52,7 @@ int integer(const Json &json_object, const char *field_name, int default_value, 
 } // namespace
 
 // 系统时间转 UTC 文本，当前输出到秒；不用于计算超时。
+// 返回 UTC 秒级文本，如 "2026-11-16T03:20:10Z"；末尾 Z 固定，不输出 +08:00 本地时间。
 std::string iso_time(std::chrono::system_clock::time_point system_time) {
   const auto unix_seconds = std::chrono::system_clock::to_time_t(system_time);
   std::tm utc_parts{};
@@ -58,6 +63,7 @@ std::string iso_time(std::chrono::system_clock::time_point system_time) {
 }
 
 // 取得当前系统时间，仅用于可读 UTC 标记，不用于计算超时。
+// 返回本机当前系统时钟的 UTC 文本，例如 "2026-11-16T03:20:10Z"，不是超时计时值。
 std::string utc_now() { return iso_time(std::chrono::system_clock::now()); }
 
 // 文本 → JSON → Config；这里保存期望配置，不代表已在硬件读回。
@@ -94,6 +100,7 @@ Config load_config(const std::filesystem::path &config_path) {
           "corsOrigins 必须为至多 8 项的数组");
     for (const auto &origin_json : config_json.at("corsOrigins")) {
       check(origin_json.is_string(), "origin 必须为字符串");
+      // 配置输入的 origin，例如 "http://localhost:5173"；不能带尾斜杠、网页路径、通配符或查询串。
       const auto allowed_origin = origin_json.get<std::string>();
       const auto scheme_position = allowed_origin.find("://");
       check((allowed_origin.rfind("http://", 0) == 0 || allowed_origin.rfind("https://", 0) == 0) &&
@@ -109,7 +116,7 @@ Config load_config(const std::filesystem::path &config_path) {
   check(config_json.contains("sensors") && config_json.at("sensors").is_array() &&
             !config_json.at("sensors").empty() && config_json.at("sensors").size() <= 16,
         "sensors 需要 1 至 16 项");
-  std::set<std::string> seen_sensor_ids, seen_port_labels, seen_parent_selectors; // set 用于检测重复映射。
+  std::set<std::string> seen_sensor_ids, seen_port_labels, seen_parent_selectors; // 三组去重键分别如 "sensor-1"、"RS485-1"、"serial0-0"；原样检查各类映射是否重复。
   for (const auto &sensor_json : config_json.at("sensors")) {
     check(sensor_json.is_object(), "传感器配置必须为对象");
     keys(sensor_json, {"id", "name", "port", "model", "parent", "baudRate", "sampleRate"});

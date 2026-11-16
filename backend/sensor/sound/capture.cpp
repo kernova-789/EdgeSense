@@ -21,7 +21,7 @@ Result<AcquisitionSnapshot> read_sound_schedule(SysfsIo &attributes, const Devic
   const auto snapshot = read_acquisition_snapshot(attributes, mapping);
   if (!snapshot) return snapshot;
   const auto &state = snapshot.data->state;
-  std::optional<std::string> alternating_sound;
+  std::optional<std::string> alternating_sound; // 交替声音开关的实际读回 "0"/"1"；不涉及交替模式或读取失败时可能为 nullopt。
   if (state.requested_mode == "alternating" || state.applied_mode == "alternating") {
     alternating_sound = attributes.read_text(mapping.feature_path / "sensor_alternating_sound_en").data;
     const auto confirmed = read_acquisition_snapshot(attributes, mapping);
@@ -131,6 +131,7 @@ public:
     return status;
   }
   const ScanLayout &layout() const { return layout_; }
+  // 返回本会话保存的时钟名，如 "realtime"；节点不存在时为 "unknown"，不是时间值。
   const std::string &source_clock() const { return source_clock_; }
 private:
   std::optional<Error> confirm_schedule(bool final) {
@@ -180,6 +181,7 @@ private:
     }
     return std::nullopt;
   }
+  // 成功 data 例 "realtime"/"monotonic"；只在节点不存在时用 "unknown"，其他读取错误仍向上传递。
   Result<std::string> read_clock() {
     const auto clock = attributes_.read_text(mapping_.sound_path / "current_timestamp_clock");
     if (clock || !clock.error || clock.error->system_errno != ENOENT) return clock;
@@ -193,13 +195,14 @@ private:
   IioSession resources_;
   std::uint32_t captures_before_ = 0;
   std::uint64_t initial_config_version_ = 0;
-  std::string initial_mode_;
+  std::string initial_mode_; // 开始会话时的 requested_mode，如 "feature"、"raw"、"alternating"；从驱动读取，用于检测中途配置变化。
   ScanLayout layout_;
-  std::string layout_description_;
-  std::string source_clock_;
+  std::string layout_description_; // 自动生成并整串比较的布局描述，如前缀 "record_bytes=16;in_count0_sound:index=0,type=le:s32/32>>0,offset=0"，不是待写配置。
+  std::string source_clock_; // 会话读取的 IIO 时钟名，例 "realtime"、"monotonic"，缺少时钟节点则为 "unknown"；不手填。
 };
 } // namespace
 
+// revision/generation/operation_id 例 "cfg-9ab7d2" / "device-314159265-0-1" / "sound-1a2b3c4d-1"，由 Collector 和队列传入。
 SoundCaptureOutcome capture_sound(const DeviceMapping &mapping, const std::string &revision,
     const std::string &generation, const std::string &operation_id, const std::atomic<bool> &stopping,
     IioDeviceIo *device_io, std::chrono::milliseconds timeout) {

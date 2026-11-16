@@ -92,11 +92,12 @@ Json feature_json(const Config &config, const DeviceObservation &device, bool de
   return {{"at", feature.feature_at}, {"sampleAgeMs", feature.sample_age_ms ? Json(*feature.sample_age_ms) : Json(nullptr)},
       {"fresh", fresh}, {"coherent", false}, {"values", std::move(values)}, {"report", report_json(feature.report)}};
 }
+// model 是已校验的配置型号，如 "xyzs"；不是 IIO 的 name 或稳定设备 ID。
 Json device_capabilities(const Config &config, const DeviceObservation &device, const std::string &model) {
   const auto &specifications = attributes_for_model(model);
   const bool raw_supported = std::any_of(specifications.begin(), specifications.end(),
       [](const auto &entry) { return entry.second.device_role == "raw"; });
-  std::string reason;
+  std::string reason; // 声音能力不可用原因码，例 "sound_capture_disabled"、"device_missing"；空串表示没有发现阻止条件，不是可读说明。
   if (!device.sound.supported) reason = "model_not_supported";
   else if (!config.enable_sound_capture) reason = "sound_capture_disabled";
   else if (!device.mapping || device.mapping->sound_path.empty()) reason = "device_missing";

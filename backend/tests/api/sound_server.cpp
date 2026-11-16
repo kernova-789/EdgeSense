@@ -18,6 +18,7 @@ int main(int argc, char **argv) {
     auto counters = std::make_shared<std::vector<std::atomic<int>>>(config.sensors.size());
     for (auto &counter : *counters) counter.store(0);
     edgesense::Collector collector(std::move(config),
+        // 下方 operation_id 为真实队列分配的任务 ID，如 "sound-1a2b3c4d-1"；仅样本与批次前缀由本测试执行器模拟。
         [counters](std::size_t index, const edgesense::SoundOperationRequest &request,
                    const std::string &operation_id, const std::atomic<bool> &stopping) {
           const auto sequence = ++counters->at(index);

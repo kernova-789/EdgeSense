@@ -34,6 +34,7 @@ private:
 };
 
 // 保存系统错误编号，并附上当前 I/O 操作的说明。
+// context 是具体失败动作/路径，如 "打开IIO字符设备"；返回 Error 后自动追加系统错误说明。
 Error io_error(const std::string &context, int number = errno) {
   return Error::from_errno(context, number, "capture_io_error");
 }
@@ -52,8 +53,10 @@ public:
     device_lock_fd_.reset();
   }
   // 复用有长度和文本校验的属性读取。
+  // 返回去首尾空白的属性文本，如 buffer/enable 的 "0"；格式同 SysfsIo::read_text，不合成默认值。
   Result<std::string> read_text(const fs::path &path) override { return read_attribute(path); }
   // 相对已固定的角色目录写入一次，避免路径替换导致写错设备。
+  // value 是目标节点的十进制/命令文本，如 "1"（启用/触发）或 "8192"（buffer/length），不传 JSON。
   std::optional<Error> write_text(const fs::path &path, const std::string &value) override {
     FileDescriptor fd;
     for (const auto &role : role_directory_fds_) {
@@ -77,9 +80,10 @@ public:
     return std::nullopt;
   }
   // 枚举有限的扫描开关名称，返回去掉 _en 的字段名。
+  // 返回的名字如 "in_count0_sound"、"in_timestamp"，从扫描 _en 文件去掉后缀获得。
   Result<std::vector<std::string>> scan_channels(const fs::path &device_path) override {
     std::error_code error;
-    std::vector<std::string> names;
+    std::vector<std::string> names; // 本轮找到的字段基本名，如 {"in_count0_sound", "in_timestamp"}，排序后返回；不是完整文件路径。
     fs::directory_iterator iterator(device_path / "scan_elements", error);
     if (error) return failure<std::vector<std::string>>(io_error("读取扫描目录", error.value()));
     for (; iterator != fs::directory_iterator{}; iterator.increment(error)) {
@@ -93,9 +97,11 @@ public:
     return {std::move(names), std::nullopt};
   }
   // 复核父路径、角色名、inode 和字符设备号，形成当前身份指纹。
+  // 返回身份令牌是多行内部文本，例前缀 "父路径\nxyzs"，后接角色 inode 和字符设备号；外部只整串比较。
   Result<std::string> identity(const DeviceMapping &mapping) override {
     std::ostringstream identity;
     identity << mapping.parent << '\n' << mapping.model;
+    // pair.second 是预期 IIO name，如 "ssf_mems_xyzs_sound"；不是 role 文字 "sound" 或配置型号 "xyzs"。
     for (const auto &role : std::array<std::pair<const fs::path *, std::string>, 3>{{
         {&mapping.feature_path, "ssf_mems_" + mapping.model},
         {&mapping.raw_path, "ssf_mems_" + mapping.model + "_raw"},

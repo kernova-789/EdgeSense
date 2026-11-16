@@ -6,13 +6,14 @@
 
 namespace edgesense {
 
+// text 来自 sensor_acquisition_status；完整示例见同名头文件，内容由空格分隔的键值对组成，如 "connection=ready ..."。
 Result<AcquisitionState> parse_acquisition_state(const std::string &text) {
   const auto invalid = []() -> Result<AcquisitionState> {
     return {std::nullopt, Error{"invalid_acquisition_status", "调度状态字段缺失、重复或无效"}};
   };
-  std::map<std::string, std::string> fields;
+  std::map<std::string, std::string> fields; // 字段名 → 原始值，例 {"connection", "ready"}、{"config_version", "8"}；后续校验枚举和整数。
   std::istringstream tokens(text);
-  std::string token;
+  std::string token; // 逐个读到的 key=value，例 "connection=ready"；不包含键值对之间的空格。
   while (tokens >> token) {
     const auto separator = token.find('=');
     if (separator == std::string::npos || separator == 0 || separator + 1 == token.size() ||
@@ -25,9 +26,12 @@ Result<AcquisitionState> parse_acquisition_state(const std::string &text) {
     if (!fields.count(name)) return invalid();
   for (const auto *name : {"busy", "manual_active", "manual_pending", "config_pending"})
     if (fields.at(name) != "0" && fields.at(name) != "1") return invalid();
+  // 连接阶段白名单，例如 "ready"；与驱动 connection 输出对应，不包含属性名或完整 key=value。
   static const std::set<std::string> connections{"startup", "matching", "switching", "configuring",
       "verifying", "ready", "backoff", "stopped"};
+  // 实际路线白名单，例如 "none" 或 "sound"；不把 "alternating" 当作实际路线。
   static const std::set<std::string> routes{"none", "feature", "raw", "sound"};
+  // 请求/生效模式白名单，例如 "alternating"；applied_mode 的启动值 "none" 在下方单独允许。
   static const std::set<std::string> modes{"feature", "raw", "sound", "alternating"};
   if (!connections.count(fields.at("connection")) || !routes.count(fields.at("route")) ||
       !modes.count(fields.at("requested_mode")) ||

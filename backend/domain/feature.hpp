@@ -14,9 +14,9 @@ struct Measurement {
 
 // 特征缓存观察结果；并不声明同轮硬件采样或特征 Buffer 帧。
 struct FeatureObservation {
-  std::map<std::string, Measurement> measurements;
+  std::map<std::string, Measurement> measurements; // 键是通道业务名，例 "temp"、"accel_x_rms"；不是 "in_temp_raw"；值保留该通道读数和错误。
   std::optional<std::uint64_t> sample_age_ms;
-  std::string feature_at;
+  std::string feature_at; // 按样本年龄估算的 UTC，例 "2026-11-16T03:20:09Z"；年龄无效时为空；自动计算，不是 IIO 源时间戳。
   std::chrono::steady_clock::time_point age_observed_at{};
   OperationReport report;
 };

@@ -28,9 +28,11 @@ std::vector<SensorConfig> sensors() {
   return {{"one", "first", "RS485-1", "xyzs", "serial0-0"},
           {"two", "second", "RS485-2", "xyzs", "serial1-0"}};
 }
+// id 是测试客户端去重 ID，如 "before-start"；cfg-one/generation-one 为注入校验器使用的占位值，不是生产格式示例。
 SoundOperationRequest request(const std::string &id) {
   return {"feature/sensor_sound_capture", "1", "cfg-one", "generation-one", id};
 }
+// id 是队列传给执行器的任务 ID，如 "sound-1a2b3c4d-1"；本测试使用 "batch-" 前缀模拟成功批次。
 SoundCaptureOutcome success(const std::string &id) {
   auto batch = std::make_shared<SoundBatch>();
   batch->id = "batch-" + id;
@@ -39,6 +41,7 @@ SoundCaptureOutcome success(const std::string &id) {
   outcome.batch = std::move(batch);
   return outcome;
 }
+// id 填 submit 返回的任务 ID，如 "sound-1a2b3c4d-1"；轮询该任务，不能填 request 的客户端 ID。
 SoundOperation terminal(SoundOperations &operations, std::size_t index, const std::string &id) {
   SoundOperation result;
   until([&] {
@@ -191,7 +194,7 @@ void exceptions_and_stopping() {
 void bounded_retention_preserves_first_request() {
   SoundOperations operations(sensors(), [](auto, const auto &, const auto &id, const auto &) { return success(id); }, {});
   operations.start();
-  std::string first_id;
+  std::string first_id; // 记录首次受理任务的 id，如 "sound-1a2b3c4d-1"；用于验证预算耗尽后重试仍能找回原任务。
   bool budget_reached = false;
   for (int index = 0; index < 1100; ++index) {
     const auto reply = operations.submit(0, request("bounded-" + std::to_string(index)));

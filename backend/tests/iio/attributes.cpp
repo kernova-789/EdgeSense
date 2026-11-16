@@ -29,6 +29,7 @@ void check(bool condition, const char *message) {
   ++checks;
 }
 
+// text 是模拟属性原文，如 "16000"，函数补换行；只写入夹具临时目录。
 void write(const fs::path &path, const std::string &text) {
   fs::create_directories(path.parent_path());
   std::ofstream stream(path);
@@ -55,6 +56,7 @@ struct Descriptor {
   ~Descriptor() { if (fd >= 0) ::close(fd); }
 };
 
+// parent 如 "serial0-0"，name 如 "ssf_mems_xyzs_sound"；两者共同生成临时物理目录和 IIO 链接。
 fs::path device(const fs::path &root, const std::string &parent, int number,
                 const std::string &name) {
   const auto actual = root / "physical" / parent / ("iio:device" + std::to_string(number));
@@ -64,6 +66,7 @@ fs::path device(const fs::path &root, const std::string &parent, int number,
   return actual;
 }
 
+// model 如 "xyz"/"xyzs"；用于生成 name="ssf_mems_xyzs" 和一组模拟特征读回，不是配置设备 ID。
 void feature_input(const fs::path &feature, const std::string &model = "xyzs") {
   write(feature / "name", "ssf_mems_" + model);
   write(feature / "sensor_online", "1");
@@ -76,6 +79,7 @@ void feature_input(const fs::path &feature, const std::string &model = "xyzs") {
   write(feature / "in_temp_scale", "10");
 }
 
+// role/path 如 "feature" / "sensor_online"；内部查询键为 "feature/sensor_online"，不能重复 role 前缀。
 const AttributeSpec *find_spec(const AttributeProfile &specs,
                                const std::string &role, const std::string &path) {
   const auto found = specs.find(role + "/" + path);
@@ -140,6 +144,7 @@ void verify_sound_and_unsupported() {
   feature_input(feature);
   write(sound / "sampling_frequency", "16000");
   write(sound / "sound_batch_samples", "4096");
+  // 完整的合法声音状态基线；如 packets=64、captures=7、error=0，下文会改变字段验证异常处理。
   const std::string valid_status =
       "active=0 packets=64 sequence_gaps=0 crc_errors=0 ignored_bytes=0 buffer_drops=0 captures=7 error=0";
   write(sound / "sound_capture_status", valid_status);

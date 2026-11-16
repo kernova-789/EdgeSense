@@ -16,12 +16,12 @@ struct SoundStatus {
 
 // 仅在完整性校验和 Buffer 清理均成功后发布；声音保持未标定的原始计数。
 struct SoundBatch {
-  std::string id;                       // 服务生成的批次 ID，不单独依赖驱动完成计数。
-  std::string operation_id;             // 产生该批数据的任务 ID。
-  std::string revision;                 // 采集时绑定的配置修订。
-  std::string device_generation;        // 采集时绑定的设备代次。
-  std::string at;                       // 服务确认完成的 UTC 时间，不是传感器采样起点。
-  std::string source_clock;             // IIO 源时间戳所属时钟。
+  std::string id; // 批次 ID，由 operation_id 加 "-sound" 生成；例 "sound-1a2b3c4d-1-sound"，不需手填。
+  std::string operation_id; // 产生本批次的任务 ID；例 "sound-1a2b3c4d-1"；用于关联任务，不能拿另一次任务的 ID 代替。
+  std::string revision; // 复制采集所绑定的 SensorConfig::revision；例 "cfg-9ab7d2"；与驱动 config_version 数字不是同一概念。
+  std::string device_generation; // 复制任务绑定的设备代次；例 "device-314159265-0-1"；重连后新批次应属于新的代次。
+  std::string at; // 主机完成本批次校验时的 UTC，例 "2026-11-16T03:20:11Z"；发布仍要等清理成功，不是采样起点。
+  std::string source_clock; // 读自声音节点 current_timestamp_clock；例 "realtime" 或 "monotonic"，节点不存在时 "unknown"；不手填、不凭时间戳数值猜。
   double sample_rate = SoundHardwareContract::frequency; // 已核对的声音采样率，Hz。
   std::vector<std::int32_t> samples;     // 顺序排列的未标定声音计数。
   std::int64_t first_iio_timestamp_ns = 0; // 第一条记录的主机 IIO 时间戳，ns。

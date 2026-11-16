@@ -90,6 +90,7 @@ std::optional<Error> Collector::validate_sound(std::size_t index, const SoundOpe
 }
 
 // 在设备 I/O 锁内复核身份、执行采集并发布经过确认的批次。
+// operation_id 为队列提供的任务 ID，如 "sound-1a2b3c4d-1"；绑定新批次并用于发布后查询。
 SoundCaptureOutcome Collector::execute_sound(std::size_t index, const SoundOperationRequest &request,
     const std::string &operation_id, const std::atomic<bool> &stopping) {
   std::lock_guard<std::mutex> device_lock(*device_io_mutexes_.at(index));
@@ -129,6 +130,7 @@ OperationReply Collector::submit_sound(std::size_t index, const SoundOperationRe
   return sound_operations_.submit(index, request);
 }
 // 返回指定设备的任务快照。
+// id 是 submit_sound 返回的任务 ID，如 "sound-1a2b3c4d-1"，不是客户端请求 ID 或批次 ID。
 OperationReply Collector::sound_operation(std::size_t index, const std::string &id) const {
   return sound_operations_.get(index, id);
 }

@@ -28,7 +28,7 @@ private:
   OperationContext &operation_;
   bool ownership_attempted_ = false;
   bool buffer_owned_ = false;
-  std::string identity_;
+  std::string identity_; // acquire 时从 DeviceAccess::identity 取得的多行身份令牌，例前缀 "父路径\nxyzs"；未取得时为空，不手填。
 };
 
 } // namespace edgesense

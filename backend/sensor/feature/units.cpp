@@ -25,6 +25,7 @@ const char *unit_name(Unit unit) {
 Result<Quantity> convert_raw(double raw_value, double scale_factor, double offset_value,
                              Unit iio_unit, Unit output_unit) {
   // 无捕获 lambda 统一组装失败结果，错误中没有系统调用 errno。
+  // message 填可读失败原因，如 "原始值、scale 或 offset 无效"；机器码固定为 invalid_quantity。
   const auto invalid_quantity = [](const std::string &message) -> Result<Quantity> {
     return {std::nullopt, Error{"invalid_quantity", message}};
   };

@@ -86,8 +86,8 @@ class FakeSoundIo : public IioDeviceIo {
 public:
   DeviceMapping mapping{"/physical/serial0-0", "xyzs", "/physical/serial0-0/iio:device1",
                          "/physical/serial0-0/iio:device2", "/physical/serial0-0/iio:device3", {}};
-  std::map<fs::path, std::string> files;
-  std::vector<std::pair<fs::path, std::string>> writes;
+  std::map<fs::path, std::string> files; // 模拟节点路径 → 文本，如 {mapping.sound_path/"buffer/enable", "0"}；仅供主机夹具，不是真实 sysfs。
+  std::vector<std::pair<fs::path, std::string>> writes; // 记录模拟写入的路径和值，如 {mapping.sound_path/"buffer/enable", "1"}；用于核对没有额外写命令。
   std::map<fs::path, unsigned> reads;
   std::mutex mutex;
   std::condition_variable condition;
@@ -148,9 +148,12 @@ public:
         ? "le:s32/32>>0" : name == "in_timestamp" ? "le:s64/64>>0" : "le:u16/16>>0";
     }
   }
+  // 返回四个声音字段基本名，例如 "in_count0_sound"；不含 scan_elements/ 或 _type 后缀。
   std::vector<std::string> names() const {
     return {"in_count0_sound", "in_count1_packet_sequence", "in_count2_sample_index", "in_timestamp"};
   }
+  // requested/applied 是模式文本，如 "alternating"/"raw"；version 是无符号十进制文本，如 "8"；返回完整模拟调度状态行。
+  // 测试也会故意传入边界或非法文本验证解析器，不表示生产允许这些值。
   static std::string schedule(const std::string &requested = "alternating",
       const std::string &applied = "alternating", bool pending = false,
       const std::string &version = "8") {
@@ -159,10 +162,12 @@ public:
       " config_version=" + version + " applied_config_version=" + (pending ? "6" : version) +
       " config_pending=" + (pending ? "1" : "0");
   }
+  // 返回完整模拟声音状态，例前缀 "active=0 packets=64"；后接所有质量/完成计数字段，不能只传此示例前缀给解析器。
   std::string status(unsigned packets) const {
     return "active=0 packets=" + std::to_string(packets) + " sequence_gaps=" + (bad_quality ? "1" : "0") +
       " crc_errors=0 ignored_bytes=0 buffer_drops=0 captures=" + std::to_string(captures) + " error=0";
   }
+  // 返回 files 中的模拟文本，如 "0"；特定用例可注入 malformed 文本或读取错误，用来验证拒绝路径。
   Result<std::string> read_text(const fs::path &path) override {
     std::lock_guard<std::mutex> lock(mutex);
     ++reads[path];
@@ -174,6 +179,7 @@ public:
     if (found == files.end()) return {std::nullopt, Error{"ENOENT", "missing test attribute", ENOENT}};
     return {found->second, std::nullopt};
   }
+  // value 是被测采集器写来的文本，如 "1"（启用/触发）；只在模拟容器记录，不写实际硬件。
   std::optional<Error> write_text(const fs::path &path, const std::string &value) override {
     if (path == mapping.feature_path / "sensor_sound_capture") {
       trigger_inflight.store(true);
@@ -226,7 +232,9 @@ public:
     }
     return std::nullopt;
   }
+  // 返回 names() 的模拟字段基本名列表，例如 "in_timestamp"；设备路径参数在这个夹具中不参与选择。
   Result<std::vector<std::string>> scan_channels(const fs::path &) override { return {names(), std::nullopt}; }
+  // 返回本夹具的 "test-generation" 或 "new-generation"；不要求符合生产多行指纹格式，仅验证前后身份比较。
   Result<std::string> identity(const DeviceMapping &) override {
     std::lock_guard<std::mutex> lock(mutex);
     return {changed ? "new-generation" : "test-generation", std::nullopt};
@@ -431,6 +439,7 @@ void capture_tests() {
   check(parse_acquisition_state(valid_state).data.has_value(), "valid scheduler state rejected");
   check(parse_acquisition_state(FakeSoundIo::schedule("raw", "raw", false,
         "18446744073709551615")).data.has_value(), "uint64 configuration version rejected");
+  // before/after 是状态行内的替换文本，如 "busy=1" / "busy=2"；用于有意构造非法驱动读回。
   const auto with_value = [&](const std::string &before, const std::string &after) {
     auto text = valid_state;
     text.replace(text.find(before), before.size(), after);
@@ -535,6 +544,7 @@ void native_guard_test() {
   mapping.model = "xyzs";
   mapping.feature_path = fs::path(mapping.parent) / "iio:device999997";
   mapping.sound_path = fs::path(mapping.parent) / "iio:device999998";
+  // value 是临时文件内容，如 name 节点的 "ssf_mems_xyzs" 或 dev 节点的 "1:3"；不触及真实设备。
   const auto write_file = [](const fs::path &path, const std::string &value) {
     fs::create_directories(path.parent_path());
     std::ofstream(path) << value << '\n';
@@ -548,7 +558,7 @@ void native_guard_test() {
   const std::atomic<bool> stopped{false};
   const auto result = capture_sound(mapping, "r", "g", "op", stopped);
   check(result.report.error && result.report.error->code == "invalid_iio_device" && !result.report.before_state && !result.report.after_state, "production accepted ordinary sysfs fixture as real character device");
-  std::string mode;
+  std::string mode; // 从临时 sensor_acquisition_mode 读回的文本，预期 "alternating"；用于验证预检失败没有修改模式。
   std::ifstream(mapping.feature_path / "sensor_acquisition_mode") >> mode;
   check(mode == "alternating", "character-device preflight failure modified sysfs fixture");
 }

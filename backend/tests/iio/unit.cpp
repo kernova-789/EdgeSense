@@ -30,6 +30,7 @@ void near(double actual, double expected) {
   check(std::abs(actual - expected) < 1e-9, "unit conversion mismatch");
 }
 // 以下写入只发生在测试临时目录，用普通文件模拟 sysfs 属性。
+// attribute_text 是模拟节点内容，如 "2500" 或 "10"，函数补换行；不是要写到真实传感器的命令。
 void write(const fs::path &path, const std::string &attribute_text) {
   fs::create_directories(path.parent_path());
   std::ofstream fixture_stream(path);
@@ -49,6 +50,7 @@ struct Temporary {
 };
 
 // 模拟“物理父目录 + IIO 符号链接”，用于检查同型号设备的配对规则。
+// parent 是临时目录末级名，如 "serial0-0"；name 是驱动 IIO 名，如 "ssf_mems_xyzs_sound"，不是型号 "xyzs"。
 fs::path device(const fs::path &root, const std::string &parent,
                 int index, const std::string &name) {
   const auto actual = root / "physical" / parent / ("iio:device" + std::to_string(index));

@@ -13,7 +13,7 @@ Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path 
   if (filesystem_error)
     return failure<std::vector<DeviceMapping>>(
         "discovery_failed", filesystem_error.message(), filesystem_error.value());
-  std::map<std::string, DeviceMapping> devices_by_parent; // 完整父路径 → 同一物理实例。
+  std::map<std::string, DeviceMapping> devices_by_parent; // 键为 canonical 物理父路径，示意 "/sys/devices/platform/serial0/serial0-0"；同父设备的各 IIO 角色放入同一映射。
   std::size_t entry_count = 0;
   for (auto entry_iterator = directory_entries;
        entry_iterator != std::filesystem::directory_iterator{};
@@ -28,7 +28,7 @@ Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path 
     if (device_number.empty() || device_number.find_first_not_of("0123456789") != std::string::npos) continue;
     const auto iio_name_result = read_attribute(device_link / "name");
     if (!iio_name_result) continue;
-    std::string model_name, role_name;
+    std::string model_name, role_name; // 识别结果，如 model_name="xyzs"、role_name="sound"；未匹配时为空；role 只取 feature/raw/sound。
     for (const auto *candidate_model : {"xyzs", "xyz"}) {
       const auto iio_base_name = std::string("ssf_mems_") + candidate_model;
       if (*iio_name_result.data == iio_base_name) { model_name = candidate_model; role_name = "feature"; }

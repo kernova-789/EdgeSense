@@ -22,6 +22,7 @@ AttributeProfile make_profile(std::vector<AttributeSpec> specs) {
 } // namespace
 
 // 为一个扫描字段添加 _en、_index、_type 的读取约定。
+// device_role 例 "sound"；channel_base 例 "in_count0_sound"，生成 scan_elements/in_count0_sound_en 等相对路径。
 void append_scan_attribute_specs(std::vector<AttributeSpec> &attribute_list,
                                  const std::string &device_role,
                                  const std::string &channel_base) {
@@ -35,6 +36,7 @@ void append_scan_attribute_specs(std::vector<AttributeSpec> &attribute_list,
 }
 
 // 添加角色名、时间戳时钟及缓冲状态的有限属性清单。
+// device_role 为 "feature"/"raw"/"sound" 中之一，如 "raw"，不是设备目录或型号。
 void append_buffer_attribute_specs(std::vector<AttributeSpec> &attribute_list,
                                    const std::string &device_role) {
   attribute_list.push_back({device_role, "name", Access::read_only, false, Policy::session});
@@ -113,7 +115,9 @@ void append_common_attribute_specs(std::vector<AttributeSpec> &attribute_list,
 }
 
 // 通过型号注册表取得固定描述，不在采集流程中堆叠型号分支。
+// model_name 仅 "xyz"/"xyzs"，如 "xyzs"；返回对应静态规范，不使用动态 IIO 编号。
 const AttributeProfile &attributes_for_model(const std::string &model_name) {
+  // 键是型号，如 "xyzs"；每张表内的键是完整属性键，如 "sound/buffer/enable"。
   static const std::map<std::string, AttributeProfile> attribute_tables{
       {"xyz", make_profile(xyz_attributes())}, {"xyzs", make_profile(xyzs_attributes())}};
   return attribute_tables.at(model_name);
@@ -123,6 +127,7 @@ const AttributeProfile &attributes_for_model(const std::string &model_name) {
 const AttributeProfile &all_attribute_specs() {
   static const auto combined_attributes = [] {
     AttributeProfile unique_attributes;
+    // 循环字符串取 "xyz" 与 "xyzs"，用于合并已知规范；不是来自外部的任意型号名。
     for (const std::string model_name : {"xyz", "xyzs"})
       for (const auto &attribute : attributes_for_model(model_name))
         unique_attributes.emplace(attribute);

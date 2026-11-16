@@ -9,10 +9,11 @@ Result<SoundStatus> invalid_sound_status() {
 }
 }
 // 解析键值对，要求八个状态字段完整、唯一且范围正确。
+// status_text 是完整驱动状态，如 "active=0 packets=64 sequence_gaps=0 crc_errors=0 ignored_bytes=0 buffer_drops=0 captures=7 error=0"。
 Result<SoundStatus> parse_sound_status(const std::string &status_text) {
   std::istringstream tokens(status_text);
-  std::map<std::string, std::int64_t> fields;
-  std::string token;
+  std::map<std::string, std::int64_t> fields; // 状态字段名 → 已解析整数，如 {"packets", 64}、{"error", -5}；键不带 "sound/" 前缀。
+  std::string token; // 逐项读取的 key=value，如 "packets=64"；不是整个状态行。
   while (tokens >> token) {
     const auto separator = token.find('=');
     if (separator == std::string::npos || separator == 0 || separator + 1 == token.size())
@@ -43,6 +44,7 @@ Result<SoundStatus> parse_sound_status(const std::string &status_text) {
   return {status, std::nullopt};
 }
 
+// alternating_sound_enabled 仅为实际开关读回 "0"/"1"，nullopt 表示未确认；不能以 "false" 或空串替代 "0"。
 std::optional<Error> manual_sound_schedule_error(const AcquisitionState &state,
     const std::optional<std::string> &alternating_sound_enabled) {
   if (state.requested_mode == "sound" || state.applied_mode == "sound")
@@ -81,6 +83,7 @@ std::optional<Error> sound_capture_precondition(bool online, const SoundObservat
   if (!online) return Error{"offline", "设备尚未上线"};
   if (!sound.status) return Error{"invalid_sound_status", "尚无有效声音状态读回"};
   if (sound.status->active) return Error{"device_busy", "驱动正在执行声音采集"};
+  // key 例 "sound/buffer/enable"；返回该节点文本如 "0"，缺失或有错误为 nullopt，不编造默认值。
   const auto text = [&](const char *key) -> std::optional<std::string> {
     const auto value = properties.find(key);
     if (value == properties.end() || value->second.error) return std::nullopt;

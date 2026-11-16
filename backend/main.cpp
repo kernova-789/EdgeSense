@@ -35,6 +35,7 @@ int main(int argc, char **argv) {
     bool discover = false, once = false, custom_root = false;
     // argv[0] 为程序名；带值的选项用 ++i 取下一项，并跳过该参数值。
     for (int i = 1; i < argc; ++i) {
+      // 当前命令行选项，如 "--config"、"--once"；--config 后的文件名由下方 ++i 单独取出。
       const std::string argument = argv[i];
       if (argument == "--help" || argument == "-h") { usage(); return 0; }
       if (argument == "--discover") discover = true;

@@ -28,6 +28,7 @@ std::size_t aligned(std::size_t offset, std::size_t alignment) {
 } // namespace
 
 // 拆解端序、符号、有效位、存储位、重复数及移位，并检查支持范围。
+// type_text 来自 _type 节点，如 "le:s32/32>>0"；不是 "int32_t" 或只含 "s32" 的缩写。
 Result<ScanType> parse_scan_type(const std::string &type_text) {
   static const std::regex pattern(R"((le|be):([su])([0-9]+)/([0-9]+)(?:X([0-9]+))?(?:>>([0-9]+))?)");
   std::smatch parts;
@@ -49,7 +50,7 @@ Result<ScanLayout> make_scan_layout(std::vector<ScanFieldSpec> fields) {
     return left.index < right.index;
   });
   ScanLayout layout;
-  std::set<std::string> names;
+  std::set<std::string> names; // 已经见过的扫描基本名，如 "in_count0_sound"；用于拒绝同一布局的重复字段。
   std::set<unsigned> indices;
   std::size_t alignment = 1;
   for (const auto &spec : fields) {
@@ -105,6 +106,7 @@ Result<ScanRecord> decode_scan_record(const ScanLayout &layout,
 }
 
 // 保存实际字段顺序、编码和字节偏移，便于对照采集证据。
+// 返回自动生成的文本，例前缀 "record_bytes=16;in_count0_sound:index=0,type=le:s32/32>>0,offset=0"；各字段依次追加。
 std::string describe_scan_layout(const ScanLayout &layout) {
   std::ostringstream text;
   text << "record_bytes=" << layout.record_size_bytes;

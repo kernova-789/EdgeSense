@@ -12,6 +12,7 @@ namespace edgesense {
 namespace {
 
 // 只去掉首尾的空格、制表符和换行，不修改中间内容。
+// attribute_text 是原始文本，如 " 2500\n"；返回 "2500"，全空白返回空串，调用方决定是否报错。
 std::string trim(std::string attribute_text) {
   const auto first_non_whitespace = attribute_text.find_first_not_of(" \t\r\n");
   if (first_non_whitespace == std::string::npos) return {};
@@ -23,7 +24,8 @@ std::string trim(std::string attribute_text) {
 } // namespace
 
 // 读取有长度上限的文本，返回原始错误；也供配置文件读取复用。
-//从文件路径中读出字符串内容
+// 从文件路径中读出字符串内容
+// 成功 data 例 "2500" 或完整配置 JSON；失败只返回 Error；底层路径必须是真实文件路径，不是 role/path 属性键。
 Result<std::string> read_attribute(const std::filesystem::path &attribute_path) {
   // :: 指定全局 Linux 函数；只读、exec 时关闭。O_NONBLOCK 不等于读取超时。
   const int file_descriptor = ::open(attribute_path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -42,7 +44,7 @@ Result<std::string> read_attribute(const std::filesystem::path &attribute_path) 
   // || 短路：fstat 失败时，不再检查尚不可用的 st_mode。
   if (::fstat(file_descriptor, &file_info) != 0 || !S_ISREG(file_info.st_mode))
     return failure<std::string>("invalid_attribute", "属性必须为普通文件：" + attribute_path.string());
-  std::string attribute_text;
+  std::string attribute_text; // 逐块累积的原始文件内容，例 "2500\n"；返回前去首尾空白；也可能是多行 JSON，不手工固定内容。
   // 文本按 4096 字节分块读取，与原始采样点数量无关。
   std::array<char, 4096> read_buffer{};
   for (;;) {
@@ -67,7 +69,8 @@ Result<std::string> read_attribute(const std::filesystem::path &attribute_path) 
 }
 
 // 严格解析完整的十进制整数；不接受溢出或 "2500abc" 这样的尾随内容。
-//将字符串数字转换为数字
+// 将字符串数字转换为数字
+// number_text 如 "2500" 或 "-120"；输入不含单位，必须整串解析成功，"2500abc" 失败。
 Result<std::int64_t> parse_integer(const std::string &number_text) {
   std::int64_t integer_value = 0;
   // 解析整段文本；数字写入 integer_value，parse_status 保存状态和停止位置。
@@ -80,7 +83,8 @@ Result<std::int64_t> parse_integer(const std::string &number_text) {
 }
 
 // 与整数解析统一使用 from_chars；拒绝尾随内容、越界和非有限数值。
-//把整段文本解析成一个有限的 double 数值，当前主要用于解析 scale 和 offset
+// 把整段文本解析成一个有限的 double 数值，当前主要用于解析 scale 和 offset
+// number_text 如 "0.001" 或 "1.25e-3"；输入不含单位，结果必须有限且无越界。
 Result<double> parse_decimal(const std::string &number_text) {
   double decimal_value = 0;
   // 默认支持普通小数和科学计数法；不依赖 locale，不跳过空白，不接受开头正号。

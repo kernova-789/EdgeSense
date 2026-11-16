@@ -11,6 +11,7 @@ namespace {
 constexpr auto slow_read_interval = std::chrono::seconds{30};
 
 // 路径、型号、修订和目录 inode 共同决定缓存是否仍属于当前设备。
+// revision 如 "cfg-9ab7d2"；返回自动拼接的多行指纹，如 "父路径\nxyzs\ncfg-9ab7d2\n角色路径:1:12345"（格式示意）。
 std::string mapping_identity(const DeviceMapping &mapping, const std::string &revision) {
   std::ostringstream identity;
   identity << mapping.parent << '\n' << mapping.model << '\n' << revision;
@@ -27,6 +28,7 @@ std::string mapping_identity(const DeviceMapping &mapping, const std::string &re
 } // namespace
 
 // 本轮绑定静态规范和动态记录，设备变化时失效旧缓存。
+// revision 复制配置修订，例如 "cfg-9ab7d2"，不填固件版本；规范和映射由外部提供稳定生命周期。
 AttributeReader::AttributeReader(const DeviceMapping &mapping, const std::string &revision,
                                  const AttributeProfile &profile, AttributeObservations &observations, AttributeCache *cache,
                                  std::chrono::steady_clock::time_point cache_now)
@@ -54,6 +56,7 @@ std::optional<Error> AttributeReader::verify_identity() const {
 }
 
 // 将 feature/raw/sound 角色映射到实际发现的目录。
+// device_role 只用 "feature"/"raw"/"sound"，例如 "sound"；其他文本返回空路径。
 const std::filesystem::path &AttributeReader::role_path(const std::string &device_role) const {
   if (device_role == "feature") return mapping_.feature_path;
   if (device_role == "raw") return mapping_.raw_path;
@@ -63,6 +66,7 @@ const std::filesystem::path &AttributeReader::role_path(const std::string &devic
 }
 
 // 检查白名单、单轮去重和跨轮刷新策略，再记录文本及支持状态。
+// device_role 例 "sound"，attribute_path 例 "buffer/enable"；合成键为 "sound/buffer/enable"；成功文本例 "0"。
 Result<std::string> AttributeReader::read(const std::string &device_role,
                                          const std::string &attribute_path, bool fresh) {
   const auto key = device_role + "/" + attribute_path;
@@ -134,6 +138,7 @@ void AttributeReader::read_remaining(std::optional<DeviceRole> role) {
 }
 
 // 保留原属性文本，同时附上解析失败原因。
+// key 例 "sound/sound_capture_status"；只给已记录属性附加错误，原文和读取时间仍保留。
 void AttributeReader::record_validation_error(const std::string &key, const Error &error) {
   observations_.at(key).error = error;
 }

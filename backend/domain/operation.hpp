@@ -24,8 +24,8 @@ struct OperationReport {
   DeviceRole route = DeviceRole::feature;
   OperationKind kind = OperationKind::observation;
   OperationPhase phase = OperationPhase::preparing;
-  std::string started_at;
-  std::string finished_at;
+  std::string started_at; // 操作开始执行的 UTC，例 "2026-11-16T03:20:10Z"；未执行/仍排队时可为空；由操作上下文生成。
+  std::string finished_at; // 操作结束的 UTC，例 "2026-11-16T03:20:11Z"；尚未结束为空；由 finish_operation 生成。
   std::optional<AcquisitionSnapshot> before_state;
   std::optional<AcquisitionSnapshot> after_state;
   std::optional<Error> error;

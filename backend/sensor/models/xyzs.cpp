@@ -9,6 +9,7 @@ std::vector<Channel> xyzs_channels() {
   std::vector<Channel> channel_list{{"temp", Unit::milli_celsius, Unit::celsius}};
   for (const char axis : std::string("xyz")) {
     append_common_axis_channels(channel_list, axis);
+    // 轴名字符串仅 "x"/"y"/"z"，如 "x"；用来组合位移或通道属性名，不带 in_ 前缀。
     const std::string axis_name(1, axis);
     channel_list.push_back({"accel_" + axis_name + "_high_freq_rms",
                             Unit::acceleration, Unit::acceleration});

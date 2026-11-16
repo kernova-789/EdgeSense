@@ -16,16 +16,18 @@ namespace edgesense {
 
 // 错误记录；业务错误与底层系统错误分开保存。
 struct Error {
-  std::string code;           // 程序可识别的错误代码。
-  std::string message;        // 供用户或日志阅读的说明。
+  std::string code; // 稳定错误码；例 "ENOENT"（节点缺失）、"invalid_decimal"（数字解析失败），由错误产生处设置。
+  std::string message; // 可读错误说明；例 "不是有限的十进制数"；I/O 错误通常含实际属性路径。
   int system_errno = 0;      // 底层 errno；未附带系统错误时为 0。
 
   // 快捷构造通用业务逻辑错误。
+  // code/message 分别填机器码与说明；例 Error::make("device_busy", "设备正在采集")，不把说明当错误码。
   static Error make(std::string code, std::string message, int system_errno = 0) {
     return {std::move(code), std::move(message), system_errno};
   }
 
   // 快捷构造系统 I/O 错误（内部自动封装 std::error_code）。
+  // context 填失败操作或实际路径，例 "打开写属性 /sys/bus/iio/devices/iio:device2/buffer/enable"；系统错误说明自动追加。
   static Error from_errno(const std::string &context, int number = errno,
                           const char *default_code = "io_error") {
     const char *code = default_code;
@@ -59,12 +61,14 @@ Result<T> failure(Error error) {
 
 // 构造业务逻辑失败 Result<T>：data 无值，error 保存业务原因及可选 errno。
 template <typename T>
+// error_code/error_message 与 Error 字段同义；例 failure<int>("invalid_integer", "不是有效的十进制整数")。
 Result<T> failure(std::string error_code, std::string error_message, int system_errno = 0) {
   return {std::nullopt, Error::make(std::move(error_code), std::move(error_message), system_errno)};
 }
 
 // 构造系统 I/O 失败 Result<T>：统一封装 std::error_code 说明并保留 errno。
 template <typename T>
+// context 是 I/O 上下文，例 "/sys/bus/iio/devices/iio:device0/in_temp_raw"；不填 "ENOENT" 代替路径。
 Result<T> io_failure(const std::string &context, int system_errno = errno) {
   return failure<T>(Error::from_errno(context, system_errno));
 }
@@ -93,26 +97,26 @@ struct Quantity {
 
 // 单只传感器的期望配置，不代表硬件已确认生效。
 struct SensorConfig {
-  std::string id;              // 稳定业务 ID，不随 IIO 编号变化。
-  std::string name;            // 用户可修改的显示名称。
-  std::string port;            // 机壳接口标签，如 RS485-1。
-  std::string model;           // 预期驱动型号：xyzs / xyz。
-  std::string parent;          // 完整 canonical 父路径或无歧义 serdev 名称。
+  std::string id; // 配置填写的稳定 ID；例 "sensor-1"；1～64 字节，仅 ASCII 字母/数字/连字符/下划线，各设备唯一。
+  std::string name; // 配置填写的显示名称；例 "电机轴承温振声传感器"；1～256 字节，不含换行、制表符或 NUL。
+  std::string port; // 配置填写的机壳接口标签；例 "RS485-1"；1～64 字节，各设备唯一，不填 "/dev/ttyS0"。
+  std::string model; // 配置填写的预期型号；仅 "xyz" 或 "xyzs"，例 "xyzs"；不是 "ssf_mems_xyzs" 这样的 IIO 名称。
+  std::string parent; // 配置填写物理父设备选择器；例 "serial0-0"，也可填 --discover 返回的完整父路径；不填 iio:deviceN。
   int baud_rate = 128000;      // 期望串口速率，bit/s。
   double sample_rate = 5333.4; // 期望传感器采样率，Hz。
-  std::string revision = "1";  // 配置变化标识，不是固件版本。
+  std::string revision = "1"; // load_config 自动生成 "cfg-" 加十六进制配置指纹，例 "cfg-9ab7d2"；"1" 是直接构造的默认值，不是固件号。
 };
 
 // 服务配置；启动时加载，供发现、采集和 HTTP 共用。
 struct Config {
   std::filesystem::path iio_root = "/sys/bus/iio/devices"; // IIO 属性根目录。
   std::filesystem::path web_root;         // 静态网页目录；默认空。
-  std::string host = "127.0.0.1";          // HTTP 监听地址。
+  std::string host = "127.0.0.1"; // 配置填写 HTTP 绑定主机；例 "127.0.0.1"（本机）或 "0.0.0.0"（所有 IPv4 接口），不带 http:// 或端口。
   int port = 8080;                        // HTTP 端口，不是传感器接口标签。
   int poll_interval_ms = 1000;            // 每轮读取后的等待时间，不是采样率。
   int stale_after_ms = 15000;             // 输入过期门限，ms。
   bool enable_sound_capture = false;      // 仅显式启用声音单批动作，其余写操作仍关闭。
-  std::vector<std::string> cors_origins;  // 允许跨域访问的网页 origin。
+  std::vector<std::string> cors_origins; // 配置填 origin 列表，例 {"http://localhost:5173"}；最多 8 项，只含协议/主机/可选端口，无路径或通配符；空列表不放行跨域。
   std::vector<SensorConfig> sensors;      // 需要管理的传感器配置列表。
 };
 
@@ -129,8 +133,8 @@ inline const char *device_role_name(DeviceRole role) {
 
 // 实际发现的 IIO 角色映射，按同一物理父设备配对。
 struct DeviceMapping {
-  std::string parent;              // 解析后的实际父设备完整路径。
-  std::string model;               // 由已识别 IIO 名称得到的型号。
+  std::string parent; // 发现过程生成的 canonical 物理父路径；示意 "/sys/devices/platform/serial0/serial0-0"，实际值以 --discover 为准，不手填简称。
+  std::string model; // 从 IIO 名称识别；例 name="ssf_mems_xyzs_sound" 得到 "xyzs"；当前只会识别 "xyz"/"xyzs"。
   std::filesystem::path feature_path; // 特征设备目录。
   std::filesystem::path raw_path;     // 原始振动设备目录；与 Measurement::raw 数值区分。
   std::filesystem::path sound_path;   // 独立声音设备目录；未发现时为空。
@@ -139,14 +143,15 @@ struct DeviceMapping {
 
 // 属性的动态记录；静态访问方式和刷新策略保留在型号表。
 struct Attribute {
-  std::optional<std::string> text; // 属性文本；失败时无值。
-  std::string read_at;            // 实际读取尝试的 UTC 时间；仅探测或未读取时为空。
+  std::optional<std::string> text; // 实际节点原文去首尾空白后的结果；例 sensor_online="1"、in_temp_raw="2500"；读取失败或仅探测为 nullopt。
+  std::string read_at; // 读取尝试的 UTC 标记，例 "2026-11-16T03:20:10Z"；失败也记时，仅探测/未读为空串；自动填充。
   std::optional<Error> error;      // 读取、探测或解析失败原因。
   std::optional<bool> present;     // true 已确认存在，false 缺失，无值表示尚未确认。
 };
 
 // 属性键 → 动态记录；无记录表示尚未观察，不表示型号不支持。
 // 可以包含不同时刻的缓存读回与节点探测结果，不保证同时采集。
+// 键是 role/相对属性路径，例 "feature/in_temp_raw" 或 "sound/buffer/enable"；值为 Attribute，不用完整 sysfs 路径作键。
 using AttributeObservations = std::map<std::string, Attribute>;
 
 inline const std::filesystem::path &role_path(const DeviceMapping &mapping, DeviceRole role) {
@@ -159,8 +164,10 @@ inline const std::filesystem::path &role_path(const DeviceMapping &mapping, Devi
 }
 
 // 将指定系统时间格式化为 UTC 字符串。
+// 返回 UTC、精确到秒，例 "2026-11-16T03:20:10Z"；Z 表示 UTC，不是北京时间或数值时间戳。
 std::string iso_time(std::chrono::system_clock::time_point time);
 // 取得当前系统时间并格式化为 UTC 字符串。
+// 返回当前 UTC 文本，例 "2026-11-16T03:20:10Z"；无需调用方填写，也不用于计算超时。
 std::string utc_now();
 
 } // namespace edgesense

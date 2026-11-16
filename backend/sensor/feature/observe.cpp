@@ -12,6 +12,7 @@ FeatureObservation observe_features(AttributeReader &reader, const std::vector<C
     if (!initial_state) return initial_state.error;
     operation.before(*initial_state.data);
     operation.phase(OperationPhase::reading);
+    // path 是 feature 目录内的相对属性名，如 "in_temp_raw"；不是 "feature/in_temp_raw"，role 在此固定。
     const auto read_and_record_attribute = [&](const std::string &path) { return reader.read("feature", path); };
     const auto age = read_and_record_attribute("sensor_sample_age_ms");
     result.age_observed_at = std::chrono::steady_clock::now();

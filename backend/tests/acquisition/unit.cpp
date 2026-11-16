@@ -19,7 +19,9 @@ struct Temporary {
   Temporary() { char name[] = "/tmp/edgesense-common-XXXXXX"; const auto p = ::mkdtemp(name); if (!p) throw std::runtime_error("mkdtemp"); root = p; }
   ~Temporary() { std::error_code error; fs::remove_all(root, error); }
 };
+// s 填模拟属性文本，如 "first"、"0" 或完整调度状态；函数自动补换行，只写测试临时目录。
 void write(const fs::path &p, const std::string &s) { fs::create_directories(p.parent_path()); std::ofstream(p) << s << '\n'; }
+// mode 如 "feature"/"sound"，route 如 "feature"/"none"；返回所有字段齐全的模拟状态行，版本由 version 转十进制。
 std::string state(const std::string &mode = "feature", const std::string &route = "feature", unsigned version = 8) {
   return "connection=ready route=" + route + " busy=1 manual_active=1 manual_pending=0 idle_reason=none requested_mode=" + mode +
       " applied_mode=" + mode + " config_version=" + std::to_string(version) + " applied_config_version=" + std::to_string(version) + " config_pending=0";
@@ -68,16 +70,21 @@ void snapshots_and_cache() {
 }
 class EndpointIo : public IioDeviceIo {
 public:
+  // enabled 模拟 buffer/enable，仅使用 "0"/"1"，例如初始 "0"；不表示已经访问真实 Buffer。
   fs::path endpoint; std::string enabled = "0"; bool owned = false, opened = false, fail_stop = false; unsigned commands = 0;
   explicit EndpointIo(fs::path p) : endpoint(std::move(p)) {}
+  // 成功 data 为模拟 enabled，如 "0"；其他路径返回 unexpected_read，不自动创建节点。
   Result<std::string> read_text(const fs::path &p) override { if (p == endpoint / "buffer/enable") return {enabled, std::nullopt}; return failure<std::string>("unexpected_read", p.string()); }
+  // s 模拟 Buffer 开关，只由测试传 "0"/"1"，如 "1"；其他路径会计为意外命令。
   std::optional<Error> write_text(const fs::path &p, const std::string &s) override {
     if (p != endpoint / "buffer/enable") { ++commands; return Error{"unexpected_write", p.string()}; }
     if (s == "0" && fail_stop) return Error{"stop_failed", "injected"};
     enabled = s;
     return std::nullopt;
   }
+  // 返回空字段名列表，因为本测试只检验资源守卫，不配置或解码任何采集布局。
   Result<std::vector<std::string>> scan_channels(const fs::path &) override { return {std::vector<std::string>{}, std::nullopt}; }
+  // 固定返回测试令牌 "identity"；不是生产指纹，不用于真实采集请求。
   Result<std::string> identity(const DeviceMapping &) override { return {std::string("identity"), std::nullopt}; }
   std::optional<Error> acquire(const DeviceMapping &) override { owned = true; return std::nullopt; }
   void release() noexcept override { owned = false; }

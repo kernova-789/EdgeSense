@@ -8,6 +8,7 @@ namespace edgesense {
 namespace {
 constexpr std::size_t maximum_operations = 1024;
 // 组装请求被拒绝时的 HTTP 状态码和业务错误。
+// code/message 如 "device_busy" / "该设备已有一项执行和一项等待任务"；前者给程序判断，后者供人阅读。
 OperationReply rejected(int http_status, const std::string &code, const std::string &message) {
   return {std::nullopt, Error{code, message}, http_status};
 }
@@ -18,6 +19,7 @@ bool same_request(const SoundOperationRequest &left, const SoundOperationRequest
       left.expected_device_generation == right.expected_device_generation;
 }
 // 限制请求标识长度和字符集，便于可靠去重和查询。
+// id 是客户端动作去重标识，如 "capture-20261116-001"；允许 1～128 字节 ASCII 字母/数字和 -_.:。
 bool valid_request_id(const std::string &id) {
   return !id.empty() && id.size() <= 128 && std::all_of(id.begin(), id.end(), [](unsigned char ch) {
     return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
@@ -126,6 +128,7 @@ OperationReply SoundOperations::submit(std::size_t sensor_index, const SoundOper
 }
 
 // 复制指定传感器的任务，并补充超时收尾提示。
+// id 填本队列返回的任务 ID，如 "sound-1a2b3c4d-1"；不能把 client_request_id 当查询 ID。
 OperationReply SoundOperations::get(std::size_t sensor_index, const std::string &id) const {
   std::lock_guard<std::mutex> lock(mutex_);
   if (sensor_index >= device_queues_.size()) return rejected(404, "sensor_not_found", "传感器不存在");

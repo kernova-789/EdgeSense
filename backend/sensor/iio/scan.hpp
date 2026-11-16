@@ -17,9 +17,9 @@ struct ScanType {
 
 // 从 scan_elements 读出的一个启用字段，尚未计算字节偏移。
 struct ScanFieldSpec {
-  std::string name;       // 扫描字段名，如 in_count0_sound。
+  std::string name; // scan_elements 的字段基本名，例 "in_count0_sound" 或 "in_timestamp"；不含 _en/_index/_type 后缀。
   unsigned index = 0;     // 驱动 _index 指定的排序序号。
-  std::string type_text;  // 驱动 _type 的完整原始文本。
+  std::string type_text; // 从对应 _type 节点原样读回，例 "le:s32/32>>0" 或 "le:s64/64>>0"；不是 C++ 类型名。
 };
 
 // 已解析编码和偏移的字段，可直接参与二进制解码。
@@ -36,10 +36,12 @@ struct ScanLayout {
 };
 
 // 一条解码记录：扫描字段名 → 已解释符号的整数值。
+// 键是 ScanFieldSpec::name，例 {"in_count0_sound", 42}；声音时间戳键为 "in_timestamp"。
 using ScanRecord = std::map<std::string, std::int64_t>;
 
 // 当前支持标量整数，8/16/32/64 位存储；repeat>1、浮点等明确拒绝。
 // 结果用 int64_t 表示；u64 中超过 INT64_MAX 的值返回 scan_value_overflow。
+// type_text 例 "le:s32/32>>0"：小端、有符号、有效/存储均 32 位、不移位；格式和位宽必须通过校验。
 Result<ScanType> parse_scan_type(const std::string &type_text);
 // 排序、检查重复项并计算字段对齐和记录总长度。
 Result<ScanLayout> make_scan_layout(std::vector<ScanFieldSpec> fields);
@@ -47,6 +49,7 @@ Result<ScanLayout> make_scan_layout(std::vector<ScanFieldSpec> fields);
 Result<ScanRecord> decode_scan_record(const ScanLayout &layout,
                                       const std::uint8_t *bytes, std::size_t size);
 // 将布局转换为任务证据使用的可读文本。
+// 返回布局描述，例前缀 "record_bytes=16;in_count0_sound:index=0,type=le:s32/32>>0,offset=0"；后续字段以分号追加，自动生成。
 std::string describe_scan_layout(const ScanLayout &layout);
 
 // 短读的残片保留至下一次 feed；finish 拒绝非完整记录，不跨会话复用。

@@ -25,18 +25,21 @@ void json_response(httplib::Response &response, const Json &body, int status = 2
 }
 
 // 对外错误采用 code/message 结构；此处不是 sysfs 读取错误的完整证据。
+// code/message 如 "sensor_not_found" / "传感器不存在"；HTTP 状态由 status 单独指定，不把 "404" 当 code。
 void error_response(httplib::Response &response, int status,
                     const std::string &code, const std::string &message) {
   json_response(response, {{"code", code}, {"message", message}}, status);
 }
 
 // 区分 API 路径与静态网页路径。
+// path 是 HTTP 请求路径，如 "/api/v1/snapshot"；不是带协议/主机的完整 URL，也不是本地文件路径。
 bool is_api(const std::string &path) {
   // rfind(..., 0) == 0 判断前缀，/apix 不会被误认为 /api。
   return path == "/api" || path.rfind("/api/", 0) == 0;
 }
 
 // 只匹配可以受理受控声音任务的精确路由形状。
+// path 例 "/api/v1/sensors/sensor-1/iio/operations" 或其任务查询路径；不传完整 http:// URL。
 bool is_sound_operation_path(const std::string &path) {
   static const std::regex pattern(R"(/api/v1/sensors/[A-Za-z0-9_-]+/iio/operations)");
   return std::regex_match(path, pattern);
@@ -133,6 +136,7 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
     // Handled 表示已生成响应；Unhandled 才继续匹配下面的具体路由。
     return httplib::Server::HandlerResponse::Unhandled;
   });
+  // id 是 URL 中的配置设备 ID，如 "sensor-1"；不使用 iio:deviceN 或 serial0-0。
   const auto sensor_index_for = [&](const std::string &id) -> std::optional<std::size_t> {
     for (std::size_t index = 0; index < config.sensors.size(); ++index)
       if (config.sensors.at(index).id == id) return index;
@@ -157,6 +161,7 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
     const auto index = sensor_index_for(request.matches[1].str());
     if (!index) { error_response(response, 404, "sensor_not_found", "传感器不存在"); return; }
     const auto document = Json::parse(request.body, nullptr, false);
+    // 请求 JSON 必需的字段名，如 "clientRequestId"；它们不是字段值，字段值由下方解析。
     const std::vector<std::string> fields{"key", "value", "expectedRevision", "expectedDeviceGeneration", "clientRequestId"};
     if (!document.is_object() || document.size() != fields.size() ||
         !std::all_of(fields.begin(), fields.end(), [&](const auto &field) {

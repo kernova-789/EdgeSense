@@ -22,14 +22,15 @@ enum class AttributeReadPolicy {
 
 // 一项 sysfs 属性的读取约定；不同于保存实际读取结果的 Attribute。
 struct AttributeSpec {
-  std::string device_role;     // feature/raw/sound 角色，不是实际路径。
-  std::string attribute_path; // 角色目录中的相对路径，如 buffer/enable。
+  std::string device_role; // 仅 "feature"/"raw"/"sound"；例 "sound"，不是绝对路径，也不是 IIO 的 name。
+  std::string attribute_path; // 角色目录内的相对路径，例 "buffer/enable" 或 "scan_elements/in_timestamp_type"；不带 sound/ 前缀。
   AttributeAccess access;     // 驱动对该属性声明的访问方式。
   bool required = false;     // 是否为对应测量或核心状态所必需。
   AttributeReadPolicy read_policy = AttributeReadPolicy::periodic; // 读取调度规则。
 };
 
 // 属性键 → 静态规范；组合层提供生命周期覆盖读取器的不可变表。
+// 键为 device_role + "/" + attribute_path，例 "sound/buffer/enable"；值如 {"sound", "buffer/enable", AttributeAccess::read_write, false, AttributeReadPolicy::periodic}。
 using AttributeProfile = std::map<std::string, AttributeSpec>;
 
 const char *attribute_access_name(AttributeAccess access); // 枚举转 API 访问方式文本。
