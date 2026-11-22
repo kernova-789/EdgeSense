@@ -1,5 +1,6 @@
 #include "sensor/sound/state.hpp"
-#include "sensor/iio/text.hpp"
+#include "sensor/iio/attribute_reader.hpp"
+#include "common/text.hpp"
 #include <limits>
 #include <sstream>
 namespace edgesense {
@@ -66,16 +67,12 @@ std::optional<Error> manual_sound_schedule_error(const AcquisitionState &state,
 }
 
 
-SoundObservation observe_sound(AttributeReader &reader) {
-  SoundObservation result;
-  result.supported = reader.supports("sound", "sound_capture_status");
-  if (!result.supported) return result;
+std::optional<SoundStatus> observe_sound_status(AttributeReader &reader) {
   const auto text = reader.read("sound", "sound_capture_status");
-  if (!text) return result;
-  const auto status = parse_sound_status(*text.data);
-  if (status) result.status = *status.data;
-  else reader.record_validation_error("sound/sound_capture_status", *status.error);
-  return result;
+  if (!text) return std::nullopt;
+  auto status = parse_sound_status(*text.data);
+  if (!status) reader.record_validation_error("sound/sound_capture_status", *status.error);
+  return status.data;
 }
 
 std::optional<Error> sound_capture_precondition(bool online, const SoundObservation &sound,

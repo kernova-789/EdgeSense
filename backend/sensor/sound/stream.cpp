@@ -50,17 +50,17 @@ struct StreamCaptureContext {
     if (!records) { fail_read(*records.error); return; }
     for (const auto &record : *records.data) {
       const auto index = samples.values.size();
-      const auto stamp = record.at(Contract::timestamp_channel);
+      const auto timestamp_ns = record.at(Contract::timestamp_channel);
       const auto sample = record.at(Contract::sample_channel);
       if (record.at(Contract::sequence_channel) != static_cast<std::int64_t>(index / Contract::samples_per_packet) ||
           record.at(Contract::index_channel) != static_cast<std::int64_t>(index % Contract::samples_per_packet) ||
-          stamp <= 0 || stamp < samples.last_timestamp_ns ||
+          timestamp_ns <= 0 || timestamp_ns < samples.last_timestamp_ns ||
           sample < std::numeric_limits<std::int32_t>::min() || sample > std::numeric_limits<std::int32_t>::max()) {
         fail_read({"invalid_sound_samples", "声音序号、样本或源时间戳校验失败"});
         return;
       }
-      if (index == 0) samples.first_timestamp_ns = stamp;
-      samples.last_timestamp_ns = stamp;
+      if (index == 0) samples.first_timestamp_ns = timestamp_ns;
+      samples.last_timestamp_ns = timestamp_ns;
       samples.values.push_back(static_cast<std::int32_t>(sample));
     }
   }
@@ -81,10 +81,10 @@ Result<SoundSamples> consume_sound_stream(IioStream &stream, const SoundStreamRe
     } catch (const std::exception &error) { context.fail_read({"sound_capture_failed", error.what()}); }
     catch (...) { context.fail_read({"sound_capture_failed", "等待声音流时出现未知异常"}); }
     // 完成标志必须先于最终空读：空读后才完成的触发还可能发布数据。
-    const bool completed_before_drain = trigger.done();
+    const bool trigger_finished_before_read = trigger.done();
     bool empty = false;
     try {
-      for (unsigned drain = 0; drain < reads_per_poll; ++drain) {
+      for (unsigned read_attempt = 0; read_attempt < reads_per_poll; ++read_attempt) {
         auto bytes = stream.read_stream(request.layout.record_size_bytes * Contract::buffer_length);
         if (!bytes) { context.fail_read(*bytes.error); empty = true; break; }
         if (bytes.data->empty()) { empty = true; break; }
@@ -96,7 +96,7 @@ Result<SoundSamples> consume_sound_stream(IioStream &stream, const SoundStreamRe
       context.fail({"sound_capture_timeout", "声音采集超时；未重发触发，等待在途写返回并收尾"});
     if (request.stopping.load())
       context.fail({"service_stopping", "服务停止中；在途声音动作继续收流并清理"});
-    if (completed_before_drain && (empty || context.reading_failed)) break;
+    if (trigger_finished_before_read && (empty || context.reading_failed)) break;
     if (context.reading_failed) std::this_thread::sleep_for(poll_interval);
   }
   if (trigger.error()) context.fail(*trigger.error());

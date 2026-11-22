@@ -1,5 +1,9 @@
-#include "collector.hpp"
+#include "common/time.hpp"
+#include "collector/collector.hpp"
+#include "sensor/sound/capture.hpp"
+#include "collector/sound_policy.hpp"
 #include "sensor/sound/state.hpp"
+#include "sensor/models/attributes.hpp"
 
 #include "sensor/sensor.hpp"
 #include <stdexcept>
@@ -10,16 +14,16 @@ namespace edgesense {
 // 初始化列表先接收配置，再按传感器数量创建缓存。
 Collector::Collector(Config config, SoundOperations::Executor sound_executor)
     : config_(std::move(config)), observations_(config_.sensors.size()),
-      attribute_caches_(config_.sensors.size()), device_fingerprints_(config_.sensors.size()),
-      generation_counters_(config_.sensors.size()), run_id_(std::to_string(std::random_device{}())),
+      attribute_caches_(config_.sensors.size()),
+      device_generation_numbers_(config_.sensors.size()), run_id_(std::to_string(std::random_device{}())),
       sound_executor_(std::move(sound_executor)),
       sound_operations_(config_.sensors,
-          [this](auto index, const auto &request, const auto &id, const auto &stopping) {
-            return execute_sound(index, request, id, stopping);
-          }, [this](auto index, const auto &request) { return validate_sound(index, request); }) {
-  for (std::size_t i = 0; i < config_.sensors.size(); ++i)
+          [this](auto sensor_index, const auto &request, const auto &id, const auto &stopping) {
+            return execute_sound(sensor_index, request, id, stopping);
+          }, [this](auto sensor_index, const auto &request) { return validate_sound(sensor_index, request); }) {
+  for (std::size_t i = 0; i < config_.sensors.size(); ++i) {
     device_io_mutexes_.push_back(std::make_unique<std::mutex>());
-  for (auto &observation : observations_) {
+    auto &observation = observations_[i];
     observation.received_at = utc_now();
     observation.error = Error{"initializing", "等待首次设备发现和有效采样"};
   }
@@ -29,89 +33,85 @@ Collector::Collector(Config config, SoundOperations::Executor sound_executor)
 Collector::~Collector() { stop(); }
 
 // 先取得该设备 I/O 锁，防止观察与声音设置/触发相互穿插。
-void Collector::collect(std::size_t index) {
-  std::lock_guard<std::mutex> device_lock(*device_io_mutexes_.at(index));
-  collect_locked(index);
+void Collector::collect(std::size_t sensor_index) {
+  std::lock_guard<std::mutex> device_lock(*device_io_mutexes_.at(sensor_index));
+  refresh_observation_locked(sensor_index);
 }
 
 // 完成一轮状态观察，更新设备代次并替换发布缓存。
-void Collector::collect_locked(std::size_t index, std::optional<DeviceRole> route) {
+void Collector::refresh_observation_locked(std::size_t sensor_index, std::optional<DeviceRole> route) {
   DeviceObservation observation;
   try {
     // 文件读取可能较慢，放在锁外，避免阻塞其他传感器和 HTTP 缓存读取。
-    observation = observe_sensor(config_.iio_root, config_.sensors.at(index), config_.stale_after_ms,
-                                 &attribute_caches_.at(index), std::chrono::steady_clock::now(), route);
+    observation = observe_sensor(config_.iio_root, config_.sensors.at(sensor_index), config_.stale_after_ms,
+                                 &attribute_caches_.at(sensor_index), std::chrono::steady_clock::now(), route);
   } catch (const std::exception &error) {
     // 单只设备异常变成该项错误，不中断其他采集线程。
     observation.error = Error{"collector_failed", error.what()};
     observation.received_at = utc_now();
   }
-  // lock_guard 构造时加锁，离开作用域自动解锁，只保护缓存替换。
-  const auto identity = observation.mapping ? attribute_caches_.at(index).device_fingerprint : "";
-  const bool identity_changed = identity != device_fingerprints_.at(index);
-  if (identity_changed) {
-    device_fingerprints_.at(index) = identity;
-    ++generation_counters_.at(index);
-    sound_operations_.reset_cleanup_state(index);
-  }
-  observation.device_generation = identity.empty() ? "" :
-      "device-" + run_id_ + "-" + std::to_string(index) + "-" + std::to_string(generation_counters_.at(index));
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!identity_changed) {
-    observation.sound.batch = observations_.at(index).sound.batch;
-    observation.sound.batch_observed_at = observations_.at(index).sound.batch_observed_at;
+  const auto &previous = observations_.at(sensor_index);
+  const bool identity_changed = observation.verified_device_identity != previous.verified_device_identity;
+  if (identity_changed) {
+    ++device_generation_numbers_.at(sensor_index);
+    sound_operations_.on_device_identity_changed(sensor_index);
+  }
+  if (!observation.verified_device_identity.empty())
+    observation.device_generation = "device-" + run_id_ + "-" + std::to_string(sensor_index) + "-" +
+        std::to_string(device_generation_numbers_.at(sensor_index));
+  if (!identity_changed && !observation.device_generation.empty()) {
+    observation.sound.batch = previous.sound.batch;
+    observation.sound.batch_observed_at = previous.sound.batch_observed_at;
     if (route) {
-      const auto &previous = observations_.at(index);
       if (*route != DeviceRole::feature) observation.feature = previous.feature;
       if (*route != DeviceRole::sound) observation.sound = previous.sound;
       for (const auto &entry : previous.properties)
         observation.properties.emplace(entry.first, entry.second);
     }
   }
-  observations_.at(index) = std::move(observation);
+  observations_.at(sensor_index) = std::move(observation);
 }
 
 // 仅检查配置和内存中的最新设备状态，不在请求线程读写硬件。
-std::optional<Error> Collector::validate_sound(std::size_t index, const SoundOperationRequest &request) const {
+std::optional<Error> Collector::validate_sound(std::size_t sensor_index, const SoundOperationRequest &request) const {
   if (!config_.enable_sound_capture) return Error{"sound_capture_disabled", "配置尚未启用声音采集"};
-  if (request.expected_revision != config_.sensors.at(index).revision)
+  if (request.expected_revision != config_.sensors.at(sensor_index).revision)
     return Error{"revision_conflict", "配置修订已变化，请重新读取设备状态"};
-  if (sound_operations_.cleanup_required(index))
-    return Error{"cleanup_required", "声音 Buffer 清理未确认，需要先处理设备状态"};
   std::lock_guard<std::mutex> lock(mutex_);
-  const auto &observation = observations_.at(index);
-  if (config_.sensors.at(index).model != "xyzs")
+  if (sound_operations_.status(sensor_index).cleanup_required)
+    return Error{"cleanup_required", "声音 Buffer 清理未确认，需要先处理设备状态"};
+  const auto &observation = observations_.at(sensor_index);
+  if (!model_supports_role(config_.sensors.at(sensor_index).model, DeviceRole::sound))
     return Error{"model_not_supported", "当前型号不支持声音采集"};
   if (request.expected_device_generation != observation.device_generation)
     return Error{"device_generation_conflict", "设备已断开或重新注册，请重新读取状态"};
-  if (!observation.mapping || observation.mapping->sound_path.empty())
-    return Error{"device_missing", "尚未发现声音 IIO 设备"};
-  return sound_capture_precondition(observation.online, observation.sound, observation.properties, observation.acquisition);
+  return sound_device_error(observation);
 }
 
 // 在设备 I/O 锁内复核身份、执行采集并发布经过确认的批次。
 // operation_id 为队列提供的任务 ID，如 "sound-1a2b3c4d-1"；绑定新批次并用于发布后查询。
-SoundCaptureOutcome Collector::execute_sound(std::size_t index, const SoundOperationRequest &request,
+SoundCaptureOutcome Collector::execute_sound(std::size_t sensor_index, const SoundOperationRequest &request,
     const std::string &operation_id, const std::atomic<bool> &stopping) {
-  std::lock_guard<std::mutex> device_lock(*device_io_mutexes_.at(index));
+  std::lock_guard<std::mutex> device_lock(*device_io_mutexes_.at(sensor_index));
   SoundCaptureOutcome outcome;
   if (stopping) { outcome.report.error = Error{"service_stopping", "服务停止，未执行触发"}; return outcome; }
   // 在真正执行前重新发现和校验，排队期间的重连不能把任务移交给新实例。
-  collect_locked(index, DeviceRole::sound);
-  if (const auto error = validate_sound(index, request)) { outcome.report.error = error; return outcome; }
+  refresh_observation_locked(sensor_index, DeviceRole::sound);
+  if (const auto error = validate_sound(sensor_index, request)) { outcome.report.error = error; return outcome; }
   DeviceMapping mapping;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    mapping = *observations_.at(index).mapping;
+    mapping = *observations_.at(sensor_index).mapping;
   }
-  outcome = sound_executor_ ? sound_executor_(index, request, operation_id, stopping) :
+  outcome = sound_executor_ ? sound_executor_(sensor_index, request, operation_id, stopping) :
       capture_sound(mapping, request.expected_revision, request.expected_device_generation, operation_id, stopping);
   // 任务可能建立了声音固定布局，下一轮重新读取元数据缓存。
-  attribute_caches_.at(index).entries.clear();
-  collect_locked(index, DeviceRole::sound);
+  attribute_caches_.at(sensor_index).clear_values();
+  refresh_observation_locked(sensor_index, DeviceRole::sound);
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    auto &observation = observations_.at(index);
+    auto &observation = observations_.at(sensor_index);
     if (observation.device_generation != request.expected_device_generation) {
       outcome.batch.reset();
       if (!outcome.report.error) outcome.report.error = Error{"device_generation_conflict", "采集期间设备身份变化，未发布声音批次"};
@@ -126,13 +126,13 @@ SoundCaptureOutcome Collector::execute_sound(std::size_t index, const SoundOpera
 }
 
 // 将 HTTP 请求转交声音队列，立即返回受理或拒绝结果。
-OperationReply Collector::submit_sound(std::size_t index, const SoundOperationRequest &request) {
-  return sound_operations_.submit(index, request);
+SoundOperationReply Collector::submit_sound(std::size_t sensor_index, const SoundOperationRequest &request) {
+  return sound_operations_.submit(sensor_index, request);
 }
 // 返回指定设备的任务快照。
 // id 是 submit_sound 返回的任务 ID，如 "sound-1a2b3c4d-1"，不是客户端请求 ID 或批次 ID。
-OperationReply Collector::sound_operation(std::size_t index, const std::string &id) const {
-  return sound_operations_.get(index, id);
+SoundOperationReply Collector::sound_operation(std::size_t sensor_index, const std::string &id) const {
+  return sound_operations_.get(sensor_index, id);
 }
 
 // 未启动线程时同步观察所有配置设备，供命令行 --once 使用。
@@ -195,17 +195,31 @@ void Collector::stop() {
 
 // 复制发布缓存后附上队列状态，HTTP 序列化不占用设备 I/O 锁。
 std::vector<DeviceObservation> Collector::observations() const {
-  std::vector<DeviceObservation> result;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    result = observations_;
-  }
-  for (std::size_t index = 0; index < result.size(); ++index) {
-    result.at(index).sound.busy = sound_operations_.busy(index);
-    result.at(index).sound.cleanup_required = sound_operations_.cleanup_required(index);
-    result.at(index).sound.waiting_cleanup = sound_operations_.waiting_for_cleanup(index);
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto result = observations_;
+  for (std::size_t sensor_index = 0; sensor_index < result.size(); ++sensor_index) {
+    const auto queue = sound_operations_.status(sensor_index);
+    auto &sound = result[sensor_index].sound;
+    sound.busy = queue.busy;
+    sound.cleanup_required = queue.cleanup_required;
+    sound.waiting_cleanup = queue.waiting_cleanup;
   }
   return result;
+}
+
+std::optional<Error> sound_device_error(const DeviceObservation &device) {
+  if (!device.mapping || device.mapping->sound_path.empty())
+    return Error{"device_missing", "尚未发现声音 IIO 设备"};
+  return sound_capture_precondition(device.online, device.sound, device.properties, device.acquisition);
+}
+
+std::optional<Error> sound_start_error(const DeviceObservation &device, const Config &config, bool model_supports_sound) {
+  if (!model_supports_sound) return Error{"model_not_supported", "当前型号不支持声音采集"};
+  if (!config.enable_sound_capture) return Error{"sound_capture_disabled", "配置尚未启用声音采集"};
+  if (device.sound.cleanup_required) return Error{"cleanup_required", "声音 Buffer 清理未确认"};
+  if (device.sound.waiting_cleanup) return Error{"operation_pending_cleanup", "声音任务仍在收尾"};
+  if (device.sound.busy) return Error{"device_busy", "声音任务已受理"};
+  return sound_device_error(device);
 }
 
 } // namespace edgesense

@@ -17,7 +17,7 @@ ctest --test-dir backend/build --output-on-failure
 | backend_sound_capture | 完整声音单批、碎片/多余/缺失记录、序号/时间戳/质量、超时/停止、清理失败及设备替换 |
 | backend_sound_operations | 串行、跨设备独立、有限排队、幂等、代次、异常及停止回收 |
 | backend_acquisition | 实时快照绕过缓存、拒绝临时 Profile、属性支持/未观察/缺失/I/O 失败、设备身份变化、三端点资源会话及路线隔离 |
-| backend_architecture | 公共层直接/间接头文件依赖、业务模块相互隔离、无声音 Evidence、未实现 raw 触发 |
+| backend_architecture | 公共层与型号表的依赖方向、各路线的直接与传递依赖、原始振动触发边界 |
 | backend_http | 当前 CLI/HTTP 契约、缓存、坏值/过期/重连、只读拒绝、CORS、静态文件边界及退出 |
 | backend_sound_http | 单批请求、队列/去重/代次、公共报告、并列状态、健康检查及生产入口拒绝虚假字符设备 |
 

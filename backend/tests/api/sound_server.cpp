@@ -1,5 +1,7 @@
 // Test-only HTTP host. Production main never installs this synthetic executor.
+#include "common/time.hpp"
 #include "api/server.hpp"
+#include "collector/collector.hpp"
 #include "domain/config.hpp"
 
 #include <chrono>
@@ -8,7 +10,7 @@
 
 namespace {
 std::atomic<bool> stopped{false};
-void stop(int) { stopped.store(true, std::memory_order_relaxed); }
+void request_shutdown(int) { stopped.store(true, std::memory_order_relaxed); }
 }
 
 int main(int argc, char **argv) {
@@ -35,7 +37,7 @@ int main(int argc, char **argv) {
           batch->operation_id = operation_id;
           batch->revision = request.expected_revision;
           batch->device_generation = request.expected_device_generation;
-          batch->at = edgesense::utc_now();
+          batch->completed_at = edgesense::utc_now();
           batch->source_clock = "monotonic";
           batch->samples.assign(4096, sequence);
           batch->samples.front() = -2147483647 - 1;
@@ -51,8 +53,8 @@ int main(int argc, char **argv) {
           edgesense::finish_operation(outcome.report);
           return outcome;
         });
-    std::signal(SIGINT, stop);
-    std::signal(SIGTERM, stop);
+    std::signal(SIGINT, request_shutdown);
+    std::signal(SIGTERM, request_shutdown);
     collector.start();
     const bool served = edgesense::serve_http(collector, stopped);
     collector.stop();

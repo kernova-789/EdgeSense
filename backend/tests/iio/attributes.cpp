@@ -37,15 +37,15 @@ void write(const fs::path &path, const std::string &text) {
   if (!stream) throw std::runtime_error("fixture write failed");
 }
 
-struct Temporary {
+struct TemporaryDirectory {
   fs::path path;
-  Temporary() {
+  TemporaryDirectory() {
     char pattern[] = "/tmp/edgesense-attribute-tests-XXXXXX";
     const auto directory = ::mkdtemp(pattern);
     if (!directory) throw std::runtime_error("mkdtemp failed");
     path = directory;
   }
-  ~Temporary() {
+  ~TemporaryDirectory() {
     std::error_code error;
     fs::remove_all(path, error);
   }
@@ -138,7 +138,7 @@ void verify_profiles() {
 }
 
 void verify_sound_and_unsupported() {
-  Temporary fixture;
+  TemporaryDirectory fixture;
   const auto feature = device(fixture.path, "serial0-0", 7, "ssf_mems_xyzs");
   const auto sound = device(fixture.path, "serial0-0", 19, "ssf_mems_xyzs_sound");
   feature_input(feature);
@@ -269,7 +269,7 @@ void verify_sound_and_unsupported() {
             document.at("deviceCapabilities").at("soundCapture").at("reason") == "device_missing",
         "missing XYZS sound role reported unsupported");
 
-  Temporary xyz_fixture;
+  TemporaryDirectory xyz_fixture;
   const auto xyz_feature = device(xyz_fixture.path, "serial0-0", 6, "ssf_mems_xyz");
   feature_input(xyz_feature, "xyz");
   SensorConfig xyz_sensor{"xyz", "XYZ fixture", "RS485-1", "xyz", "serial0-0"};
@@ -285,7 +285,7 @@ void verify_sound_and_unsupported() {
 }
 
 void verify_cache() {
-  Temporary fixture;
+  TemporaryDirectory fixture;
   const auto feature = device(fixture.path, "serial0-0", 8, "ssf_mems_xyzs");
   feature_input(feature);
   write(feature / "sensor_acquisition_mode_available", "raw feature alternating");
@@ -327,6 +327,8 @@ void verify_cache() {
 
   sensor.revision = "changed-config";
   next = observe(32);
+  check(!first.verified_device_identity.empty() && first.verified_device_identity == next.verified_device_identity,
+        "config revision changed physical device identity");
   check(*next.properties.at("feature/sensor_acquisition_mode_available").text == "feature",
         "configuration revision did not invalidate session metadata");
 
@@ -336,6 +338,8 @@ void verify_cache() {
   write(feature / "sensor_acquisition_mode_available", "raw feature");
   write(feature / "sensor_baudrate", "115200");
   next = observe(33);
+  check(!next.verified_device_identity.empty() && next.verified_device_identity != first.verified_device_identity,
+        "replacement reused verified identity");
   check(*next.properties.at("feature/sensor_acquisition_mode_available").text == "raw feature",
         "same-path replacement reused stale session metadata");
   check(*next.properties.at("feature/sensor_baudrate").text == "115200",
@@ -345,7 +349,7 @@ void verify_cache() {
   const auto feature_link = fixture.path / "iio" / feature.filename();
   fs::remove(feature_link);
   next = observe(34);
-  check(!next.mapping && next.error && cache.entries.empty(),
+  check(!next.mapping && next.verified_device_identity.empty() && next.error && cache.empty(),
         "device disappearance retained the previous session cache");
   write(feature / "sensor_acquisition_mode_available", "alternating");
   fs::create_directory_symlink(feature, feature_link);

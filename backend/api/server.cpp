@@ -1,5 +1,5 @@
-#include "sensor/feature/observe.hpp"
 #include "api/server.hpp"
+#include "collector/collector.hpp"
 
 #include "api/serialization.hpp"
 #include <httplib.h>
@@ -13,6 +13,20 @@
 namespace edgesense {
 namespace {
 using Json = nlohmann::json;
+
+int http_status_for(OperationDisposition disposition) {
+  switch (disposition) {
+  case OperationDisposition::found: return 200;
+  case OperationDisposition::accepted: return 202;
+  case OperationDisposition::invalid_request: return 400;
+  case OperationDisposition::not_found: return 404;
+  case OperationDisposition::conflict: return 409;
+  case OperationDisposition::capacity_exhausted: return 429;
+  case OperationDisposition::unsupported: return 501;
+  case OperationDisposition::stopped: return 503;
+  }
+  return 500;
+}
 
 // 统一 JSON 响应头、状态码与编码；no-store 避免浏览器缓存实时观察结果。
 void json_response(httplib::Response &response, const Json &body, int status = 200) {
@@ -142,9 +156,9 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
       if (config.sensors.at(index).id == id) return index;
     return std::nullopt;
   };
-  const auto operation_response = [&](httplib::Response &response, std::size_t index, const OperationReply &reply) {
+  const auto operation_response = [&](httplib::Response &response, std::size_t index, const SoundOperationReply &reply) {
     if (reply.error) {
-      error_response(response, reply.http_status, reply.error->code, reply.error->message);
+      error_response(response, http_status_for(reply.disposition), reply.error->code, reply.error->message);
       return;
     }
     auto document = sound_operation_json(*reply.operation);
@@ -154,7 +168,7 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
       if (observation.sound.batch && observation.sound.batch->operation_id == reply.operation->id)
         document["result"] = telemetry_json(config, index, observation);
     }
-    json_response(response, document, reply.http_status);
+    json_response(response, document, http_status_for(reply.disposition));
   };
   server.Post(R"(/api/v1/sensors/([A-Za-z0-9_-]+)/iio/operations)",
       [&](const httplib::Request &request, httplib::Response &response) {
@@ -207,19 +221,10 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
     std::size_t ready_sensor_count = 0;
     std::size_t acquiring_sensor_count = 0;
     for (const auto &observation : observations) {
-      const bool has_converted_measurement = std::any_of(observation.feature.measurements.begin(), observation.feature.measurements.end(),
-          [](const auto &measurement_entry) { return measurement_entry.second.quantity.has_value(); });
-      const bool connected = observation.mapping && observation.online;
-      const bool acquiring_sound = config.enable_sound_capture && connected &&
-          observation.sound.busy && !observation.sound.waiting_cleanup && !observation.sound.cleanup_required;
+      const bool acquiring_sound = config.enable_sound_capture && observation.is_acquiring_sound();
       if (acquiring_sound) ++acquiring_sensor_count;
-      const auto sound_age = std::chrono::steady_clock::now() - observation.sound.batch_observed_at;
-      const bool fresh_sound = config.enable_sound_capture && connected && !observation.sound.cleanup_required && observation.sound.batch &&
-          observation.sound.batch->device_generation == observation.device_generation &&
-          sound_age >= std::chrono::steady_clock::duration::zero() &&
-          sound_age < std::chrono::milliseconds{config.stale_after_ms};
-      if ((feature_fresh(observation.feature, observation.online, config.stale_after_ms, observation.acquisition ? &observation.acquisition->state : nullptr) && has_converted_measurement) ||
-           acquiring_sound || fresh_sound) ++ready_sensor_count;
+      if (observation.has_ready_features(config.stale_after_ms) || acquiring_sound ||
+          (config.enable_sound_capture && observation.has_fresh_sound_batch(config.stale_after_ms))) ++ready_sensor_count;
     }
     json_response(response, {{"status", ready_sensor_count == observations.size() ? "ready" : "degraded"},
       {"readySensors", ready_sensor_count}, {"acquiringSensors", acquiring_sensor_count},

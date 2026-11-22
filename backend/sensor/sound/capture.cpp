@@ -1,9 +1,11 @@
+#include "common/time.hpp"
 #include "sensor/sound/capture.hpp"
 #include "sensor/sound/state.hpp"
+#include "sensor/models/attributes.hpp"
 #include "sensor/sound/stream.hpp"
 #include "sensor/iio/acquisition_state.hpp"
 #include "sensor/iio/session.hpp"
-#include "sensor/iio/text.hpp"
+#include "common/text.hpp"
 #include <algorithm>
 #include <cerrno>
 namespace edgesense {
@@ -43,7 +45,7 @@ public:
 
   std::optional<Error> acquire(const std::atomic<bool> &stopping) {
     if (stopping.load()) return Error{"service_stopping", "服务停止，未触发声音采集"};
-    if (mapping_.model != "xyzs") return Error{"model_not_supported", "此型号不支持声音采集"};
+    if (!model_supports_role(mapping_.model, DeviceRole::sound)) return Error{"model_not_supported", "此型号不支持声音采集"};
     if (mapping_.feature_path.empty()) return Error{"device_missing", "设备控制节点缺失"};
     if (const auto error = resources_.acquire()) return error;
     const auto online = attributes_.read_text(mapping_.feature_path / "sensor_online");
@@ -108,7 +110,7 @@ public:
     return resources_.verify_identity();
   }
 
-  Result<SoundStatus> audit() {
+  Result<SoundStatus> verify_completed_batch() {
     if (const auto error = resources_.verify_identity()) return failure<SoundStatus>(*error);
     const auto layout = read_layout();
     if (!layout || describe_scan_layout(*layout.data) != layout_description_)
@@ -124,7 +126,7 @@ public:
     const auto status = read_sound_status(attributes_, mapping_.sound_path);
     if (!status) return status;
     const auto &after = *status.data;
-    if (after.active || after.packets != Contract::packets || after.sequence_gaps || after.crc_errors ||
+    if (after.active || after.packets != Contract::packet_count || after.sequence_gaps || after.crc_errors ||
         after.ignored_bytes || after.buffer_drops || after.error ||
         after.captures != static_cast<std::uint32_t>(captures_before_ + std::uint32_t{1}))
       return failure<SoundStatus>("invalid_sound_quality", "声音最终状态或完成计数未通过校验");
@@ -134,10 +136,10 @@ public:
   // 返回本会话保存的时钟名，如 "realtime"；节点不存在时为 "unknown"，不是时间值。
   const std::string &source_clock() const { return source_clock_; }
 private:
-  std::optional<Error> confirm_schedule(bool final) {
+  std::optional<Error> confirm_schedule(bool record_final_state) {
     const auto snapshot = read_sound_schedule(attributes_, mapping_);
     if (!snapshot) return snapshot.error;
-    if (final) operation_.after(*snapshot.data);
+    if (record_final_state) operation_.after(*snapshot.data);
     if (snapshot.data->state.config_version != initial_config_version_ ||
         snapshot.data->state.requested_mode != initial_mode_)
       return Error{"capture_context_changed", "声音任务期间驱动配置发生变化"};
@@ -163,16 +165,16 @@ private:
     auto layout = make_scan_layout(std::move(fields));
     if (!layout) return layout;
     for (const auto &field : layout.data->fields) {
-      const bool sound = field.spec.name == Contract::sample_channel;
-      const bool stamp = field.spec.name == Contract::timestamp_channel;
-      if (field.type.value_bits != (sound ? 32u : stamp ? 64u : 16u) || field.type.is_signed != (sound || stamp))
+      const bool is_sample = field.spec.name == Contract::sample_channel;
+      const bool is_timestamp = field.spec.name == Contract::timestamp_channel;
+      if (field.type.value_bits != (is_sample ? 32u : is_timestamp ? 64u : 16u) || field.type.is_signed != (is_sample || is_timestamp))
         return failure<ScanLayout>("invalid_sound_layout", "声音扫描字段符号或有效位宽不符");
     }
     return layout;
   }
   std::optional<Error> verify_parameters() {
     for (const auto &setting : std::array<std::pair<const char *, std::size_t>, 2>{{
-        {"sampling_frequency", Contract::frequency}, {"sound_batch_samples", Contract::batch_samples}}}) {
+        {"sampling_frequency", Contract::sample_rate_hz}, {"sound_batch_samples", Contract::batch_samples}}}) {
       const auto text = attributes_.read_text(mapping_.sound_path / setting.first);
       if (!text) return text.error;
       const auto value = parse_integer(*text.data);
@@ -223,7 +225,7 @@ SoundCaptureOutcome capture_sound(const DeviceMapping &mapping, const std::strin
     }});
     operation.phase(OperationPhase::validating);
     if (!samples) return samples.error;
-    const auto quality = session.audit();
+    const auto quality = session.verify_completed_batch();
     if (!quality) return quality.error;
     candidate = std::make_shared<SoundBatch>();
     candidate->id = operation_id + "-sound";
@@ -235,7 +237,7 @@ SoundCaptureOutcome capture_sound(const DeviceMapping &mapping, const std::strin
     candidate->first_iio_timestamp_ns = samples.data->first_timestamp_ns;
     candidate->last_iio_timestamp_ns = samples.data->last_timestamp_ns;
     candidate->quality = *quality.data;
-    candidate->at = utc_now();
+    candidate->completed_at = utc_now();
     return std::nullopt;
   });
   if (outcome.report.succeeded()) outcome.batch = std::move(candidate);

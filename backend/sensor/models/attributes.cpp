@@ -1,6 +1,7 @@
-#include "sensor/iio/attributes.hpp"
-
 #include "sensor/models/attributes.hpp"
+#include "sensor/models/channels.hpp"
+#include "sensor/models/profile_builder.hpp"
+#include <algorithm>
 #include <map>
 #include <stdexcept>
 #include <utility>
@@ -18,6 +19,11 @@ AttributeProfile make_profile(std::vector<AttributeSpec> specs) {
       throw std::logic_error("重复的属性规范: " + key);
   }
   return profile;
+}
+const std::map<std::string, AttributeProfile> &model_profiles() {
+  static const std::map<std::string, AttributeProfile> profiles{
+      {"xyz", make_profile(xyz_attributes())}, {"xyzs", make_profile(xyzs_attributes())}};
+  return profiles;
 }
 } // namespace
 
@@ -49,7 +55,7 @@ void append_buffer_attribute_specs(std::vector<AttributeSpec> &attribute_list,
 
 // 组合公共状态、测量属性以及 feature/raw 的扫描与缓冲描述。
 void append_common_attribute_specs(std::vector<AttributeSpec> &attribute_list,
-                                   const std::vector<Channel> &channel_list) {
+                                   const std::vector<FeatureChannelSpec> &channel_list) {
   const std::vector<AttributeSpec> common_attributes{
       {"feature", "sensor_online", Access::read_only, true, Policy::periodic},
       {"feature", "sensor_sample_age_ms", Access::read_only, true, Policy::periodic},
@@ -117,44 +123,54 @@ void append_common_attribute_specs(std::vector<AttributeSpec> &attribute_list,
 // 通过型号注册表取得固定描述，不在采集流程中堆叠型号分支。
 // model_name 仅 "xyz"/"xyzs"，如 "xyzs"；返回对应静态规范，不使用动态 IIO 编号。
 const AttributeProfile &attributes_for_model(const std::string &model_name) {
-  // 键是型号，如 "xyzs"；每张表内的键是完整属性键，如 "sound/buffer/enable"。
-  static const std::map<std::string, AttributeProfile> attribute_tables{
-      {"xyz", make_profile(xyz_attributes())}, {"xyzs", make_profile(xyzs_attributes())}};
-  return attribute_tables.at(model_name);
+  return model_profiles().at(model_name);
+}
+
+bool model_supports_role(const std::string &model, DeviceRole role) {
+  const auto &profiles = model_profiles();
+  const auto match = profiles.find(model);
+  if (match == profiles.end()) return false;
+  const auto &profile = match->second;
+  return std::any_of(profile.begin(), profile.end(), [role](const auto &entry) {
+    return entry.second.device_role == device_role_name(role);
+  });
 }
 
 // 合并已知型号的描述，供能力输出明确标示不支持项。
 const AttributeProfile &all_attribute_specs() {
   static const auto combined_attributes = [] {
     AttributeProfile unique_attributes;
-    // 循环字符串取 "xyz" 与 "xyzs"，用于合并已知规范；不是来自外部的任意型号名。
-    for (const std::string model_name : {"xyz", "xyzs"})
-      for (const auto &attribute : attributes_for_model(model_name))
+    for (const auto &model : model_profiles())
+      for (const auto &attribute : model.second)
         unique_attributes.emplace(attribute);
     return unique_attributes;
   }();
   return combined_attributes;
 }
 
-// 驱动访问方式枚举转为 API 文本。
-const char *attribute_access_name(AttributeAccess access) {
-  switch (access) {
-  case Access::read_only: return "read";
-  case Access::read_write: return "readwrite";
-  case Access::write_only: return "write";
-  }
-  return "write";
+// 追加指定轴的加速度、速度和峭度共用通道。
+void append_common_axis_channels(std::vector<FeatureChannelSpec> &channel_list, char axis) {
+  // 将轴字符转成单字母字符串，例如 axis='x' 得到 "x"，用于生成 "accel_x_rms" 等名称。
+  const std::string axis_name(1, axis);
+  for (const auto *feature_kind : {"rms", "peak", "peak_to_peak"})
+    channel_list.push_back({"accel_" + axis_name + "_" + feature_kind,
+                            Unit::acceleration, Unit::acceleration});
+  channel_list.push_back({"velocity_" + axis_name + "_rms",
+                          Unit::velocity, Unit::millimetres_per_second});
+  channel_list.push_back({"index_" + axis_name + "_kurtosis",
+                          Unit::dimensionless, Unit::dimensionless});
 }
 
-// 刷新策略枚举转为 API 文本。
-const char *attribute_read_policy_name(AttributeReadPolicy policy) {
-  switch (policy) {
-  case Policy::periodic: return "periodic";
-  case Policy::session: return "session";
-  case Policy::slow: return "slow";
-  case Policy::never: return "never";
-  }
-  return "never";
+// 查找型号通道表；表仅描述名称和单位，不执行设备访问。
+// model_name 仅 "xyz"/"xyzs"，例 "xyzs"；使用未知型号会由表查询失败，不自动回退。
+const std::vector<FeatureChannelSpec> &feature_channels_for_model(const std::string &model_name) {
+  // 统一登记型号与通道表；采集流程不再包含型号专属分支。
+  // 键是配置型号，如 "xyzs"；值为该型号的通道表，通道基本名如 "temp"。
+  static const std::map<std::string, std::vector<FeatureChannelSpec>> channel_tables{
+      {"xyz", xyz_channels()},
+      {"xyzs", xyzs_channels()}
+  };
+  return channel_tables.at(model_name);
 }
 
 } // namespace edgesense

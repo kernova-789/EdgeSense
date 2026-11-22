@@ -1,7 +1,10 @@
+#include "common/time.hpp"
 #include "sensor/sensor.hpp"
-#include "sensor/iio/text.hpp"
+#include "sensor/iio/attribute_reader.hpp"
+#include "common/text.hpp"
 #include "sensor/iio/acquisition_state.hpp"
 #include "sensor/models/attributes.hpp"
+#include "sensor/models/channels.hpp"
 #include "sensor/feature/observe.hpp"
 #include "sensor/sound/state.hpp"
 #include <algorithm>
@@ -26,14 +29,17 @@ Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path 
     if (entry_name.rfind("iio:device", 0) != 0) continue;
     const auto device_number = entry_name.substr(10);
     if (device_number.empty() || device_number.find_first_not_of("0123456789") != std::string::npos) continue;
-    const auto iio_name_result = read_attribute(device_link / "name");
+    const auto iio_name_result = read_text_file(device_link / "name");
     if (!iio_name_result) continue;
     std::string model_name, role_name; // 识别结果，如 model_name="xyzs"、role_name="sound"；未匹配时为空；role 只取 feature/raw/sound。
     for (const auto *candidate_model : {"xyzs", "xyz"}) {
       const auto iio_base_name = std::string("ssf_mems_") + candidate_model;
       if (*iio_name_result.data == iio_base_name) { model_name = candidate_model; role_name = "feature"; }
       else if (*iio_name_result.data == iio_base_name + "_raw") { model_name = candidate_model; role_name = "raw"; }
-      else if (*iio_name_result.data == iio_base_name + "_sound") { model_name = candidate_model; role_name = "sound"; }
+      else if (*iio_name_result.data == iio_base_name + "_sound" &&
+               model_supports_role(candidate_model, DeviceRole::sound)) {
+        model_name = candidate_model; role_name = "sound";
+      }
       if (!model_name.empty()) break;
     }
     if (model_name.empty()) continue;
@@ -89,7 +95,6 @@ DeviceObservation observe_sensor(const std::filesystem::path &iio_root,
     std::chrono::steady_clock::time_point cache_now, std::optional<DeviceRole> route) {
   DeviceObservation result;
   const auto &specs = attributes_for_model(config.model);
-  result.sound.supported = std::any_of(specs.begin(), specs.end(), [](const auto &entry) { return entry.second.device_role == "sound"; });
   result.received_at = utc_now();
   const auto discovered = discover_devices(iio_root);
   if (!discovered) { if (cache) *cache = {}; result.error = discovered.error; return result; }
@@ -107,22 +112,25 @@ DeviceObservation observe_sensor(const std::filesystem::path &iio_root,
   if (state) result.acquisition = *state.data;
   else if (!result.error) result.error = state.error;
   if (!route || *route == DeviceRole::feature) {
-    result.feature = observe_features(reader, channels_for_model(config.model), result.online, stale_after_ms, state);
+    result.feature = observe_features(reader, feature_channels_for_model(config.model), result.online, stale_after_ms, state);
     if (result.feature.report.after_state) result.acquisition = result.feature.report.after_state;
   }
   if (!route || *route == DeviceRole::sound) {
-    result.sound = observe_sound(reader);
+    if (model_supports_role(config.model, DeviceRole::sound)) result.sound.status = observe_sound_status(reader);
     if (reader.supports("feature", "sensor_alternating_sound_en"))
       reader.read("feature", "sensor_alternating_sound_en");
   }
   reader.read_remaining(route);
-  if (const auto error = reader.verify_identity()) {
-    result.error = error;
-    result.online = false;
-    result.acquisition.reset();
-    result.feature.report.error = error;
+  const auto identity = reader.verified_device_identity();
+  if (identity) {
+    result.verified_device_identity = *identity.data;
+  } else {
+    if (cache) *cache = {};
+    // 端点在观察中改变时，整轮读回都无法归属到同一实例。
+    result = {};
+    result.error = identity.error;
+    result.feature.report.error = identity.error;
     result.feature.report.phase = OperationPhase::failed;
-    for (auto &entry : result.feature.measurements) entry.second.quantity.reset();
   }
   result.received_at = utc_now();
   return result;

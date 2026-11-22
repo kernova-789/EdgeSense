@@ -2,7 +2,7 @@
 
 #include "domain/types.hpp"
 #include <memory>
-
+/* 读写iio的文件和流 */
 namespace edgesense {
 
 class SysfsIo {

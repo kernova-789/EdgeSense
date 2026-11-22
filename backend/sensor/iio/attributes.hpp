@@ -1,8 +1,9 @@
 #pragma once
 
-#include <string>
+#include "domain/types.hpp"
+
 #include <map>
-#include <vector>
+#include <string>
 
 namespace edgesense {
 
@@ -20,6 +21,7 @@ enum class AttributeReadPolicy {
   never     // 不读取，只探测命令入口存在性。
 };
 
+// 程序启动前就定死的静态约定
 // 一项 sysfs 属性的读取约定；不同于保存实际读取结果的 Attribute。
 struct AttributeSpec {
   std::string device_role; // 仅 "feature"/"raw"/"sound"；例 "sound"，不是绝对路径，也不是 IIO 的 name。
@@ -33,7 +35,44 @@ struct AttributeSpec {
 // 键为 device_role + "/" + attribute_path，例 "sound/buffer/enable"；值如 {"sound", "buffer/enable", AttributeAccess::read_write, false, AttributeReadPolicy::periodic}。
 using AttributeProfile = std::map<std::string, AttributeSpec>;
 
-const char *attribute_access_name(AttributeAccess access); // 枚举转 API 访问方式文本。
-const char *attribute_read_policy_name(AttributeReadPolicy policy); // 枚举转 API 刷新策略文本。
+// 一份可跨观察轮次复用的属性读回，不用于代替实时测量。
+struct CachedAttribute {
+  Attribute attribute; // 保留原文本、读取时间及错误。
+  std::chrono::steady_clock::time_point cache_updated_at{}; // 缓存刷新的单调时间。
+};
+
+// 每只传感器独立，由其观察线程使用；缓存不会刷新属性真正的读取时间。
+class AttributeCache {
+public:
+  void clear_values() { entries_.clear(); }
+  bool empty() const { return entries_.empty(); }
+
+private:
+  friend class AttributeReader;
+  std::string device_identity_;
+  std::string config_revision_;
+  std::map<std::string, CachedAttribute> entries_;
+};
+
+// 驱动访问方式枚举转为 API 文本。
+inline const char *attribute_access_name(AttributeAccess access) {
+  switch (access) {
+  case AttributeAccess::read_only: return "read";
+  case AttributeAccess::read_write: return "readwrite";
+  case AttributeAccess::write_only: return "write";
+  }
+  return "write";
+}
+
+// 刷新策略枚举转为 API 文本。
+inline const char *attribute_read_policy_name(AttributeReadPolicy policy) {
+  switch (policy) {
+  case AttributeReadPolicy::periodic: return "periodic";
+  case AttributeReadPolicy::session: return "session";
+  case AttributeReadPolicy::slow: return "slow";
+  case AttributeReadPolicy::never: return "never";
+  }
+  return "never";
+}
 
 } // namespace edgesense

@@ -18,7 +18,7 @@ def write(path, text):
     path.write_text(str(text) + "\n", encoding="utf-8")
 
 
-def device(root, parent, number, name):
+def create_iio_device(root, parent, number, name):
     actual = root / "physical" / parent / f"iio:device{number}"
     write(actual / "name", name)
     (root / "iio").mkdir(exist_ok=True)
@@ -29,13 +29,13 @@ def device(root, parent, number, name):
     return actual
 
 
-def fixture(root):
+def create_fixture(root):
     configured = []
     sound_paths = []
     for index, model in enumerate(["xyzs", "xyzs", "xyz"]):
         parent = f"serial{index}-0"
-        feature = device(root, parent, index * 10 + 1, "ssf_mems_" + model)
-        device(root, parent, index * 10 + 2, "ssf_mems_" + model + "_raw")
+        feature = create_iio_device(root, parent, index * 10 + 1, "ssf_mems_" + model)
+        create_iio_device(root, parent, index * 10 + 2, "ssf_mems_" + model + "_raw")
         for name, value in {"sensor_online": 1, "sensor_sample_age_ms": 0,
                             "sensor_acquisition_mode": "feature",
                             "sensor_acquisition_status": "connection=ready route=feature busy=0 manual_active=0 manual_pending=0 idle_reason=interval requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0",
@@ -45,7 +45,7 @@ def fixture(root):
         if model == "xyzs":
             write(feature / "sensor_alternating_sound_en", 0)
             write(feature / "sensor_sound_capture", "never-trigger")
-            sound = device(root, parent, index * 10 + 3, "ssf_mems_xyzs_sound")
+            sound = create_iio_device(root, parent, index * 10 + 3, "ssf_mems_xyzs_sound")
             sound_paths.append(sound)
             write(sound / "sampling_frequency", 16000)
             write(sound / "sound_batch_samples", 4096)
@@ -107,7 +107,7 @@ class Server:
         raise AssertionError((path, status, value))
 
 
-def command(telemetry, identifier):
+def sound_request(telemetry, identifier):
     return {"key": "feature/sensor_sound_capture", "value": "1",
             "expectedRevision": telemetry["revision"],
             "expectedDeviceGeneration": telemetry["deviceGeneration"], "clientRequestId": identifier}
@@ -116,7 +116,7 @@ def command(telemetry, identifier):
 def run_contract(binary, production_binary):
     with tempfile.TemporaryDirectory(prefix="edgesense-sound-api-") as folder:
         root = Path(folder)
-        config, sounds = fixture(root)
+        config, sounds = create_fixture(root)
         before = {str(path): path.read_bytes() for path in (root / "physical").rglob("*") if path.is_file()}
         server = Server(binary, config)
         try:
@@ -129,7 +129,7 @@ def run_contract(binary, production_binary):
             assert telemetry["sound"]["batch"] is None
             assert telemetry["sound"]["cleanupRequired"] is False and "recoveryRequired" not in telemetry
             operation_path = "/sensors/sensor-1/iio/operations"
-            valid = command(telemetry, "one-action")
+            valid = sound_request(telemetry, "one-action")
             for payload in [{}, {**valid, "expectedRevision": ""},
                             {**valid, "expectedDeviceGeneration": ""}, {**valid, "clientRequestId": ""}]:
                 assert server.request(operation_path, "POST", payload)[0] == 400
@@ -148,7 +148,7 @@ def run_contract(binary, production_binary):
             assert server.request("/learning", "POST", {})[0] == 501
             assert server.request("/sensors/sensor-1/config", "PUT", {})[0] == 501
             xyz = server.until("/sensors/sensor-3/telemetry", lambda _, value: bool(value.get("deviceGeneration")))
-            assert server.request("/sensors/sensor-3/iio/operations", "POST", command(xyz, "xyz"))[0] == 409
+            assert server.request("/sensors/sensor-3/iio/operations", "POST", sound_request(xyz, "xyz"))[0] == 409
 
             # 默认交替声音会产生额外批次；能力和 POST 都拒绝，服务不替用户切模式。
             feature = sounds[0].parent / "iio:device1"
@@ -159,7 +159,7 @@ def run_contract(binary, production_binary):
             write(feature / "sensor_alternating_sound_en", 1)
             server.until("/sensors/sensor-1/telemetry", lambda _, value:
                          value["deviceCapabilities"]["soundCapture"]["reason"] == "automatic_sound_active")
-            status, rejected, _ = server.request(operation_path, "POST", command(telemetry, "automatic-conflict"))
+            status, rejected, _ = server.request(operation_path, "POST", sound_request(telemetry, "automatic-conflict"))
             assert status == 409 and rejected["code"] == "automatic_sound_active"
             write(feature / "sensor_alternating_sound_en", 0)
             scheduler.write_text(original_status, encoding="utf-8")
@@ -178,10 +178,10 @@ def run_contract(binary, production_binary):
             assert status in [200, 202] and duplicate["id"] == first["id"]
             assert server.request(operation_path, "POST", {**valid, "expectedRevision": "changed"})[0] == 409
             assert server.request("/sensors/sensor-2/iio/operations/" + first["id"])[0] == 404
-            second_request = command(telemetry, "second-action")
+            second_request = sound_request(telemetry, "second-action")
             status, second, _ = server.request(operation_path, "POST", second_request)
             assert status == 202
-            assert server.request(operation_path, "POST", command(telemetry, "overflow"))[0] == 409
+            assert server.request(operation_path, "POST", sound_request(telemetry, "overflow"))[0] == 409
             first_done = server.until(operation_path + "/" + first["id"], lambda _, value: value.get("state") == "succeeded")
             assert first_done["report"]["finishedAt"] and first_done["report"]["phase"] == "completed"
             assert "evidence" not in first_done
@@ -227,7 +227,7 @@ def run_contract(binary, production_binary):
             sound_link.symlink_to(sounds[0], target_is_directory=True)
             reconnected = server.until("/sensors/sensor-1/telemetry", lambda _, value: value["mapping"]["soundDevice"] is not None)
             assert reconnected["deviceGeneration"] != telemetry["deviceGeneration"]
-            assert server.request(operation_path, "POST", command(telemetry, "old-generation"))[0] == 409
+            assert server.request(operation_path, "POST", sound_request(telemetry, "old-generation"))[0] == 409
         finally:
             server.close()
         after = {str(path): path.read_bytes() for path in (root / "physical").rglob("*") if path.is_file()}
@@ -239,7 +239,7 @@ def run_contract(binary, production_binary):
         try:
             telemetry = server.until("/sensors/sensor-1/telemetry", lambda _, value: bool(value.get("deviceGeneration")))
             path = "/sensors/sensor-1/iio/operations"
-            status, operation, _ = server.request(path, "POST", command(telemetry, "production-refuses-fake-device"))
+            status, operation, _ = server.request(path, "POST", sound_request(telemetry, "production-refuses-fake-device"))
             assert status == 202
             failed = server.until(path + "/" + operation["id"], lambda _, value: value.get("state") == "failed")
             assert failed.get("report", {}).get("error"), "production fake-device refusal lacks evidence"

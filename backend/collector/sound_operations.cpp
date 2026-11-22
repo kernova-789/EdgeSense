@@ -1,3 +1,4 @@
+#include "common/time.hpp"
 #include "collector/sound_operations.hpp"
 
 #include <algorithm>
@@ -9,8 +10,8 @@ namespace {
 constexpr std::size_t maximum_operations = 1024;
 // 组装请求被拒绝时的 HTTP 状态码和业务错误。
 // code/message 如 "device_busy" / "该设备已有一项执行和一项等待任务"；前者给程序判断，后者供人阅读。
-OperationReply rejected(int http_status, const std::string &code, const std::string &message) {
-  return {std::nullopt, Error{code, message}, http_status};
+SoundOperationReply rejected(OperationDisposition disposition, const std::string &code, const std::string &message) {
+  return {std::nullopt, Error{code, message}, disposition};
 }
 // 同一请求标识只能对应完全相同的目标、写入值、修订和设备代次。
 bool same_request(const SoundOperationRequest &left, const SoundOperationRequest &right) {
@@ -71,25 +72,25 @@ void SoundOperations::stop() {
 }
 
 // 调用方持队列锁；返回原任务、参数冲突，或表示新请求的空结果。
-OperationReply SoundOperations::find_existing_request(std::size_t sensor_index, const SoundOperationRequest &request) const {
+SoundOperationReply SoundOperations::find_existing_request(std::size_t sensor_index, const SoundOperationRequest &request) const {
   const auto &device = device_queues_.at(sensor_index);
   const auto found = device.operation_ids_by_request_id.find(request.client_request_id);
   if (found == device.operation_ids_by_request_id.end()) return {};
   const auto &operation = device.operations_by_id.at(found->second);
   if (!same_request(operation.request, request))
-    return rejected(409, "request_id_conflict", "同一请求标识已用于不同的采集参数");
-  return {operation, std::nullopt, operation.state == "queued" || operation.state == "running" ? 202 : 200};
+    return rejected(OperationDisposition::conflict, "request_id_conflict", "同一请求标识已用于不同的采集参数");
+  return {operation, std::nullopt, operation.state == "queued" || operation.state == "running" ? OperationDisposition::accepted : OperationDisposition::found};
 }
 
 // 去重优先于当前设备校验，掉线后仍可找回已受理任务。
-OperationReply SoundOperations::submit(std::size_t sensor_index, const SoundOperationRequest &request) {
-  if (sensor_index >= device_queues_.size()) return rejected(404, "sensor_not_found", "传感器不存在");
+SoundOperationReply SoundOperations::submit(std::size_t sensor_index, const SoundOperationRequest &request) {
+  if (sensor_index >= device_queues_.size()) return rejected(OperationDisposition::not_found, "sensor_not_found", "传感器不存在");
   if (request.attribute_key != "feature/sensor_sound_capture" || request.requested_value != "1")
-    return rejected(501, "operation_not_implemented", "仅开放声音单批采集，其他写入尚未实现");
+    return rejected(OperationDisposition::unsupported, "operation_not_implemented", "仅开放声音单批采集，其他写入尚未实现");
   if (!valid_request_id(request.client_request_id) || request.expected_revision.empty() ||
       request.expected_revision.size() > 256 || request.expected_device_generation.empty() ||
       request.expected_device_generation.size() > 128)
-    return rejected(400, "invalid_request", "需要有效的请求标识、配置修订和设备代次");
+    return rejected(OperationDisposition::invalid_request, "invalid_request", "需要有效的请求标识、配置修订和设备代次");
   {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto previous = find_existing_request(sensor_index, request);
@@ -97,20 +98,20 @@ OperationReply SoundOperations::submit(std::size_t sensor_index, const SoundOper
   }
   // 重复请求先返回原任务；设备随后掉线也不会触发重发。
   if (validator_) if (const auto error = validator_(sensor_index, request))
-    return {std::nullopt, error, error->code == "sound_capture_disabled" ? 501 : 409};
+    return {std::nullopt, error, error->code == "sound_capture_disabled" ? OperationDisposition::unsupported : OperationDisposition::conflict};
   std::lock_guard<std::mutex> lock(mutex_);
   const auto previous = find_existing_request(sensor_index, request);
   if (previous.operation || previous.error) return previous;
-  if (stop_requested_) return rejected(503, "service_stopping", "服务尚未启动或正在停止");
+  if (stop_requested_) return rejected(OperationDisposition::stopped, "service_stopping", "服务尚未启动或正在停止");
   auto &device = device_queues_.at(sensor_index);
-  if (device.cleanup_required) return rejected(409, "cleanup_required", "声音 Buffer 清理未确认，需要先处理设备状态");
+  if (device.cleanup_required) return rejected(OperationDisposition::conflict, "cleanup_required", "声音 Buffer 清理未确认，需要先处理设备状态");
   if (device.has_running_operation && std::chrono::steady_clock::now() - device.execution_started_at > std::chrono::seconds{45})
-    return rejected(409, "operation_pending_cleanup", "声音任务超时，仍在等待内核返回和Buffer 清理，未重发触发");
+    return rejected(OperationDisposition::conflict, "operation_pending_cleanup", "声音任务超时，仍在等待内核返回和Buffer 清理，未重发触发");
   if (device.pending_operation_ids.size() + (device.has_running_operation ? 1U : 0U) >= 2)
-    return rejected(409, "device_busy", "该设备已有一项执行和一项等待任务");
+    return rejected(OperationDisposition::conflict, "device_busy", "该设备已有一项执行和一项等待任务");
   // 不淘汰幂等记录后重发触发；达到预算后明确拒绝新动作。
   if (device.operations_by_id.size() >= maximum_operations)
-    return rejected(429, "operation_budget_exhausted", "本服务运行期的设备任务记录已满，请导出证据并重启服务");
+    return rejected(OperationDisposition::capacity_exhausted, "operation_budget_exhausted", "本服务运行期的设备任务记录已满，请导出证据并重启服务");
   SoundOperation operation;
   operation.id = "sound-" + run_id_ + "-" + std::to_string(++next_operation_number_);
   operation.sensor_id = sensors_.at(sensor_index).id;
@@ -124,49 +125,44 @@ OperationReply SoundOperations::submit(std::size_t sensor_index, const SoundOper
   device.operations_by_id.emplace(operation.id, operation);
   device.pending_operation_ids.push_back(operation.id);
   wake_.notify_all();
-  return {operation, std::nullopt, 202};
+  return {operation, std::nullopt, OperationDisposition::accepted};
 }
 
 // 复制指定传感器的任务，并补充超时收尾提示。
 // id 填本队列返回的任务 ID，如 "sound-1a2b3c4d-1"；不能把 client_request_id 当查询 ID。
-OperationReply SoundOperations::get(std::size_t sensor_index, const std::string &id) const {
+SoundOperationReply SoundOperations::get(std::size_t sensor_index, const std::string &id) const {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (sensor_index >= device_queues_.size()) return rejected(404, "sensor_not_found", "传感器不存在");
+  if (sensor_index >= device_queues_.size()) return rejected(OperationDisposition::not_found, "sensor_not_found", "传感器不存在");
   const auto &operations_by_id = device_queues_.at(sensor_index).operations_by_id;
   const auto found = operations_by_id.find(id);
-  if (found == operations_by_id.end()) return rejected(404, "operation_not_found", "该传感器没有此任务，服务重启后不会自动重发");
+  if (found == operations_by_id.end()) return rejected(OperationDisposition::not_found, "operation_not_found", "该传感器没有此任务，服务重启后不会自动重发");
   auto operation = found->second;
   if (operation.state == "running" &&
       std::chrono::steady_clock::now() - operation.execution_started_at > std::chrono::seconds{45})
     operation.message = "声音任务已超时，仍在等待内核触发返回、收流和清理；请勿重发采集";
-  return {operation, std::nullopt, 200};
+  return {operation, std::nullopt, OperationDisposition::found};
 }
-// 同时检查正在执行和等待中的动作。
-bool SoundOperations::busy(std::size_t sensor_index) const {
+SoundQueueStatus SoundOperations::status(std::size_t sensor_index) const {
   std::lock_guard<std::mutex> lock(mutex_);
-  return device_queues_.at(sensor_index).has_running_operation || !device_queues_.at(sensor_index).pending_operation_ids.empty();
-}
-// 查询是否需要先处理上一次Buffer 清理问题。
-bool SoundOperations::cleanup_required(std::size_t sensor_index) const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  return device_queues_.at(sensor_index).cleanup_required;
-}
-// 运行超时不等于内核写已取消；此处仅报告仍在等待收尾。
-bool SoundOperations::waiting_for_cleanup(std::size_t sensor_index, std::chrono::milliseconds deadline) const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  const auto &device = device_queues_.at(sensor_index);
-  return device.has_running_operation && std::chrono::steady_clock::now() - device.execution_started_at > deadline;
+  const auto &queue = device_queues_.at(sensor_index);
+  const bool waiting_cleanup = queue.has_running_operation &&
+      std::chrono::steady_clock::now() - queue.execution_started_at > std::chrono::seconds{45};
+  return {queue.has_running_operation || !queue.pending_operation_ids.empty(),
+          waiting_cleanup, queue.cleanup_required};
 }
 // 新设备身份不继承旧实例的清理标志。
-void SoundOperations::reset_cleanup_state(std::size_t sensor_index) {
+void SoundOperations::on_device_identity_changed(std::size_t sensor_index) {
   std::lock_guard<std::mutex> lock(mutex_);
-  device_queues_.at(sensor_index).cleanup_required = false;
+  auto &device = device_queues_.at(sensor_index);
+  ++device.identity_epoch;
+  device.cleanup_required = false;
 }
 
 // 每设备的任务循环；执行回调时释放队列锁，其他设备和查询可继续。
 void SoundOperations::run_device_queue(std::size_t sensor_index) {
   for (;;) {
     SoundOperation operation;
+    std::uint64_t execution_epoch;
     {
       std::unique_lock<std::mutex> lock(mutex_);
       wake_.wait(lock, [&] { return stop_requested_ || !device_queues_.at(sensor_index).pending_operation_ids.empty(); });
@@ -182,6 +178,7 @@ void SoundOperations::run_device_queue(std::size_t sensor_index) {
         finish_operation(blocked.report);
         continue;
       }
+      execution_epoch = device.identity_epoch;
       device.has_running_operation = true;
       device.execution_started_at = std::chrono::steady_clock::now();
       device.operations_by_id.at(operation.id).state = "running";
@@ -216,7 +213,8 @@ void SoundOperations::run_device_queue(std::size_t sensor_index) {
       stored.report.error = Error{"incomplete_sound_batch", "执行器未返回经过确认的完整声音批次"};
     stored.message = stored.report.error ? stored.report.error->message : "声音采集、完整性校验和Buffer 清理均已完成";
     if (stored.state == "succeeded" && outcome.batch) stored.batch_id = outcome.batch->id;
-    device.cleanup_required = device.cleanup_required || stored.report.cleanup_required;
+    if (device.identity_epoch == execution_epoch && stored.report.cleanup_required)
+      device.cleanup_required = true;
     device.has_running_operation = false;
   }
 }

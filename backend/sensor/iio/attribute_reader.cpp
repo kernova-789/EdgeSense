@@ -1,6 +1,7 @@
+#include "common/time.hpp"
 #include "sensor/iio/attribute_reader.hpp"
 
-#include "sensor/iio/text.hpp"
+#include "common/text.hpp"
 #include <cerrno>
 #include <limits>
 #include <sstream>
@@ -10,19 +11,21 @@ namespace edgesense {
 namespace {
 constexpr auto slow_read_interval = std::chrono::seconds{30};
 
-// 路径、型号、修订和目录 inode 共同决定缓存是否仍属于当前设备。
-// revision 如 "cfg-9ab7d2"；返回自动拼接的多行指纹，如 "父路径\nxyzs\ncfg-9ab7d2\n角色路径:1:12345"（格式示意）。
-std::string mapping_identity(const DeviceMapping &mapping, const std::string &revision) {
+// 只为发现的端点生成身份。已发现的目录无法核验时，本轮身份未知。
+Result<std::string> read_device_identity(const DeviceMapping &mapping) {
   std::ostringstream identity;
-  identity << mapping.parent << '\n' << mapping.model << '\n' << revision;
+  identity << mapping.parent << '\n' << mapping.model;
   for (const auto *path : {&mapping.feature_path, &mapping.raw_path, &mapping.sound_path}) {
     identity << '\n' << path->string();
+    if (path->empty()) continue;
     struct stat directory_status{};
-    if (!path->empty() && ::stat(path->c_str(), &directory_status) == 0)
-      identity << ':' << directory_status.st_dev << ':' << directory_status.st_ino;
-    else identity << ":missing";
+    if (::stat(path->c_str(), &directory_status) != 0)
+      return io_failure<std::string>(path->string(), errno);
+    if (!S_ISDIR(directory_status.st_mode))
+      return failure<std::string>("device_changed", "IIO 角色路径已不再指向目录");
+    identity << ':' << directory_status.st_dev << ':' << directory_status.st_ino;
   }
-  return identity.str();
+  return {identity.str(), std::nullopt};
 }
 
 } // namespace
@@ -32,13 +35,14 @@ std::string mapping_identity(const DeviceMapping &mapping, const std::string &re
 AttributeReader::AttributeReader(const DeviceMapping &mapping, const std::string &revision,
                                  const AttributeProfile &profile, AttributeObservations &observations, AttributeCache *cache,
                                  std::chrono::steady_clock::time_point cache_now)
-    : mapping_(mapping), revision_(revision), initial_identity_(mapping_identity(mapping, revision)),
+    : mapping_(mapping), initial_identity_(read_device_identity(mapping)),
       observations_(observations), attribute_cache_(cache ? cache : &fallback_cache_),
       cache_reference_time_(cache_now), profile_(profile) {
-  const auto &identity = initial_identity_;
-  if (attribute_cache_->device_fingerprint != identity) {
-    attribute_cache_->device_fingerprint = identity;
-    attribute_cache_->entries.clear();
+  if (!initial_identity_ || attribute_cache_->device_identity_ != *initial_identity_.data ||
+      attribute_cache_->config_revision_ != revision) {
+    attribute_cache_->device_identity_ = initial_identity_.data.value_or("");
+    attribute_cache_->config_revision_ = revision;
+    attribute_cache_->clear_values();
   }
   for (const auto &entry : profile_) {
     if (role_path(entry.second.device_role).empty()) {
@@ -49,10 +53,13 @@ AttributeReader::AttributeReader(const DeviceMapping &mapping, const std::string
   }
 }
 
-std::optional<Error> AttributeReader::verify_identity() const {
-  if (mapping_identity(mapping_, revision_) != initial_identity_)
-    return Error{"device_changed", "读取属性期间设备目录身份发生变化"};
-  return std::nullopt;
+Result<std::string> AttributeReader::verified_device_identity() const {
+  if (!initial_identity_) return initial_identity_;
+  auto current_identity = read_device_identity(mapping_);
+  if (!current_identity) return current_identity;
+  if (current_identity.data != initial_identity_.data)
+    return failure<std::string>("device_changed", "读取属性期间设备目录身份发生变化");
+  return current_identity;
 }
 
 // 将 feature/raw/sound 角色映射到实际发现的目录。
@@ -85,21 +92,21 @@ Result<std::string> AttributeReader::read(const std::string &device_role,
     return {previous->second.text, previous->second.error};
 
   Attribute attribute;
-  const auto cached = attribute_cache_->entries.find(key);
-  const bool cache_valid = !fresh && cached != attribute_cache_->entries.end() && cached->second.attribute.text &&
+  const auto cached = attribute_cache_->entries_.find(key);
+  const bool cache_valid = !fresh && cached != attribute_cache_->entries_.end() && cached->second.attribute.text &&
       !cached->second.attribute.error && cache_reference_time_ >= cached->second.cache_updated_at &&
       (spec.read_policy == AttributeReadPolicy::session ||
        (spec.read_policy == AttributeReadPolicy::slow &&
         cache_reference_time_ - cached->second.cache_updated_at < slow_read_interval));
   if (cache_valid) attribute = cached->second.attribute;
   else {
-    auto result = read_attribute(role_path(device_role) / attribute_path);
+    auto result = read_text_file(role_path(device_role) / attribute_path);
     attribute = {std::move(result.data), utc_now(), std::move(result.error), std::nullopt};
     if (attribute.text) attribute.present = true;
     else if (attribute.error && attribute.error->system_errno == ENOENT) attribute.present = false;
     // 失败不长期缓存，缺失属性恢复后下一轮即可重新确认。
     if (spec.read_policy != AttributeReadPolicy::periodic)
-      attribute_cache_->entries[key] = {attribute, cache_reference_time_};
+      attribute_cache_->entries_[key] = {attribute, cache_reference_time_};
   }
   observations_.insert_or_assign(key, attribute);
   return {attribute.text, attribute.error};

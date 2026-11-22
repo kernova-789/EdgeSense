@@ -11,51 +11,45 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # 由平台提供线程链接参数，供采集线程及 HTTP 使用。
 find_package(Threads REQUIRED)
 
-# 设备与采集逻辑独立于 HTTP，便于在主机夹具中验证。
-add_library(edgesense_backend STATIC
-    sensor/iio/text.cpp
-    sensor/iio/session.cpp
-    sensor/feature/observe.cpp
-    sensor/sound/state.cpp
-    sensor/sensor.cpp
-    sensor/sensor.hpp
-    sensor/feature/channels.cpp
-    sensor/models/attributes.cpp
-    sensor/iio/attribute_reader.cpp
-    sensor/iio/acquisition_state.cpp
-    sensor/iio/scan.cpp
-    sensor/sound/capture.cpp
-    sensor/iio/device_io.cpp
-    sensor/sound/stream.cpp
-    sensor/models/xyz.cpp
-    sensor/models/xyzs.cpp
-    sensor/feature/units.cpp
-    domain/config.cpp
-    collector/collector.cpp
-    collector/sound_operations.cpp
-    collector/collector.hpp
-    api/serialization.cpp
-)
-
-# PUBLIC 表示这些头文件路径与线程依赖也传递给链接此库的目标。
-target_include_directories(edgesense_backend PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/sensor"
-    "${CMAKE_CURRENT_SOURCE_DIR}/collector"
-)
-target_link_libraries(edgesense_backend PUBLIC Threads::Threads)
-# 第三方头文件随源码提供；SYSTEM 将其作为外部头文件处理。
-target_include_directories(edgesense_backend SYSTEM PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
-)
-target_compile_options(edgesense_backend PRIVATE -Wall -Wextra -Wpedantic)
-
-# 可选内存/未定义行为检查；编译和链接参数必须同时启用。
 option(EDGESENSE_SANITIZERS "Enable address and undefined-behavior sanitizers" OFF)
 if(EDGESENSE_SANITIZERS)
-    target_compile_options(edgesense_backend PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(edgesense_backend PUBLIC -fsanitize=address,undefined)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
 endif()
+
+function(backend_library target)
+    add_library(${target} STATIC ${ARGN})
+    target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+endfunction()
+
+backend_library(edgesense_common common/text.cpp)
+backend_library(edgesense_domain domain/config.cpp domain/observation.cpp)
+target_link_libraries(edgesense_domain PUBLIC edgesense_common)
+target_include_directories(edgesense_domain SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
+
+backend_library(edgesense_iio sensor/iio/acquisition_state.cpp
+    sensor/iio/attribute_reader.cpp sensor/iio/device_io.cpp sensor/iio/scan.cpp sensor/iio/session.cpp)
+# IIO 使用头文件中的公共领域类型，仅需链接通用文本与时间实现。
+target_link_libraries(edgesense_iio PUBLIC edgesense_common)
+
+backend_library(edgesense_models sensor/models/attributes.cpp
+    sensor/models/xyz.cpp sensor/models/xyzs.cpp)
+target_link_libraries(edgesense_models PUBLIC edgesense_iio)
+
+backend_library(edgesense_feature sensor/feature/observe.cpp sensor/feature/units.cpp)
+target_link_libraries(edgesense_feature PUBLIC edgesense_models edgesense_iio)
+backend_library(edgesense_sound sensor/sound/capture.cpp sensor/sound/state.cpp sensor/sound/stream.cpp)
+target_link_libraries(edgesense_sound PUBLIC edgesense_iio Threads::Threads PRIVATE edgesense_models)
+
+backend_library(edgesense_sensor sensor/sensor.cpp)
+target_link_libraries(edgesense_sensor PUBLIC edgesense_domain edgesense_feature edgesense_sound)
+backend_library(edgesense_collector collector/collector.cpp collector/sound_operations.cpp)
+target_link_libraries(edgesense_collector PUBLIC edgesense_sensor Threads::Threads)
+
+backend_library(edgesense_backend api/serialization.cpp)
+target_link_libraries(edgesense_backend PUBLIC edgesense_collector)
+target_include_directories(edgesense_backend SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 
 # HTTP 实现只进入服务程序，核心逻辑测试不需要启动监听。
 add_executable(edgesense_server main.cpp api/server.cpp)
@@ -76,13 +70,13 @@ if(BUILD_TESTING)
     add_test(NAME backend_attributes COMMAND edgesense_attribute_tests)
     set_tests_properties(backend_attributes PROPERTIES TIMEOUT 20)
     add_executable(edgesense_sound_capture_tests tests/sound/capture.cpp)
-    target_link_libraries(edgesense_sound_capture_tests PRIVATE edgesense_backend)
+    target_link_libraries(edgesense_sound_capture_tests PRIVATE edgesense_sound)
     add_test(NAME backend_sound_capture COMMAND edgesense_sound_capture_tests)
     add_executable(edgesense_sound_operation_tests tests/sound/operations.cpp)
-    target_link_libraries(edgesense_sound_operation_tests PRIVATE edgesense_backend)
+    target_link_libraries(edgesense_sound_operation_tests PRIVATE edgesense_collector)
     add_test(NAME backend_sound_operations COMMAND edgesense_sound_operation_tests)
     add_executable(edgesense_acquisition_tests tests/acquisition/unit.cpp)
-    target_link_libraries(edgesense_acquisition_tests PRIVATE edgesense_backend)
+    target_link_libraries(edgesense_acquisition_tests PRIVATE edgesense_sensor)
     add_test(NAME backend_acquisition COMMAND edgesense_acquisition_tests)
     set_tests_properties(backend_acquisition PROPERTIES TIMEOUT 20)
     set_tests_properties(backend_sound_capture backend_sound_operations PROPERTIES TIMEOUT 20)

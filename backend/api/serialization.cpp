@@ -1,8 +1,8 @@
+#include "common/time.hpp"
 #include "api/serialization.hpp"
 #include "sensor/models/attributes.hpp"
-#include "sensor/feature/observe.hpp"
-#include "sensor/feature/units.hpp"
-#include "sensor/sound/state.hpp"
+#include "domain/units.hpp"
+#include "collector/sound_policy.hpp"
 #include <algorithm>
 
 namespace edgesense {
@@ -43,8 +43,8 @@ Json sound_status_json(const std::optional<SoundStatus> &status) {
 Json batch_json(const std::shared_ptr<const SoundBatch> &batch, bool samples) {
   if (!batch) return nullptr;
   Json result{{"id", batch->id}, {"operationId", batch->operation_id}, {"revision", batch->revision},
-      {"deviceGeneration", batch->device_generation}, {"at", batch->at}, {"timeBasis", "host_completed"},
-      {"sampleRate", batch->sample_rate}, {"expectedSamples", SoundHardwareContract::batch_samples}, {"unit", "count"},
+      {"deviceGeneration", batch->device_generation}, {"at", batch->completed_at}, {"timeBasis", "host_completed"},
+      {"sampleRate", batch->sample_rate_hz}, {"expectedSamples", SoundHardwareContract::batch_samples}, {"unit", "count"},
       {"sourceClock", batch->source_clock},
       {"firstIioTimestampNs", std::to_string(batch->first_iio_timestamp_ns)},
       {"lastIioTimestampNs", std::to_string(batch->last_iio_timestamp_ns)},
@@ -71,59 +71,50 @@ Json attributes_json(const AttributeObservations &values, const AttributeProfile
 Json feature_json(const Config &config, const DeviceObservation &device, bool detailed) {
   const auto &feature = device.feature;
   Json values = Json::object();
-  const bool fresh = feature_fresh(feature, device.online, config.stale_after_ms, device.acquisition ? &device.acquisition->state : nullptr);
+  const bool fresh = device.has_fresh_features(config.stale_after_ms);
   for (const auto &entry : feature.measurements) {
     const auto &measurement = entry.second;
-    Json item{{"value", nullptr}, {"unit", nullptr}, {"at", feature.feature_at}};
+    Json item{{"value", nullptr}, {"unit", nullptr}, {"at", feature.estimated_sample_at}};
     if (fresh && measurement.quantity) {
       item["value"] = measurement.quantity->output_value;
-      item["unit"] = unit_name(measurement.quantity->output_unit);
+      item["unit"] = unit_symbol(measurement.quantity->output_unit);
     }
     if (detailed) {
       item["raw"] = measurement.raw ? Json(*measurement.raw) : Json(nullptr);
       item["scale"] = measurement.scale ? Json(*measurement.scale) : Json(nullptr);
       item["offset"] = measurement.offset ? Json(*measurement.offset) : Json(nullptr);
       item["iioValue"] = measurement.quantity ? Json(measurement.quantity->iio_value) : Json(nullptr);
-      item["iioUnit"] = measurement.quantity ? Json(unit_name(measurement.quantity->iio_unit)) : Json(nullptr);
+      item["iioUnit"] = measurement.quantity ? Json(unit_symbol(measurement.quantity->iio_unit)) : Json(nullptr);
       item["error"] = measurement.error ? error_json(*measurement.error) : Json(nullptr);
     }
     values[entry.first] = std::move(item);
   }
-  return {{"at", feature.feature_at}, {"sampleAgeMs", feature.sample_age_ms ? Json(*feature.sample_age_ms) : Json(nullptr)},
+  return {{"at", feature.estimated_sample_at}, {"sampleAgeMs", feature.sample_age_ms ? Json(*feature.sample_age_ms) : Json(nullptr)},
       {"fresh", fresh}, {"coherent", false}, {"values", std::move(values)}, {"report", report_json(feature.report)}};
 }
 // model 是已校验的配置型号，如 "xyzs"；不是 IIO 的 name 或稳定设备 ID。
-Json device_capabilities(const Config &config, const DeviceObservation &device, const std::string &model) {
-  const auto &specifications = attributes_for_model(model);
-  const bool raw_supported = std::any_of(specifications.begin(), specifications.end(),
-      [](const auto &entry) { return entry.second.device_role == "raw"; });
-  std::string reason; // 声音能力不可用原因码，例 "sound_capture_disabled"、"device_missing"；空串表示没有发现阻止条件，不是可读说明。
-  if (!device.sound.supported) reason = "model_not_supported";
-  else if (!config.enable_sound_capture) reason = "sound_capture_disabled";
-  else if (!device.mapping || device.mapping->sound_path.empty()) reason = "device_missing";
-  else if (device.sound.cleanup_required) reason = "cleanup_required";
-  else if (device.sound.waiting_cleanup) reason = "operation_pending_cleanup";
-  else if (device.sound.busy) reason = "device_busy";
-  else if (const auto error = sound_capture_precondition(device.online, device.sound, device.properties, device.acquisition))
-    reason = error->code;
+Json device_capabilities(const Config &config, const DeviceObservation &device, const std::string &model, bool sound_supported) {
+  const bool raw_supported = model_supports_role(model, DeviceRole::raw);
+  const auto sound_error = sound_start_error(device, config, sound_supported);
   return {{"featureObservation", {{"supported", true}, {"available", device.mapping.has_value()},
           {"reason", device.mapping ? "" : "device_missing"}}},
-      {"soundCapture", {{"supported", device.sound.supported}, {"available", reason.empty()}, {"reason", reason}}},
+      {"soundCapture", {{"supported", sound_supported}, {"available", !sound_error}, {"reason", sound_error ? sound_error->code : ""}}},
       {"rawCapture", {{"supported", raw_supported},
           {"available", false}, {"reason", "service_not_implemented"}}}};
 }
 Json device_json(const Config &config, std::size_t index, const DeviceObservation &device, bool detailed) {
   const auto &sensor = config.sensors.at(index);
+  const bool sound_supported = model_supports_role(sensor.model, DeviceRole::sound);
   Json result{{"id", sensor.id}, {"name", sensor.name}, {"port", sensor.port}, {"model", sensor.model},
       {"revision", sensor.revision}, {"deviceGeneration", device.device_generation},
       {"receivedAt", device.received_at}, {"online", device.online},
-      {"desiredConfiguration", {{"baudRate", sensor.baud_rate}, {"samplingFrequency", sensor.sample_rate}}},
+      {"desiredConfiguration", {{"baudRate", sensor.baud_rate}, {"samplingFrequency", sensor.sample_rate_hz}}},
       {"mapping", device.mapping ? mapping_json(*device.mapping) : Json(nullptr)},
       {"acquisition", acquisition_json(device.acquisition)}, {"feature", feature_json(config, device, detailed)},
-      {"sound", {{"supported", device.sound.supported}, {"status", sound_status_json(device.sound.status)},
+      {"sound", {{"supported", sound_supported}, {"status", sound_status_json(device.sound.status)},
           {"batch", batch_json(device.sound.batch, detailed)}, {"busy", device.sound.busy},
           {"waitingCleanup", device.sound.waiting_cleanup}, {"cleanupRequired", device.sound.cleanup_required}}},
-      {"deviceCapabilities", device_capabilities(config, device, sensor.model)}};
+      {"deviceCapabilities", device_capabilities(config, device, sensor.model, sound_supported)}};
   result["error"] = device.error ? error_json(*device.error) : Json(nullptr);
   if (detailed) {
     result["attributes"] = attributes_json(device.properties, attributes_for_model(sensor.model));

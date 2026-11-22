@@ -1,5 +1,5 @@
 #include "sensor/sound/state.hpp"
-#include "sensor/iio/text.hpp"
+#include "common/text.hpp"
 #include "api/serialization.hpp"
 #include "collector/collector.hpp"
 #include "domain/config.hpp"
@@ -38,15 +38,15 @@ void write(const fs::path &path, const std::string &attribute_text) {
   if (!fixture_stream) throw std::runtime_error("fixture write failed");
 }
 // RAII：构造时创建临时目录，正常返回或异常展开时自动清理。
-struct Temporary {
+struct TemporaryDirectory {
   fs::path path;
-  Temporary() {
+  TemporaryDirectory() {
     char pattern[] = "/tmp/edgesense-iio-tests-XXXXXX";
     const auto directory = ::mkdtemp(pattern);
     if (!directory) throw std::runtime_error("mkdtemp failed");
     path = directory;
   }
-  ~Temporary() { std::error_code ec; fs::remove_all(path, ec); }
+  ~TemporaryDirectory() { std::error_code ec; fs::remove_all(path, ec); }
 };
 
 // 模拟“物理父目录 + IIO 符号链接”，用于检查同型号设备的配对规则。
@@ -64,20 +64,20 @@ fs::path device(const fs::path &root, const std::string &parent,
 int main() {
   try {
     // 1. 单位转换、offset 顺序、非法数值和严格文本解析。
-    near(convert_raw(2500, 10, 0, Unit::milli_celsius, Unit::celsius).data->output_value, 25);
-    near(convert_raw(-500, 10, 0, Unit::milli_celsius, Unit::celsius).data->output_value, -5);
-    near(convert_raw(100, 0.0980665, 0, Unit::acceleration, Unit::gravity).data->output_value, 1);
-    near(convert_raw(100, 0.004788403, 0, Unit::acceleration, Unit::acceleration).data->output_value, 0.4788403);
-    near(convert_raw(25, 0.00001, 0, Unit::velocity, Unit::millimetres_per_second).data->output_value, 0.25);
-    near(convert_raw(3, 0.000001, 0, Unit::distance, Unit::micrometres).data->output_value, 3);
-    const auto offset = convert_raw(2000, 10, 500, Unit::milli_celsius, Unit::celsius);
+    near(convert_feature_value(2500, 10, 0, Unit::milli_celsius, Unit::celsius).data->output_value, 25);
+    near(convert_feature_value(-500, 10, 0, Unit::milli_celsius, Unit::celsius).data->output_value, -5);
+    near(convert_feature_value(100, 0.0980665, 0, Unit::acceleration, Unit::gravity).data->output_value, 1);
+    near(convert_feature_value(100, 0.004788403, 0, Unit::acceleration, Unit::acceleration).data->output_value, 0.4788403);
+    near(convert_feature_value(25, 0.00001, 0, Unit::velocity, Unit::millimetres_per_second).data->output_value, 0.25);
+    near(convert_feature_value(3, 0.000001, 0, Unit::distance, Unit::micrometres).data->output_value, 3);
+    const auto offset = convert_feature_value(2000, 10, 500, Unit::milli_celsius, Unit::celsius);
     near(offset.data->iio_value, 25000);
     near(offset.data->output_value, 25);
-    check(!convert_raw(1, 1, 0, Unit::acceleration, Unit::velocity), "different dimensions accepted");
-    check(!convert_raw(1, 1, 0, Unit::device_defined, Unit::device_defined), "custom acoustic unit guessed");
-    check(!convert_raw(1, 0, 0, Unit::distance, Unit::distance), "zero scale accepted");
-    check(!convert_raw(1, std::numeric_limits<double>::quiet_NaN(), 0, Unit::distance, Unit::distance), "NaN accepted");
-    check(!convert_raw(1e308, 1e308, 0, Unit::distance, Unit::distance), "overflow accepted");
+    check(!convert_feature_value(1, 1, 0, Unit::acceleration, Unit::velocity), "different dimensions accepted");
+    check(!convert_feature_value(1, 1, 0, Unit::device_defined, Unit::device_defined), "custom acoustic unit guessed");
+    check(!convert_feature_value(1, 0, 0, Unit::distance, Unit::distance), "zero scale accepted");
+    check(!convert_feature_value(1, std::numeric_limits<double>::quiet_NaN(), 0, Unit::distance, Unit::distance), "NaN accepted");
+    check(!convert_feature_value(1e308, 1e308, 0, Unit::distance, Unit::distance), "overflow accepted");
     check(*parse_integer("-500").data == -500, "signed parse failed");
     check(!parse_integer("25oops") && !parse_integer("9223372036854775808"), "invalid integer accepted");
     // 整数和浮点采用相同的严格格式；科学计数法的指数正号仍有效。
@@ -100,11 +100,12 @@ int main() {
     }
 
     // 2. 两只同型号设备编号故意不相邻，必须按父设备配对。
-    Temporary temporary;
+    TemporaryDirectory temporary;
     const auto first = device(temporary.path, "serial0-0", 8, "ssf_mems_xyzs");
     const auto second = device(temporary.path, "serial1-0", 2, "ssf_mems_xyzs");
     const auto raw = device(temporary.path, "serial0-0", 31, "ssf_mems_xyzs_raw");
     device(temporary.path, "serial1-0", 27, "ssf_mems_xyzs_raw");
+    device(temporary.path, "spurious-parent", 51, "ssf_mems_xyz_sound");
     auto discovered = discover_devices(temporary.path / "iio");
     check(discovered && discovered.data->size() == 2, "same-model sensors merged");
     SensorConfig sensor{"sensor-1", "first", "RS485-1", "xyzs", "serial0-0"};
@@ -153,7 +154,7 @@ int main() {
     check(!telemetry.contains("features") && telemetry.at("feature").at("coherent") == false, "sysfs round called coherent history");
     check(telemetry.at("feature").at("values").at("temp").at("iioValue") == 25000, "IIO native value missing");
     for (const auto &measurement_entry : telemetry.at("feature").at("values").items())
-      check(measurement_entry.value().at("at") == sample.feature.feature_at, "shared feature time changed in telemetry");
+      check(measurement_entry.value().at("at") == sample.feature.estimated_sample_at, "shared feature time changed in telemetry");
     auto snapshot = snapshot_json(config, {sample});
     check(snapshot.at("sensors")[0].at("feature").at("values").at("count0_sound_rms_db").at("value").is_null(), "unconfirmed dB presented as physical sound");
     check(!snapshot.at("sensors")[0].contains("featureResult"), "unassessed called normal");
@@ -161,7 +162,7 @@ int main() {
 
     // 独立 XYZ 夹具验证位移换算，防止型号拆分后误用 XYZS 通道。
     {
-      Temporary xyz_fixture;
+      TemporaryDirectory xyz_fixture;
       const auto xyz_feature_path = device(xyz_fixture.path, "serial0-0", 5, "ssf_mems_xyz");
       write(xyz_feature_path / "sensor_online", "1");
       write(xyz_feature_path / "sensor_sample_age_ms", "10");
@@ -203,13 +204,13 @@ int main() {
     check(!sample.feature.measurements.at("temp").quantity, "offline cached data accepted");
 
     // 5. 缺失、过大文本、目录和 FIFO 应返回错误，不能作为属性值读取。
-    const auto missing = read_attribute(temporary.path / "missing");
+    const auto missing = read_text_file(temporary.path / "missing");
     check(!missing && missing.error->code == "ENOENT", "read errno lost");
     write(temporary.path / "huge", std::string(65537, 'x'));
-    check(read_attribute(temporary.path / "huge").error->code == "attribute_too_large", "text limit ignored");
-    check(!read_attribute(temporary.path), "directory accepted as attribute");
+    check(read_text_file(temporary.path / "huge").error->code == "attribute_too_large", "text limit ignored");
+    check(!read_text_file(temporary.path), "directory accepted as attribute");
     check(::mkfifo((temporary.path / "fifo").c_str(), 0600) == 0, "mkfifo failed");
-    check(!read_attribute(temporary.path / "fifo"), "FIFO accepted as attribute");
+    check(!read_text_file(temporary.path / "fifo"), "FIFO accepted as attribute");
 
     // 6. 断开后重新发现编号；同一父设备出现重复角色时拒绝猜测。
     fs::remove(temporary.path / "iio" / first.filename());

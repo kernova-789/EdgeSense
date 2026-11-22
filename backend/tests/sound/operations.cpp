@@ -59,21 +59,21 @@ void request_boundaries() {
     ++executed;
     return success(id);
   }, {});
-  check(operations.submit(0, request("before-start")).http_status == 503, "stopped queue accepted work");
+  check(operations.submit(0, request("before-start")).disposition == OperationDisposition::stopped, "stopped queue accepted work");
   operations.start();
   auto invalid = request("invalid");
   invalid.attribute_key = "feature/../sensor_sound_capture";
-  check(operations.submit(0, invalid).http_status == 501, "arbitrary path accepted");
+  check(operations.submit(0, invalid).disposition == OperationDisposition::unsupported, "arbitrary path accepted");
   invalid = request("invalid"); invalid.requested_value = "0";
-  check(operations.submit(0, invalid).http_status == 501, "invalid trigger value accepted");
+  check(operations.submit(0, invalid).disposition == OperationDisposition::unsupported, "invalid trigger value accepted");
   invalid = request("invalid"); invalid.expected_revision.clear();
-  check(operations.submit(0, invalid).http_status == 400, "missing revision accepted");
+  check(operations.submit(0, invalid).disposition == OperationDisposition::invalid_request, "missing revision accepted");
   invalid = request("invalid"); invalid.expected_device_generation.clear();
-  check(operations.submit(0, invalid).http_status == 400, "missing generation accepted");
+  check(operations.submit(0, invalid).disposition == OperationDisposition::invalid_request, "missing generation accepted");
   invalid = request("bad/request");
-  check(operations.submit(0, invalid).http_status == 400, "unsafe request id accepted");
-  check(operations.submit(2, request("unknown")).http_status == 404, "unknown sensor accepted");
-  check(operations.get(0, "missing").http_status == 404, "missing operation guessed");
+  check(operations.submit(0, invalid).disposition == OperationDisposition::invalid_request, "unsafe request id accepted");
+  check(operations.submit(2, request("unknown")).disposition == OperationDisposition::not_found, "unknown sensor accepted");
+  check(operations.get(0, "missing").disposition == OperationDisposition::not_found, "missing operation guessed");
   check(executed == 0, "rejected request reached executor");
 }
 
@@ -93,24 +93,24 @@ void independent_serial_queues_and_idempotency() {
   });
   operations.start();
   const auto first = operations.submit(0, request("once"));
-  check(first.operation && first.http_status == 202, "first request not accepted asynchronously");
+  check(first.operation && first.disposition == OperationDisposition::accepted, "first request not accepted asynchronously");
   until([&] { return entered[0] == 1; }, "first device did not start");
   const auto duplicate = operations.submit(0, request("once"));
   check(duplicate.operation && duplicate.operation->id == first.operation->id,
         "retry created another task");
   auto conflict = request("once"); conflict.expected_revision = "cfg-other";
   const auto conflict_reply = operations.submit(0, conflict);
-  check(conflict_reply.http_status == 409 && conflict_reply.error->code == "request_id_conflict",
+  check(conflict_reply.disposition == OperationDisposition::conflict && conflict_reply.error->code == "request_id_conflict",
         "same id with changed parameters not rejected");
   const auto waiting = operations.submit(0, request("waiting"));
   check(waiting.operation.has_value(), "one waiting task not accepted");
-  check(operations.submit(0, request("overflow")).http_status == 409, "unbounded pending queue");
+  check(operations.submit(0, request("overflow")).disposition == OperationDisposition::conflict, "unbounded pending queue");
   const auto other = operations.submit(1, request("once"));
   check(other.operation && other.operation->id != first.operation->id,
         "different sensors shared request id namespace");
   until([&] { return entered[1] == 1; }, "other device blocked behind first device");
-  check(operations.get(1, first.operation->id).http_status == 404, "cross-sensor operation leaked");
-  check(operations.busy(0) && operations.busy(1), "busy status lost active tasks");
+  check(operations.get(1, first.operation->id).disposition == OperationDisposition::not_found, "cross-sensor operation leaked");
+  check(operations.status(0).busy && operations.status(1).busy, "busy status lost active tasks");
   generation = 2; // 受理后重连，排队中的旧代次不能执行。
   release[0] = true; release[1] = true;
   check(terminal(operations, 0, first.operation->id).state == "succeeded", "first task failed");
@@ -120,9 +120,9 @@ void independent_serial_queues_and_idempotency() {
   check(terminal(operations, 1, other.operation->id).state == "succeeded", "independent task failed");
   check(entered[0] == 1 && entered[1] == 1, "invalid or duplicate task triggered executor");
   const auto after_reconnect = operations.submit(0, request("once"));
-  check(after_reconnect.operation && after_reconnect.operation->id == first.operation->id && after_reconnect.http_status == 200,
+  check(after_reconnect.operation && after_reconnect.operation->id == first.operation->id && after_reconnect.disposition == OperationDisposition::found,
         "old request retry after reconnect did not return its terminal task");
-  check(!operations.busy(0), "completed queue remained busy");
+  check(!operations.status(0).busy, "completed queue remained busy");
 }
 
 void recovery_blocks_waiting_and_new_work() {
@@ -148,10 +148,29 @@ void recovery_blocks_waiting_and_new_work() {
   check(blocked.state == "failed" && blocked.report.error && blocked.report.error->code == "cleanup_required",
         "queued task ran after unconfirmed cleanup");
   check(calls == 1, "cleanup-required queue invoked executor again");
-  check(operations.cleanup_required(0), "cleanup-required state lost");
+  check(operations.status(0).cleanup_required, "cleanup-required state lost");
   const auto rejected = operations.submit(0, request("new-work"));
-  check(rejected.http_status == 409 && rejected.error->code == "cleanup_required",
+  check(rejected.disposition == OperationDisposition::conflict && rejected.error->code == "cleanup_required",
         "new work accepted before cleanup");
+}
+
+void replacement_during_cleanup() {
+  std::atomic<bool> executing{false}, finish{false};
+  SoundOperations operations(sensors(), [&](auto, const auto &, const auto &, const auto &stopping) {
+    executing = true;
+    while (!finish && !stopping) std::this_thread::sleep_for(1ms);
+    SoundCaptureOutcome outcome;
+    outcome.report.cleanup_required = true;
+    return outcome;
+  }, {});
+  operations.start();
+  const auto reply = operations.submit(0, request("old-device"));
+  until([&] { return executing.load(); }, "old device task did not start");
+  operations.on_device_identity_changed(0);
+  finish = true;
+  check(terminal(operations, 0, reply.operation->id).report.cleanup_required,
+        "old task lost cleanup evidence");
+  check(!operations.status(0).cleanup_required, "replacement inherited old task cleanup flag");
 }
 
 void exceptions_and_stopping() {
@@ -163,7 +182,7 @@ void exceptions_and_stopping() {
   const auto failed = terminal(throwing, 0, bad.operation->id);
   check(failed.state == "failed" && failed.report.error && failed.report.error->code == "operation_failed",
         "execution exception escaped worker");
-  check(throwing.cleanup_required(0), "execution exception did not require cleanup");
+  check(throwing.status(0).cleanup_required, "execution exception did not require cleanup");
 
   std::atomic<int> calls{0};
   SoundOperations stopping(sensors(), [&](auto, const auto &, const auto &,
@@ -185,7 +204,7 @@ void exceptions_and_stopping() {
         "stop did not fail unexecuted waiting task");
   check(calls == 1, "stop executed waiting trigger");
   check(stopping.get(0, active.operation->id).operation->state == "failed", "stop returned before active executor joined");
-  check(stopping.submit(0, request("after-stop")).http_status == 503, "stopped service accepted new work");
+  check(stopping.submit(0, request("after-stop")).disposition == OperationDisposition::stopped, "stopped service accepted new work");
   check(stopping.submit(0, request("in-flight")).operation->id == active.operation->id,
         "terminal retry after stop lost task identity");
   stopping.stop();
@@ -198,7 +217,7 @@ void bounded_retention_preserves_first_request() {
   bool budget_reached = false;
   for (int index = 0; index < 1100; ++index) {
     const auto reply = operations.submit(0, request("bounded-" + std::to_string(index)));
-    if (reply.http_status == 429) { budget_reached = true; break; }
+    if (reply.disposition == OperationDisposition::capacity_exhausted) { budget_reached = true; break; }
     check(reply.operation.has_value(), "retention request unexpectedly rejected");
     if (index == 0) first_id = reply.operation->id;
     check(terminal(operations, 0, reply.operation->id).state == "succeeded", "retention task failed");
@@ -215,6 +234,7 @@ int main() {
     request_boundaries();
     independent_serial_queues_and_idempotency();
     recovery_blocks_waiting_and_new_work();
+    replacement_during_cleanup();
     exceptions_and_stopping();
     bounded_retention_preserves_first_request();
     std::cout << checks << " sound operation checks passed (injected executor only)\n";

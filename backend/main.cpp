@@ -1,6 +1,6 @@
-#include "sensor/feature/observe.hpp"
 #include "api/serialization.hpp"
 #include "api/server.hpp"
+#include "collector/collector.hpp"
 #include "domain/config.hpp"
 #include "sensor/sensor.hpp"
 
@@ -13,7 +13,7 @@ namespace {
 static_assert(std::atomic<bool>::is_always_lock_free, "Signal stop flag must be lock-free");
 std::atomic<bool> stopped{false}; // 这里只传递退出请求，不用于发布其他数据。
 // 信号处理函数只记录请求，实际清理由主线程和 HTTP 观察线程处理。
-void stop(int) { stopped.store(true, std::memory_order_relaxed); }
+void request_shutdown(int) { stopped.store(true, std::memory_order_relaxed); }
 
 // 输出命令行用法；相邻字符串字面量会在编译时连接。
 void usage() {
@@ -34,14 +34,14 @@ int main(int argc, char **argv) {
     std::filesystem::path config_path, iio_root = "/sys/bus/iio/devices";
     bool discover = false, once = false, custom_root = false;
     // argv[0] 为程序名；带值的选项用 ++i 取下一项，并跳过该参数值。
-    for (int i = 1; i < argc; ++i) {
-      // 当前命令行选项，如 "--config"、"--once"；--config 后的文件名由下方 ++i 单独取出。
-      const std::string argument = argv[i];
+    for (int argument_index = 1; argument_index < argc; ++argument_index) {
+      // 当前命令行选项，如 "--config"、"--once"；--config 后的文件名由下方 ++argument_index 单独取出。
+      const std::string argument = argv[argument_index];
       if (argument == "--help" || argument == "-h") { usage(); return 0; }
       if (argument == "--discover") discover = true;
       else if (argument == "--once") once = true;
-      else if (argument == "--config" && i + 1 < argc) config_path = argv[++i];
-      else if (argument == "--iio-root" && i + 1 < argc) { iio_root = argv[++i]; custom_root = true; }
+      else if (argument == "--config" && argument_index + 1 < argc) config_path = argv[++argument_index];
+      else if (argument == "--iio-root" && argument_index + 1 < argc) { iio_root = argv[++argument_index]; custom_root = true; }
       else throw std::runtime_error("未知或不完整参数：" + argument);
     }
     // 发现模式不加载传感器配置，只报告实际父设备与 IIO 角色映射。
@@ -70,19 +70,20 @@ int main(int argc, char **argv) {
       nlohmann::json once_document{{"snapshot", edgesense::snapshot_json(collector.config(), observations)},
                              {"telemetry", nlohmann::json::array()}};
       bool all_temperatures_valid = true;
-      for (std::size_t i = 0; i < observations.size(); ++i) {
-        once_document["telemetry"].push_back(edgesense::telemetry_json(collector.config(), i, observations[i]));
+      for (std::size_t sensor_index = 0; sensor_index < observations.size(); ++sensor_index) {
+        const auto &observation = observations[sensor_index];
+        once_document["telemetry"].push_back(edgesense::telemetry_json(collector.config(), sensor_index, observation));
         // 当前单次模式以“所有传感器都有新鲜且可换算的温度”为成功标准。
-        const auto temperature_iterator = observations[i].feature.measurements.find("temp");
-        all_temperatures_valid = all_temperatures_valid && edgesense::feature_fresh(observations[i].feature, observations[i].online, collector.config().stale_after_ms, observations[i].acquisition ? &observations[i].acquisition->state : nullptr) &&
-            temperature_iterator != observations[i].feature.measurements.end() && temperature_iterator->second.quantity.has_value();
+        const auto temperature_iterator = observation.feature.measurements.find("temp");
+        all_temperatures_valid = all_temperatures_valid && observation.has_fresh_features(collector.config().stale_after_ms) &&
+            temperature_iterator != observation.feature.measurements.end() && temperature_iterator->second.quantity.has_value();
       }
       std::cout << once_document.dump(2) << '\n';
       return all_temperatures_valid ? 0 : 1;
     }
     // POSIX 信号回调只置标志，不能在回调中加锁、join 或停止 HTTP。
     struct sigaction action{};
-    action.sa_handler = stop;
+    action.sa_handler = request_shutdown;
     sigemptyset(&action.sa_mask);
     // sigaction 成功返回 0；|| 任一注册失败就退出启动流程。
     if (sigaction(SIGINT, &action, nullptr) || sigaction(SIGTERM, &action, nullptr))

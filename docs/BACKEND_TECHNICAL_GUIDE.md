@@ -1,4 +1,6 @@
-# 当前后端技术说明与后续开发方向
+# 后端技术说明与后续开发方向（2026-10-31 阶段记录）
+
+当前模块、源码入口与采集规则见[后端说明](../backend/README.md)和[采集架构](../backend/docs/ACQUISITION_ARCHITECTURE_2026-11-09.md)。
 
 源码核对：2026-10-31。本文说明当前 C++17 后端及其与 Vue 页面的连接，类、结构体和成员的简短说明直接写在对应头文件中。接口细节见 [API.md](API.md)，分阶段任务见 [后续计划](BACKEND_NEXT_STAGE_PLAN.md)，声音交付证据见 [声音开发记录](BACKEND_SOUND_REPORT.md)。
 

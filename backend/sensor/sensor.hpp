@@ -1,9 +1,10 @@
 #pragma once
 
 #include "domain/observation.hpp"
-#include "sensor/iio/attribute_reader.hpp"
 
 namespace edgesense {
+class AttributeCache;
+
 
 // 发现已知 IIO 角色，并按实际物理父路径配对。
 Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path &iio_root);

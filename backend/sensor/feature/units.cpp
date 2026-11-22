@@ -4,25 +4,8 @@
 
 namespace edgesense {
 
-// 只转换单位标签，不修改数值；每个 return 都直接结束函数。
-const char *unit_name(Unit unit) {
-  switch (unit) {
-  case Unit::milli_celsius: return "m°C";
-  case Unit::celsius: return "°C";
-  case Unit::acceleration: return "m/s²";
-  case Unit::gravity: return "g";
-  case Unit::velocity: return "m/s";
-  case Unit::millimetres_per_second: return "mm/s";
-  case Unit::distance: return "m";
-  case Unit::micrometres: return "µm";
-  case Unit::dimensionless: return "1";
-  case Unit::device_defined: return "device-defined";
-  }
-  return "unknown";
-}
-
 // 调用者提供真实 scale/offset 和通道单位，本函数只负责检查与计算。
-Result<Quantity> convert_raw(double raw_value, double scale_factor, double offset_value,
+Result<Quantity> convert_feature_value(double raw_value, double scale_factor, double offset_value,
                              Unit iio_unit, Unit output_unit) {
   // 无捕获 lambda 统一组装失败结果，错误中没有系统调用 errno。
   // message 填可读失败原因，如 "原始值、scale 或 offset 无效"；机器码固定为 invalid_quantity。

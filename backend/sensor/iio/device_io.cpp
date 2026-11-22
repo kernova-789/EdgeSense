@@ -1,4 +1,4 @@
-#include "sensor/iio/text.hpp"
+#include "common/text.hpp"
 #include "sensor/iio/device_io.hpp"
 
 #include <algorithm>
@@ -54,7 +54,7 @@ public:
   }
   // 复用有长度和文本校验的属性读取。
   // 返回去首尾空白的属性文本，如 buffer/enable 的 "0"；格式同 SysfsIo::read_text，不合成默认值。
-  Result<std::string> read_text(const fs::path &path) override { return read_attribute(path); }
+  Result<std::string> read_text(const fs::path &path) override { return read_text_file(path); }
   // 相对已固定的角色目录写入一次，避免路径替换导致写错设备。
   // value 是目标节点的十进制/命令文本，如 "1"（启用/触发）或 "8192"（buffer/length），不传 JSON。
   std::optional<Error> write_text(const fs::path &path, const std::string &value) override {
@@ -114,7 +114,7 @@ public:
       const auto actual = fs::canonical(*role.first, error);
       if (error || actual.parent_path().string() != mapping.parent)
         return failure<std::string>("device_changed", "IIO 角色的物理父路径不匹配");
-      const auto name = read_attribute(*role.first / "name");
+      const auto name = read_text_file(*role.first / "name");
       if (!name || *name.data != role.second)
         return failure<std::string>("device_changed", "IIO 角色名称不匹配");
       identity << '\n' << actual.string() << ':' << file_status.st_dev << ':' << file_status.st_ino;
@@ -211,16 +211,16 @@ private:
         !std::all_of(name.begin() + prefix_size, name.end(), [](unsigned char character) {
           return character >= '0' && character <= '9';
         })) return failure<dev_t>("invalid_iio_device", "IIO目录不是标准 IIO 设备节点名");
-    const auto device_number_text = read_attribute(device_path / "dev");
+    const auto device_number_text = read_text_file(device_path / "dev");
     if (!device_number_text) return failure<dev_t>(*device_number_text.error);
     const auto separator = device_number_text.data->find(':');
     if (separator == std::string::npos) return failure<dev_t>("invalid_iio_device", "sysfs dev 格式无效");
-    const auto first = parse_integer(device_number_text.data->substr(0, separator));
-    const auto second = parse_integer(device_number_text.data->substr(separator + 1));
-    if (!first || !second || *first.data < 0 || *second.data < 0 ||
-        *first.data > std::numeric_limits<unsigned>::max() || *second.data > std::numeric_limits<unsigned>::max())
+    const auto major_number = parse_integer(device_number_text.data->substr(0, separator));
+    const auto minor_number = parse_integer(device_number_text.data->substr(separator + 1));
+    if (!major_number || !minor_number || *major_number.data < 0 || *minor_number.data < 0 ||
+        *major_number.data > std::numeric_limits<unsigned>::max() || *minor_number.data > std::numeric_limits<unsigned>::max())
       return failure<dev_t>("invalid_iio_device", "sysfs dev 主次设备号无效");
-    return {::makedev(static_cast<unsigned>(*first.data), static_cast<unsigned>(*second.data)), std::nullopt};
+    return {::makedev(static_cast<unsigned>(*major_number.data), static_cast<unsigned>(*minor_number.data)), std::nullopt};
   }
   DeviceRole role_;
   fs::path endpoint_;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "domain/observation.hpp"
-#include "collector/sound_operations.hpp"
+#include "domain/sound.hpp"
 #include <nlohmann/json.hpp>
 
 namespace edgesense {

@@ -24,7 +24,7 @@ def write(path, value):
 
 
 # 用普通目录和符号链接模拟 IIO；仅特征设备提供单值属性。
-def device(root, parent, number, role=""):
+def create_iio_device(root, parent, number, role=""):
     path = root / "physical" / parent / f"iio:device{number}"
     write(path / "name", "ssf_mems_xyzs" + role)
     (root / "iio").mkdir(exist_ok=True)
@@ -50,11 +50,11 @@ def main():
     binary = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="edgesense-http-tests-") as folder:
         root = Path(folder)
-        first = device(root, "serial0-0", 9)
-        second = device(root, "serial1-0", 1)
-        device(root, "serial0-0", 40, "_raw")
-        device(root, "serial1-0", 4, "_raw")
-        sound = device(root, "serial0-0", 63, "_sound")
+        first = create_iio_device(root, "serial0-0", 9)
+        second = create_iio_device(root, "serial1-0", 1)
+        create_iio_device(root, "serial0-0", 40, "_raw")
+        create_iio_device(root, "serial1-0", 4, "_raw")
+        sound = create_iio_device(root, "serial0-0", 63, "_sound")
         sound_status = (
             "active=0 packets=64 sequence_gaps=0 crc_errors=0 "
             "ignored_bytes=0 buffer_drops=0 captures=2 error=0"
@@ -235,7 +235,7 @@ def main():
             # 移除后以新 IIO 编号重连，稳定 sensorId 和父设备映射保持对应。
             (root / "iio" / first.name).unlink()
             wait_for("/api/v1/sensors/sensor-1/telemetry", lambda _, value: (value.get("error") or {}).get("code") == "missing_feature_device")
-            replacement = device(root, "serial0-0", 77)
+            replacement = create_iio_device(root, "serial0-0", 77)
             rebound = wait_for("/api/v1/sensors/sensor-1/telemetry", lambda _, value: str(replacement) == (value.get("mapping") or {}).get("featureDevice"))
             assert rebound["id"] == "sensor-1"
             assert request("/api/v1/snapshot")[1]["sensors"][1]["feature"]["values"]["temp"]["value"] == -5

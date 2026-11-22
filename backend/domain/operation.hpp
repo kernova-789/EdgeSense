@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/time.hpp"
 #include "domain/acquisition.hpp"
 #include <exception>
 

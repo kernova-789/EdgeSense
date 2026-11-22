@@ -2,11 +2,12 @@
 
 当前后端以驱动 IIO 接口为依据，提供设备发现、特征缓存观察、XYZS 声音定长单批任务和 HTTP 缓存查询。声音任务默认关闭；没有实现振动裸数据消费者、自动声音消费者、特征历史或通用设置写入。
 
-当前结构和接口以 [采集架构说明](docs/ACQUISITION_ARCHITECTURE_2026-11-09.md) 为准，历史阶段报告仅记录当时实现与验证。
+驱动 ABI 以同一工作区的 [mems_driver IIO 实现](../../mems_driver/iio/ssf_mems_iio.c) 和型号描述为准。XYZ 提供 feature/raw，XYZS 提供 feature/raw/sound。后端的配置、缓存、任务和 HTTP 状态属于服务策略。模块边界见[采集架构说明](docs/ACQUISITION_ARCHITECTURE_2026-11-09.md)。
 
 ## 并列的采集业务与公共层
 
-- `sensor/iio/`：属性描述/读回/缓存、严格文本解析、驱动状态快照、扫描解码、Linux I/O 和端点资源会话。公共层没有特征/声音业务依赖。
+- `common/` 提供有界文本读取、数值解析、时间格式化和错误结果。
+- `sensor/iio/` 提供属性描述、读回、缓存、驱动状态快照、扫描解码和端点资源会话。
 - `sensor/feature/`：读取驱动已经缓存的特征单值、单位换算和新鲜度判断，不宣称产生了完整特征 Buffer 帧。
 - `sensor/sound/`：声音状态解析、单批准入策略、固定布局、触发与收流、逐点和整批质量校验。它不调用特征观察模块。
 - `domain/operation.hpp`：两类操作共用的 OperationReport/OperationContext；记录实际阶段、驱动前后快照、主错误及清理错误。驱动状态读回时刻与硬件采样时刻分开表达。
