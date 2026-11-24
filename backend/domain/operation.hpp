@@ -1,10 +1,32 @@
 #pragma once
 
-#include "common/time.hpp"
-#include "domain/acquisition.hpp"
+#include "common/support.hpp"
+#include "domain/types.hpp"
 #include <exception>
 
 namespace edgesense {
+
+// 驱动 sensor_acquisition_status 的一次原子状态读回。
+// 以下字符串由 sensor_acquisition_status 解析得到，不是待下发配置；默认空串表示尚未取得有效状态。
+struct AcquisitionState {
+  std::string connection; // 连接阶段：startup/matching/switching/configuring/verifying/ready/backoff/stopped；例 "ready"。
+  std::string route; // 当前实际路线为 "none"、"feature"、"raw" 或 "sound"。
+  bool busy = false;
+  bool manual_active = false;
+  bool manual_pending = false;
+  bool feature_valid = false;
+  std::string idle_reason; // 驱动原因文本，例如 "interval"、"manual_queued" 或 "off"。
+  std::string requested_mode; // 自动采集模式为 "feature"、"raw"、"sound"、"alternating" 或 "off"。
+  std::string applied_mode; // 已生效的自动采集模式。首次应用配置前为 "none"。
+  std::uint64_t config_version = 0;
+  std::uint64_t applied_config_version = 0;
+  bool config_pending() const { return config_version != applied_config_version; }
+};
+
+struct AcquisitionSnapshot {
+  AcquisitionState state;
+  std::string observed_at; // 本次状态读回的 UTC，例 "2026-11-16T03:20:10Z"；由读取函数生成，不是传感器采样时刻。
+};
 
 enum class OperationKind { observation, batch_capture };
 enum class OperationPhase { preparing, reading, validating, cleaning_up, completed, failed };
@@ -80,5 +102,26 @@ void run_operation(OperationReport &report, DeviceRole route, OperationKind kind
   catch (const std::exception &error) { context.fail({"operation_failed", error.what()}); }
   catch (...) { context.fail({"operation_failed", "设备操作出现未知异常"}); }
 }
+
+// 同一设备内，同一请求标识与参数返回同一任务。
+struct OperationRequest {
+  std::string attribute_key; // 请求填写完整属性键，例如 "feature/sensor_raw_capture"。
+  std::string requested_value; // 请求填写触发文本，振动用 "default" 或点数，声音用 "1"。
+  std::string expected_revision; // 请求复制最新遥测 revision；例 "cfg-9ab7d2"，不能自行递增；用来拒绝过期配置请求。
+  std::string expected_device_generation; // 请求复制最新 deviceGeneration；例 "device-314159265-0-1"；重连后须重新取得。
+  std::string client_request_id; // 调用方为一次动作生成，如 "capture-20261116-001"；1～128 字节，仅 ASCII 字母/数字及 -_.:；重试同一动作复用它。
+};
+
+// 任务状态快照；保留请求和执行证据，样本本体放在所属路线的观察状态。
+struct DeviceOperation {
+  std::string id; // 队列自动生成：路线-运行号-设备下标-序号，例 "raw-314159265-0-1"；用此 ID 查询任务。
+  std::string sensor_id; // 从配置复制稳定设备 ID，例 "sensor-1"；不是 IIO 编号或 serial0-0 父设备名。
+  std::string state; // 队列设置的状态，仅 "queued"/"running"/"succeeded"/"failed"；例 "running"，不由调用方写入。
+  std::string message; // 队列生成的可读进度/错误说明，例 "波形采集已排队"；程序判断应使用 state 或 report.error.code。
+  std::string submitted_at; // 受理时的 UTC，例 "2026-11-16T03:20:10Z"；由队列生成，可能早于 report.started_at。
+  OperationRequest request; // 原请求，供重复请求比对和执行前复核。
+  OperationReport report;       // 与其他路线共用的操作记录。
+  std::string batch_id; // 成功后保存批次 ID，例 "sound-1a2b3c4d-1-sound"；未成功时为空串，不保存样本数组。
+};
 
 } // namespace edgesense

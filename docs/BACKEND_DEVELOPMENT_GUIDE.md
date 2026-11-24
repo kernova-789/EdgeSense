@@ -216,7 +216,7 @@ backend/
 
 ### 5.5 有限采集与声音扩展
 
-显式振动采集可能使用 raw + `sensor_raw_manual=1` 后写 `sensor_raw_capture=1`；触发调用期间仍需另一执行路径持续消费 buffer，不能等待触发返回后才读而造成溢出。
+当前驱动在特征控制端点接收 `sensor_raw_capture=1`，按提交时的 `sensor_raw_batch_samples` 配置采集一批原始振动。触发同步等待完成，用户态须并行消费原始振动 Buffer。EdgeSense 当前只在遥测中展示该触发节点。
 
 具备能力的 XYZS 可注册 `ssf_mems_xyzs_sound`，由特征设备的 `sensor_sound_capture` 触发。当前声音为 4096 点、16000Hz 的有符号 32 位计数，无声压标定或 dB 换算，不能填入现有声音 RMS dB 字段，也不代表连续录音能力。
 

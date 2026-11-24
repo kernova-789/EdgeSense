@@ -33,7 +33,7 @@ def create_iio_device(root, parent, number, role=""):
         for name, value in {
             "sensor_online": 1, "sensor_sample_age_ms": 0,
             "sensor_acquisition_mode": "feature",
-            "sensor_acquisition_status": "connection=ready route=feature busy=0 manual_active=0 manual_pending=0 idle_reason=interval requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0",
+            "sensor_acquisition_status": "connection=ready route=feature busy=0 manual_active=0 manual_pending=0 idle_reason=interval requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0 feature_valid=1",
             "in_temp_raw": 2500,
             "in_temp_scale": 10, "in_accel_x_rms_raw": 100,
             "in_accel_x_rms_scale": 0.0980665,
@@ -56,8 +56,7 @@ def main():
         create_iio_device(root, "serial1-0", 4, "_raw")
         sound = create_iio_device(root, "serial0-0", 63, "_sound")
         sound_status = (
-            "active=0 packets=64 sequence_gaps=0 crc_errors=0 "
-            "ignored_bytes=0 buffer_drops=0 captures=2 error=0"
+            "active_id=0 id=2 source=2 expected_samples=4096 published_samples=4096 sampling_rate_millihz=16000000 packets=64 sequence_gaps=0 crc_errors=0 frame_errors=0 ignored_bytes=0 elapsed_ms=40 error=0"
         )
         write(sound / "sampling_frequency", 16000)
         write(sound / "sound_batch_samples", 4096)
@@ -97,6 +96,21 @@ def main():
         assert initial["telemetry"][0]["feature"]["values"]["velocity_x_rms"]["value"] == 0.25
         assert initial["telemetry"][0]["mapping"]["soundDevice"] == str(sound)
         assert initial["telemetry"][1]["mapping"]["soundDevice"] is None
+        assert "desiredConfiguration" not in initial["telemetry"][0]
+        acquisition_status = first / "sensor_acquisition_status"
+        original_status = acquisition_status.read_text(encoding="utf-8").strip()
+        for mode in ("raw", "sound", "off"):
+            write(acquisition_status, original_status.replace("requested_mode=feature", f"requested_mode={mode}")
+                  .replace("applied_mode=feature", f"applied_mode={mode}").replace("feature_valid=1", "feature_valid=0"))
+            observed = subprocess.run([str(binary), "--config", str(config_path), "--once"],
+                                      capture_output=True, text=True, timeout=5, check=True)
+            assert not json.loads(observed.stdout)["telemetry"][0]["feature"]["fresh"]
+        write(first / "sensor_online", 0)
+        offline = subprocess.run([str(binary), "--config", str(config_path), "--once"],
+                                 capture_output=True, text=True, timeout=5)
+        assert offline.returncode == 1 and json.loads(offline.stdout)["telemetry"][0]["online"] is False
+        write(first / "sensor_online", 1)
+        write(acquisition_status, original_status)
         # 契约样例只保留在忽略的构建目录，不能当作真实传感器测量。
         (binary.parent / "contract-fixture.json").write_text(json.dumps(initial), encoding="utf-8")
 
@@ -157,8 +171,10 @@ def main():
             assert telemetry["deviceCapabilities"]["soundCapture"]["available"] is False
             assert telemetry["deviceCapabilities"]["soundCapture"]["reason"]
             assert telemetry["sound"]["status"] == {
-                "active": False, "packets": 64, "sequenceGaps": 0, "crcErrors": 0,
-                "ignoredBytes": 0, "bufferDrops": 0, "captures": 2, "error": 0,
+                "activeId": "0", "id": "2", "source": 2, "expectedSamples": 4096,
+                "publishedSamples": 4096, "samplingRateMillihz": 16000000, "packets": 64,
+                "sequenceGaps": 0, "crcErrors": 0, "ignoredBytes": 0,
+                "frameErrors": 0, "elapsedMs": 40, "error": 0,
             }
             assert telemetry["attributes"]["sound/sampling_frequency"]["value"] == "16000"
             assert telemetry["attributes"]["sound/sound_batch_samples"]["value"] == "4096"
@@ -204,7 +220,7 @@ def main():
             assert request("/api/v1/health/ready")[0] == 200
             write(sound / "sound_capture_status", sound_status)
             wait_for("/api/v1/sensors/sensor-1/telemetry",
-                     lambda _, value: (value.get("sound", {}).get("status") or {}).get("captures") == 2)
+                     lambda _, value: (value.get("sound", {}).get("status") or {}).get("id") == "2")
 
             # 节点消失与型号不支持不同；恢复后重新建立声音角色映射。
             sound_link = root / "iio" / sound.name
@@ -255,6 +271,11 @@ def main():
         result = subprocess.run([str(binary), "--config", str(config_path), "--once"],
                                 capture_output=True, timeout=5)
         assert result.returncode != 0, "duplicate configuration accepted"
+        invalid["sensors"] = [{**config["sensors"][0], "sampleRate": 5333.4}]
+        write(config_path, json.dumps(invalid))
+        result = subprocess.run([str(binary), "--config", str(config_path), "--once"],
+                                capture_output=True, text=True, timeout=5)
+        assert result.returncode == 1 and "sampleRate" in result.stderr, "ignored hardware setting accepted"
         print("HTTP/CLI, units, read-only, stale/null, parent mapping, reconnect, CORS, static boundaries, shutdown: PASS (host fixture only)")
 
 

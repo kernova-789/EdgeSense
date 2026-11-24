@@ -52,9 +52,9 @@ bool is_api(const std::string &path) {
   return path == "/api" || path.rfind("/api/", 0) == 0;
 }
 
-// 只匹配可以受理受控声音任务的精确路由形状。
+// 只匹配可以受理受控波形任务的精确路由形状。
 // path 例 "/api/v1/sensors/sensor-1/iio/operations" 或其任务查询路径；不传完整 http:// URL。
-bool is_sound_operation_path(const std::string &path) {
+bool is_operation_path(const std::string &path) {
   static const std::regex pattern(R"(/api/v1/sensors/[A-Za-z0-9_-]+/iio/operations)");
   return std::regex_match(path, pattern);
 }
@@ -106,7 +106,7 @@ void static_response(const httplib::Request &request, httplib::Response &respons
 }
 } // namespace
 
-bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
+bool serve_http(Collector &collector, const HttpConfig &http, const std::atomic<bool> &stopped) {
   const auto &config = collector.config();
   httplib::Server server;
   // 固定 4 个 HTTP 工作线程、最多 16 个排队任务，并限制超时及请求体大小。
@@ -120,7 +120,7 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
   server.set_pre_routing_handler([&](const httplib::Request &request, httplib::Response &response) {
     const auto origin = request.get_header_value("Origin");
     if (!origin.empty()) {
-      if (std::find(config.cors_origins.begin(), config.cors_origins.end(), origin) == config.cors_origins.end()) {
+      if (std::find(http.cors_origins.begin(), http.cors_origins.end(), origin) == http.cors_origins.end()) {
         // Origin 必须精确匹配配置；CORS 是浏览器跨域规则，不是身份认证。
         error_response(response, 403, "origin_forbidden", "未授权的跨域来源");
         return httplib::Server::HandlerResponse::Handled;
@@ -128,23 +128,23 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
       response.set_header("Access-Control-Allow-Origin", origin);
       response.set_header("Vary", "Origin");
     }
-    const bool sound_post = config.enable_sound_capture && is_sound_operation_path(request.path);
-    // 仅对声音任务入口增加 POST；其余修改仍拒绝。
+    const bool capture_post = config.waveform_capture_enabled() && is_operation_path(request.path);
+    // 仅对已启用的波形任务入口增加 POST；其余修改仍拒绝。
     if (is_api(request.path) && request.method == "OPTIONS") {
       const auto requested = request.get_header_value("Access-Control-Request-Method");
       if (!requested.empty() && requested != "GET" && requested != "HEAD" &&
-          !(requested == "POST" && sound_post)) {
-        error_response(response, 501, "read_only", "首版服务只支持只读观察，配置与训练尚未开放");
+          !(requested == "POST" && capture_post)) {
+        error_response(response, 501, "read_only", "请求未对应已启用的波形操作");
       } else {
         response.status = 204;
-        response.set_header("Access-Control-Allow-Methods", sound_post ? "GET, HEAD, OPTIONS, POST" : "GET, HEAD, OPTIONS");
-        if (sound_post) response.set_header("Access-Control-Allow-Headers", "Content-Type");
+        response.set_header("Access-Control-Allow-Methods", capture_post ? "GET, HEAD, OPTIONS, POST" : "GET, HEAD, OPTIONS");
+        if (capture_post) response.set_header("Access-Control-Allow-Headers", "Content-Type");
       }
       return httplib::Server::HandlerResponse::Handled;
     }
     if (is_api(request.path) && request.method != "GET" && request.method != "HEAD" &&
-        !(request.method == "POST" && sound_post)) {
-      error_response(response, 501, "read_only", "首版服务只支持只读观察，配置、训练与远程操作尚未开放");
+        !(request.method == "POST" && capture_post)) {
+      error_response(response, 501, "read_only", "请求未对应已启用的波形操作");
       return httplib::Server::HandlerResponse::Handled;
     }
     // Handled 表示已生成响应；Unhandled 才继续匹配下面的具体路由。
@@ -156,16 +156,17 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
       if (config.sensors.at(index).id == id) return index;
     return std::nullopt;
   };
-  const auto operation_response = [&](httplib::Response &response, std::size_t index, const SoundOperationReply &reply) {
+  const auto operation_response = [&](httplib::Response &response, std::size_t index, const OperationReply &reply) {
     if (reply.error) {
       error_response(response, http_status_for(reply.disposition), reply.error->code, reply.error->message);
       return;
     }
-    auto document = sound_operation_json(*reply.operation);
+    auto document = operation_json(*reply.operation);
     if (reply.operation->state == "succeeded") {
-      const auto observation = collector.observations().at(index);
+      const auto observation = collector.observation(index);
       // 旧任务查询不会拿另一任务的新批次冒充自己的结果。
-      if (observation.sound.batch && observation.sound.batch->operation_id == reply.operation->id)
+      const auto &batch = observation.waveform(reply.operation->report.route).batch;
+      if (batch && batch->operation_id == reply.operation->id)
         document["result"] = telemetry_json(config, index, observation);
     }
     json_response(response, document, http_status_for(reply.disposition));
@@ -184,16 +185,16 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
       error_response(response, 400, "invalid_request", "需要 key、value、expectedRevision、expectedDeviceGeneration 和 clientRequestId 字符串");
       return;
     }
-    SoundOperationRequest operation{document.at("key").get<std::string>(), document.at("value").get<std::string>(),
+    OperationRequest operation{document.at("key").get<std::string>(), document.at("value").get<std::string>(),
       document.at("expectedRevision").get<std::string>(), document.at("expectedDeviceGeneration").get<std::string>(),
       document.at("clientRequestId").get<std::string>()};
-    operation_response(response, *index, collector.submit_sound(*index, operation));
+    operation_response(response, *index, collector.submit_operation(*index, operation));
   });
   server.Get(R"(/api/v1/sensors/([A-Za-z0-9_-]+)/iio/operations/([A-Za-z0-9_-]+))",
       [&](const httplib::Request &request, httplib::Response &response) {
     const auto index = sensor_index_for(request.matches[1].str());
     if (!index) { error_response(response, 404, "sensor_not_found", "传感器不存在"); return; }
-    operation_response(response, *index, collector.sound_operation(*index, request.matches[2].str()));
+    operation_response(response, *index, collector.operation(*index, request.matches[2].str()));
   });
   // 设备数据接口只复制采集缓存，不在 HTTP 工作线程内访问 sysfs。
   server.Get("/api/v1/snapshot", [&](const httplib::Request &, httplib::Response &response) {
@@ -202,41 +203,29 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
   // R"(...)" 是原始字符串；正则括号捕获稳定传感器 ID，matches[1] 取该组。
   server.Get(R"(/api/v1/sensors/([A-Za-z0-9_-]+)/telemetry)",
              [&](const httplib::Request &request, httplib::Response &response) {
-    const auto sensor_id = request.matches[1].str();
-    const auto sensor_iterator = std::find_if(config.sensors.begin(), config.sensors.end(),
-                                   [&](const SensorConfig &sensor) { return sensor.id == sensor_id; });
-    if (sensor_iterator == config.sensors.end()) {
-      error_response(response, 404, "sensor_not_found", "传感器不存在"); return;
-    }
-    // 迭代器位置转为下标，对应 Collector 中相同顺序的观察值。
-    const auto sensor_index = static_cast<std::size_t>(std::distance(config.sensors.begin(), sensor_iterator));
-    json_response(response, telemetry_json(config, sensor_index, collector.observations().at(sensor_index)));
+    const auto index = sensor_index_for(request.matches[1].str());
+    if (!index) { error_response(response, 404, "sensor_not_found", "传感器不存在"); return; }
+    json_response(response, telemetry_json(config, *index, collector.observation(*index)));
   });
-  // live 说明进程存活；ready 独立判断特征和声音路线。
+  // live 说明进程存活；ready 独立判断特征和波形路线。
   server.Get("/api/v1/health/live", [&](const httplib::Request &, httplib::Response &response) {
-    json_response(response, {{"status", "alive"}, {"readOnly", !config.enable_sound_capture}});
+    json_response(response, {{"status", "alive"}, {"readOnly", !config.waveform_capture_enabled()},
+      {"rawCapture", config.enable_raw_capture}, {"soundCapture", config.enable_sound_capture}});
   });
   server.Get("/api/v1/health/ready", [&](const httplib::Request &, httplib::Response &response) {
-    const auto observations = collector.observations();
-    std::size_t ready_sensor_count = 0;
-    std::size_t acquiring_sensor_count = 0;
-    for (const auto &observation : observations) {
-      const bool acquiring_sound = config.enable_sound_capture && observation.is_acquiring_sound();
-      if (acquiring_sound) ++acquiring_sensor_count;
-      if (observation.has_ready_features(config.stale_after_ms) || acquiring_sound ||
-          (config.enable_sound_capture && observation.has_fresh_sound_batch(config.stale_after_ms))) ++ready_sensor_count;
-    }
-    json_response(response, {{"status", ready_sensor_count == observations.size() ? "ready" : "degraded"},
-      {"readySensors", ready_sensor_count}, {"acquiringSensors", acquiring_sensor_count},
-      {"configuredSensors", observations.size()}, {"readOnly", !config.enable_sound_capture}},
-      ready_sensor_count == observations.size() ? 200 : 503);
+    const auto health = collector.readiness();
+    json_response(response, {{"status", health.ready() ? "ready" : "degraded"},
+      {"readySensors", health.ready_sensors}, {"acquiringSensors", health.acquiring_sensors},
+      {"configuredSensors", health.configured_sensors}, {"readOnly", !config.waveform_capture_enabled()},
+      {"rawCapture", config.enable_raw_capture}, {"soundCapture", config.enable_sound_capture}},
+      health.ready() ? 200 : 503);
   });
   // 先注册具体接口，再兜底 API 404，最后处理静态资源。
   server.Get(R"(/api(?:/.*)?)", [](const httplib::Request &, httplib::Response &response) {
     error_response(response, 404, "not_found", "接口不存在或尚未实现");
   });
   server.Get(R"(/.*)", [&](const httplib::Request &request, httplib::Response &response) {
-    static_response(request, response, config.web_root);
+    static_response(request, response, http.web_root);
   });
   // 保留已生成的具体错误；仅为空响应补充通用错误 JSON。
   server.set_error_handler([](const httplib::Request &, httplib::Response &response) {
@@ -248,11 +237,11 @@ bool serve_http(Collector &collector, const std::atomic<bool> &stopped) {
     error_response(response, 500, "internal_error", "服务内部错误，请检查设备日志");
   });
   // port=0 由系统选择空闲端口，便于测试；失败用 -1 表示。
-  const int port = config.port == 0 ? server.bind_to_any_port(config.host) :
-      (server.bind_to_port(config.host, config.port) ? config.port : -1);
+  const int port = http.port == 0 ? server.bind_to_any_port(http.host) :
+      (server.bind_to_port(http.host, http.port) ? http.port : -1);
   if (port < 0) { std::cerr << "HTTP 监听失败\n"; return false; }
-  std::cout << "Listening on http://" << config.host << ':' << port
-            << (config.enable_sound_capture ? " (sound capture enabled)" : " (read-only)") << std::endl;
+  std::cout << "Listening on http://" << http.host << ':' << port
+            << (config.waveform_capture_enabled() ? " (waveform capture enabled)" : " (read-only)") << std::endl;
   std::atomic<bool> finished{false}; // HTTP 结束后通知观察线程退出。
   // 正常线程检查信号标志并调用 stop，信号回调本身不操作 HTTP 对象。
   std::thread signal_watcher([&] {

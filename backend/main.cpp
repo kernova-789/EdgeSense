@@ -1,7 +1,6 @@
 #include "api/serialization.hpp"
 #include "api/server.hpp"
 #include "collector/collector.hpp"
-#include "domain/config.hpp"
 #include "sensor/sensor.hpp"
 
 #include <csignal>
@@ -23,7 +22,7 @@ void usage() {
                "  edgesense_server --config FILE\n"
                "  --discover: list canonical parent/feature/raw/sound mappings\n"
                "  --once: read once, print snapshot and telemetry, then exit\n"
-               "  --config: run cached HTTP service; sound writes require enableSoundCapture\n"
+               "  --config: run cached HTTP service; waveform writes require enableRawCapture or enableSoundCapture\n"
                "            SIGINT/SIGTERM waits for in-flight trigger, drain and restore\n";
 }
 } // namespace
@@ -62,24 +61,22 @@ int main(int argc, char **argv) {
     // 服务模式的 IIO 路径统一从配置读取，避免两个配置来源相互覆盖。
     if (config_path.empty() || custom_root) throw std::runtime_error("需要 --config FILE；--iio-root 仅用于 --discover");
     auto config = edgesense::load_config(config_path);
-    edgesense::Collector collector(std::move(config)); // 交给采集器持有；构造时尚未启动线程。
+    edgesense::Collector collector(std::move(config.collection)); // 交给采集器持有；构造时尚未启动线程。
     if (once) {
       // 同步读一轮，不启动后台线程或 HTTP；仍输出每只设备的局部错误。
       collector.collect_once();
       const auto observations = collector.observations();
       nlohmann::json once_document{{"snapshot", edgesense::snapshot_json(collector.config(), observations)},
                              {"telemetry", nlohmann::json::array()}};
-      bool all_temperatures_valid = true;
+      bool all_devices_observed = true;
       for (std::size_t sensor_index = 0; sensor_index < observations.size(); ++sensor_index) {
         const auto &observation = observations[sensor_index];
         once_document["telemetry"].push_back(edgesense::telemetry_json(collector.config(), sensor_index, observation));
-        // 当前单次模式以“所有传感器都有新鲜且可换算的温度”为成功标准。
-        const auto temperature_iterator = observation.feature.measurements.find("temp");
-        all_temperatures_valid = all_temperatures_valid && observation.has_fresh_features(collector.config().stale_after_ms) &&
-            temperature_iterator != observation.feature.measurements.end() && temperature_iterator->second.quantity.has_value();
+        all_devices_observed = all_devices_observed && observation.mapping && observation.online &&
+            !observation.verified_device_identity.empty() && !observation.error;
       }
       std::cout << once_document.dump(2) << '\n';
-      return all_temperatures_valid ? 0 : 1;
+      return all_devices_observed ? 0 : 1;
     }
     // POSIX 信号回调只置标志，不能在回调中加锁、join 或停止 HTTP。
     struct sigaction action{};
@@ -89,7 +86,7 @@ int main(int argc, char **argv) {
     if (sigaction(SIGINT, &action, nullptr) || sigaction(SIGTERM, &action, nullptr))
       throw std::runtime_error("无法安装停止信号处理");
     collector.start(); // 启动后采集在后台进行。
-    const bool success = edgesense::serve_http(collector, stopped); // 阻塞至 HTTP 结束。
+    const bool success = edgesense::serve_http(collector, config.http, stopped); // 阻塞至 HTTP 结束。
     collector.stop(); // HTTP 返回后唤醒并回收采集线程。
     return success ? 0 : 1;
   } catch (const std::exception &error) {

@@ -1,6 +1,7 @@
 #pragma once
 
-#include "common/result.hpp"
+#include "common/support.hpp"
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -20,26 +21,26 @@ struct SensorConfig {
   std::string port; // 配置填写的机壳接口标签；例 "RS485-1"；1～64 字节，各设备唯一，不填 "/dev/ttyS0"。
   std::string model; // 配置填写的预期型号；仅 "xyz" 或 "xyzs"，例 "xyzs"；不是 "ssf_mems_xyzs" 这样的 IIO 名称。
   std::string parent; // 配置填写物理父设备选择器；例 "serial0-0"，也可填 --discover 返回的完整父路径；不填 iio:deviceN。
-  int baud_rate = 128000;      // 期望串口速率，bit/s。
-  double sample_rate_hz = 5333.4; // 期望传感器采样率，Hz。
   std::string revision = "1"; // load_config 自动生成 "cfg-" 加十六进制配置指纹，例 "cfg-9ab7d2"；"1" 是直接构造的默认值，不是固件号。
 };
 
-// 服务配置；启动时加载，供发现、采集和 HTTP 共用。
-struct Config {
+// 发现、周期观察和设备任务所需的配置。
+enum class DeviceRole { feature, raw, sound };
+
+struct CollectionConfig {
   std::filesystem::path iio_root = "/sys/bus/iio/devices"; // IIO 属性根目录。
-  std::filesystem::path web_root;         // 静态网页目录；默认空。
-  std::string host = "127.0.0.1"; // 配置填写 HTTP 绑定主机；例 "127.0.0.1"（本机）或 "0.0.0.0"（所有 IPv4 接口），不带 http:// 或端口。
-  int port = 8080;                        // HTTP 端口，不是传感器接口标签。
   int poll_interval_ms = 1000;            // 每轮读取后的等待时间，不是采样率。
   int stale_after_ms = 15000;             // 输入过期门限，ms。
-  bool enable_sound_capture = false;      // 仅显式启用声音单批动作，其余写操作仍关闭。
-  std::vector<std::string> cors_origins; // 配置填 origin 列表，例 {"http://localhost:5173"}；最多 8 项，只含协议/主机/可选端口，无路径或通配符；空列表不放行跨域。
+  bool enable_raw_capture = false;
+  bool enable_sound_capture = false;
+  bool capture_enabled(DeviceRole role) const {
+    return (role == DeviceRole::raw && enable_raw_capture) || (role == DeviceRole::sound && enable_sound_capture);
+  }
+  bool waveform_capture_enabled() const { return enable_raw_capture || enable_sound_capture; }
   std::vector<SensorConfig> sensors;      // 需要管理的传感器配置列表。
 };
 
-// IIO 端点角色，不表示后端已经实现该路线的数据消费者。
-enum class DeviceRole { feature, raw, sound };
+
 inline const char *device_role_name(DeviceRole role) {
   switch (role) {
   case DeviceRole::feature: return "feature";
@@ -59,6 +60,10 @@ struct DeviceMapping {
   std::optional<Error> error;      // 重复角色、型号冲突等发现错误。
 };
 
+inline std::string attribute_key(DeviceRole role, const std::string &path) {
+  return std::string(device_role_name(role)) + "/" + path;
+}
+
 // 属性的动态记录；静态访问方式和刷新策略保留在型号表。
 struct Attribute {
   std::optional<std::string> text; // 实际节点原文去首尾空白后的结果；例 sensor_online="1"、in_temp_raw="2500"；读取失败或仅探测为 nullopt。
@@ -72,13 +77,55 @@ struct Attribute {
 // 键是 role/相对属性路径，例 "feature/in_temp_raw" 或 "sound/buffer/enable"；值为 Attribute，不用完整 sysfs 路径作键。
 using AttributeObservations = std::map<std::string, Attribute>;
 
-inline const std::filesystem::path &role_path(const DeviceMapping &mapping, DeviceRole role) {
+inline constexpr std::array device_roles{DeviceRole::feature, DeviceRole::raw, DeviceRole::sound};
+
+template <typename Mapping>
+decltype(auto) role_path(Mapping &mapping, DeviceRole role) {
   switch (role) {
-  case DeviceRole::feature: return mapping.feature_path;
-  case DeviceRole::raw: return mapping.raw_path;
-  case DeviceRole::sound: return mapping.sound_path;
+  case DeviceRole::feature: return (mapping.feature_path);
+  case DeviceRole::raw: return (mapping.raw_path);
+  case DeviceRole::sound: return (mapping.sound_path);
   }
-  return mapping.feature_path;
+  return (mapping.feature_path);
+}
+
+// 单位标识；实际换算由 units.cpp 完成。
+enum class Unit {
+  milli_celsius,          // 毫摄氏度。
+  celsius,                // 摄氏度。
+  acceleration,           // m/s²。
+  gravity,                // 以标准重力加速度为基准的 g。
+  velocity,               // m/s。
+  millimetres_per_second, // mm/s。
+  distance,               // m。
+  micrometres,            // µm。
+  dimensionless,          // 无量纲指标或位字段。
+  device_defined          // 自定义通道，物理单位尚未确认。
+};
+
+// 一次完整换算的结果，同时保留 IIO 值与业务值；各成员需初始化。
+struct Quantity {
+  double iio_value;     // (raw + offset) × scale 得到的 IIO 值。
+  Unit iio_unit;        // IIO 层单位。
+  double output_value; // 转换为后端目标单位后的数值。
+  Unit output_unit;    // 后端目标单位。
+};
+
+// 返回单位的显示符号。
+inline const char *unit_symbol(Unit unit) {
+  switch (unit) {
+  case Unit::milli_celsius: return "m°C";
+  case Unit::celsius: return "°C";
+  case Unit::acceleration: return "m/s²";
+  case Unit::gravity: return "g";
+  case Unit::velocity: return "m/s";
+  case Unit::millimetres_per_second: return "mm/s";
+  case Unit::distance: return "m";
+  case Unit::micrometres: return "µm";
+  case Unit::dimensionless: return "1";
+  case Unit::device_defined: return "device-defined";
+  }
+  return "unknown";
 }
 
 } // namespace edgesense

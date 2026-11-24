@@ -1,10 +1,9 @@
-#include "sensor/sound/state.hpp"
-#include "common/text.hpp"
+#include "common/support.hpp"
 #include "api/serialization.hpp"
 #include "collector/collector.hpp"
-#include "domain/config.hpp"
+#include "api/server.hpp"
 #include "sensor/sensor.hpp"
-#include "sensor/feature/units.hpp"
+#include "sensor/detail.hpp"
 
 #include <cmath>
 #include <fstream>
@@ -126,7 +125,7 @@ int main() {
     write(first / "sensor_online", "1");
     write(first / "sensor_sample_age_ms", "10");
     write(first / "sensor_acquisition_mode", "feature");
-    write(first / "sensor_acquisition_status", "connection=ready route=feature busy=0 manual_active=0 manual_pending=0 idle_reason=interval requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0");
+    write(first / "sensor_acquisition_status", "connection=ready route=feature busy=0 manual_active=0 manual_pending=0 idle_reason=interval requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0 feature_valid=1");
     write(first / "in_temp_raw", "2500");
     write(first / "in_temp_scale", "10");
     write(first / "in_accel_x_rms_raw", "100");
@@ -147,7 +146,7 @@ int main() {
     check(sample.feature.measurements.count("distance_x_peak_to_peak") == 0, "XYZ displacement channel leaked into XYZS");
     check(sample.feature.measurements.at("count0_sound_rms_db").error->code == "unit_unconfirmed", "sound conflict concealed");
     check(!sample.feature.measurements.at("accel_y_rms").quantity, "missing measurement replaced with zero");
-    Config config;
+    CollectionConfig config;
     config.iio_root = temporary.path / "iio";
     config.sensors = {sensor};
     auto telemetry = telemetry_json(config, 0, sample);
@@ -167,7 +166,7 @@ int main() {
       write(xyz_feature_path / "sensor_online", "1");
       write(xyz_feature_path / "sensor_sample_age_ms", "10");
       write(xyz_feature_path / "sensor_acquisition_mode", "feature");
-    write(xyz_feature_path / "sensor_acquisition_status", "connection=ready route=feature busy=0 manual_active=0 manual_pending=0 idle_reason=interval requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0");
+    write(xyz_feature_path / "sensor_acquisition_status", "connection=ready route=feature busy=0 manual_active=0 manual_pending=0 idle_reason=interval requested_mode=feature applied_mode=feature config_version=1 applied_config_version=1 config_pending=0 feature_valid=1");
       write(xyz_feature_path / "in_temp_raw", "2500");
       write(xyz_feature_path / "in_temp_scale", "10");
       write(xyz_feature_path / "in_distance_x_peak_to_peak_raw", "3");

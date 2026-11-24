@@ -1,17 +1,16 @@
-#include "common/time.hpp"
+#include "common/support.hpp"
 #include "api/serialization.hpp"
-#include "sensor/models/attributes.hpp"
-#include "domain/units.hpp"
-#include "collector/sound_policy.hpp"
+#include "sensor/catalog.hpp"
+#include "domain/types.hpp"
 #include <algorithm>
 
 namespace edgesense {
 namespace {
 using Json = nlohmann::json;
 Json path_json(const std::filesystem::path &path) { return path.empty() ? Json(nullptr) : Json(path.string()); }
-Json service_capabilities(bool sound) {
-  return {{"readOnly", !sound}, {"featureObservation", true}, {"soundCapture", sound},
-      {"rawCapture", false}, {"configuration", false}, {"firmwareUpdate", false}};
+Json service_capabilities(const CollectionConfig &config) {
+  return {{"readOnly", !config.waveform_capture_enabled()}, {"featureObservation", true}, {"soundCapture", config.enable_sound_capture},
+      {"rawCapture", config.enable_raw_capture}, {"configuration", false}, {"firmwareUpdate", false}};
 }
 Json acquisition_json(const std::optional<AcquisitionSnapshot> &snapshot) {
   if (!snapshot) return nullptr;
@@ -20,7 +19,7 @@ Json acquisition_json(const std::optional<AcquisitionSnapshot> &snapshot) {
       {"busy", state.busy}, {"manualActive", state.manual_active}, {"manualPending", state.manual_pending},
       {"idleReason", state.idle_reason}, {"requestedMode", state.requested_mode}, {"appliedMode", state.applied_mode},
       {"configVersion", state.config_version}, {"appliedConfigVersion", state.applied_config_version},
-      {"configPending", state.config_pending()}};
+      {"configPending", state.config_pending()}, {"featureValid", state.feature_valid}};
 }
 Json report_json(const OperationReport &report) {
   if (report.started_at.empty() && !report.error) return nullptr;
@@ -34,22 +33,32 @@ Json report_json(const OperationReport &report) {
   for (const auto &error : report.cleanup_errors) result["cleanupErrors"].push_back(error_json(error));
   return result;
 }
-Json sound_status_json(const std::optional<SoundStatus> &status) {
+Json waveform_status_json(const std::optional<WaveformStatus> &status) {
   if (!status) return nullptr;
-  return {{"active", status->active}, {"packets", status->packets}, {"sequenceGaps", status->sequence_gaps},
-      {"crcErrors", status->crc_errors}, {"ignoredBytes", status->ignored_bytes},
-      {"bufferDrops", status->buffer_drops}, {"captures", status->captures}, {"error", status->error}};
+  return {{"activeId", std::to_string(status->active_id)}, {"id", std::to_string(status->id)},
+      {"source", status->source}, {"expectedSamples", status->expected_samples},
+      {"publishedSamples", status->published_samples}, {"samplingRateMillihz", status->sampling_rate_millihz},
+      {"packets", status->packets}, {"sequenceGaps", status->sequence_gaps}, {"crcErrors", status->crc_errors},
+      {"ignoredBytes", status->ignored_bytes}, {"frameErrors", status->frame_errors},
+      {"elapsedMs", status->elapsed_ms}, {"error", status->error}};
 }
-Json batch_json(const std::shared_ptr<const SoundBatch> &batch, bool samples) {
+Json batch_json(const std::shared_ptr<const WaveformBatch> &batch, bool samples) {
   if (!batch) return nullptr;
   Json result{{"id", batch->id}, {"operationId", batch->operation_id}, {"revision", batch->revision},
       {"deviceGeneration", batch->device_generation}, {"at", batch->completed_at}, {"timeBasis", "host_completed"},
-      {"sampleRate", batch->sample_rate_hz}, {"expectedSamples", SoundHardwareContract::batch_samples}, {"unit", "count"},
+      {"sampleRate", batch->sample_rate_hz}, {"expectedSamples", batch->quality.expected_samples}, {"unit", "count"},
       {"sourceClock", batch->source_clock},
       {"firstIioTimestampNs", std::to_string(batch->first_iio_timestamp_ns)},
       {"lastIioTimestampNs", std::to_string(batch->last_iio_timestamp_ns)},
-      {"quality", sound_status_json(batch->quality)}};
-  if (samples) result["samples"] = batch->samples;
+      {"quality", waveform_status_json(batch->quality)}};
+  if (const auto *raw = std::get_if<VibrationSamples>(&batch->samples)) {
+    result["axisOrder"] = {"x", "y", "z"};
+    result["scales"] = {{"x", raw->scales[0]}, {"y", raw->scales[1]}, {"z", raw->scales[2]}};
+    result["physicalUnit"] = "m/s²";
+    if (samples) result["samples"] = raw->counts;
+  } else if (samples) {
+    result["samples"] = std::get<SoundSamples>(batch->samples);
+  }
   return result;
 }
 Json attributes_json(const AttributeObservations &values, const AttributeProfile &profile) {
@@ -68,7 +77,7 @@ Json attributes_json(const AttributeObservations &values, const AttributeProfile
   }
   return result;
 }
-Json feature_json(const Config &config, const DeviceObservation &device, bool detailed) {
+Json feature_json(const CollectionConfig &config, const DeviceObservation &device, bool detailed) {
   const auto &feature = device.feature;
   Json values = Json::object();
   const bool fresh = device.has_fresh_features(config.stale_after_ms);
@@ -92,33 +101,36 @@ Json feature_json(const Config &config, const DeviceObservation &device, bool de
   return {{"at", feature.estimated_sample_at}, {"sampleAgeMs", feature.sample_age_ms ? Json(*feature.sample_age_ms) : Json(nullptr)},
       {"fresh", fresh}, {"coherent", false}, {"values", std::move(values)}, {"report", report_json(feature.report)}};
 }
-// model 是已校验的配置型号，如 "xyzs"；不是 IIO 的 name 或稳定设备 ID。
-Json device_capabilities(const Config &config, const DeviceObservation &device, const std::string &model, bool sound_supported) {
-  const bool raw_supported = model_supports_role(model, DeviceRole::raw);
-  const auto sound_error = sound_start_error(device, config, sound_supported);
+Json waveform_capability(const CaptureAvailability &capture) {
+  return {{"supported", capture.supported}, {"available", !capture.unavailable},
+      {"reason", capture.unavailable ? capture.unavailable->code : ""}};
+}
+Json waveform_json(const WaveformObservation &waveform, bool detailed) {
+  return {{"supported", waveform.capture.supported}, {"status", waveform_status_json(waveform.status)},
+      {"batch", batch_json(waveform.batch, detailed)}, {"busy", waveform.busy},
+      {"waitingCleanup", waveform.waiting_cleanup}, {"cleanupRequired", waveform.cleanup_required}};
+}
+Json device_capabilities(const DeviceObservation &device) {
   return {{"featureObservation", {{"supported", true}, {"available", device.mapping.has_value()},
           {"reason", device.mapping ? "" : "device_missing"}}},
-      {"soundCapture", {{"supported", sound_supported}, {"available", !sound_error}, {"reason", sound_error ? sound_error->code : ""}}},
-      {"rawCapture", {{"supported", raw_supported},
-          {"available", false}, {"reason", "service_not_implemented"}}}};
+      {"rawCapture", waveform_capability(device.raw.capture)},
+      {"soundCapture", waveform_capability(device.sound.capture)}};
 }
-Json device_json(const Config &config, std::size_t index, const DeviceObservation &device, bool detailed) {
+Json device_json(const CollectionConfig &config, std::size_t index, const DeviceObservation &device, bool detailed) {
   const auto &sensor = config.sensors.at(index);
-  const bool sound_supported = model_supports_role(sensor.model, DeviceRole::sound);
   Json result{{"id", sensor.id}, {"name", sensor.name}, {"port", sensor.port}, {"model", sensor.model},
       {"revision", sensor.revision}, {"deviceGeneration", device.device_generation},
       {"receivedAt", device.received_at}, {"online", device.online},
-      {"desiredConfiguration", {{"baudRate", sensor.baud_rate}, {"samplingFrequency", sensor.sample_rate_hz}}},
       {"mapping", device.mapping ? mapping_json(*device.mapping) : Json(nullptr)},
       {"acquisition", acquisition_json(device.acquisition)}, {"feature", feature_json(config, device, detailed)},
-      {"sound", {{"supported", sound_supported}, {"status", sound_status_json(device.sound.status)},
-          {"batch", batch_json(device.sound.batch, detailed)}, {"busy", device.sound.busy},
-          {"waitingCleanup", device.sound.waiting_cleanup}, {"cleanupRequired", device.sound.cleanup_required}}},
-      {"deviceCapabilities", device_capabilities(config, device, sensor.model, sound_supported)}};
+      {"raw", waveform_json(device.raw, detailed)}, {"sound", waveform_json(device.sound, detailed)},
+      {"deviceCapabilities", device_capabilities(device)}};
   result["error"] = device.error ? error_json(*device.error) : Json(nullptr);
   if (detailed) {
     result["attributes"] = attributes_json(device.properties, attributes_for_model(sensor.model));
-    result["serviceCapabilities"] = service_capabilities(config.enable_sound_capture);
+    result["controlAttributeError"] = device.control_attribute_error ?
+        error_json(*device.control_attribute_error) : Json(nullptr);
+    result["serviceCapabilities"] = service_capabilities(config);
   }
   return result;
 }
@@ -134,17 +146,17 @@ nlohmann::json mapping_json(const DeviceMapping &mapping) {
   if (mapping.error) result["error"] = error_json(*mapping.error);
   return result;
 }
-nlohmann::json snapshot_json(const Config &config, const std::vector<DeviceObservation> &observations) {
+nlohmann::json snapshot_json(const CollectionConfig &config, const std::vector<DeviceObservation> &observations) {
   Json sensors = Json::array();
   for (std::size_t index = 0; index < config.sensors.size(); ++index)
     sensors.push_back(device_json(config, index, observations.at(index), false));
   return {{"sensors", std::move(sensors)}, {"updatedAt", utc_now()},
-      {"serviceCapabilities", service_capabilities(config.enable_sound_capture)}};
+      {"serviceCapabilities", service_capabilities(config)}};
 }
-nlohmann::json telemetry_json(const Config &config, std::size_t index, const DeviceObservation &observation) {
+nlohmann::json telemetry_json(const CollectionConfig &config, std::size_t index, const DeviceObservation &observation) {
   return device_json(config, index, observation, true);
 }
-nlohmann::json sound_operation_json(const SoundOperation &operation) {
+nlohmann::json operation_json(const DeviceOperation &operation) {
   Json result{{"id", operation.id}, {"sensorId", operation.sensor_id}, {"key", operation.request.attribute_key},
       {"value", operation.request.requested_value}, {"state", operation.state}, {"message", operation.message},
       {"submittedAt", operation.submitted_at}, {"clientRequestId", operation.request.client_request_id},

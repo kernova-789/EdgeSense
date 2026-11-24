@@ -160,7 +160,7 @@ sequenceDiagram
 
 `SoundDeviceIo` 是可替换的设备接口：生产使用 `NativeSoundIo`，主机测试显式注入虚拟 I/O。真实实现检查 sysfs 和字符设备身份，持有物理设备协作锁，并通过固定的原目录 fd 执行属性写入。已经启用的外部声音 Buffer 不会被服务接管；特征/振动 Buffer 可以继续使用。声音会话仅修改自己的 Buffer，直接向驱动提交一次同步手动请求；等待当前振动批次收尾及批间插入由驱动完成。
 
-`AcquisitionState` 解析 `sensor_acquisition_status`，区分请求模式、生效模式及配置版本。相同规则用于 API 能力、任务准入和执行中的新鲜读回。当前单批 API 拒绝自动声音路线，交替配置等待生效时也暂缓，防止混入自动批次。任务前后主机配置版本变化则不发布数据；原模式从未由会话保存、修改或恢复。详见 [适配记录](../backend/tests/sound/DRIVER_COMPATIBILITY_2026-11-06.md)。
+`AcquisitionState` 解析 `sensor_acquisition_status`，区分请求模式、生效模式及配置版本。相同规则用于 API 能力、任务准入和执行中的新鲜读回。当前单批 API 拒绝自动声音路线，交替配置等待生效时也暂缓，防止混入自动批次。任务前后主机配置版本变化则不发布数据；原模式从未由会话保存、修改或恢复。详见 [适配记录](../backend/docs/DRIVER_COMPATIBILITY_2026-11-06.md)。
 
 `ScanFieldSpec` 保存驱动名称、索引和类型文本，`ScanType` 表示解析后的位编码，`ScanField.byte_offset` 表示字段在记录里的位置，`ScanLayout.record_size_bytes` 表示整条记录的字节数。`ScanStreamDecoder` 将任意长度的读取块拼成完整记录，残片保留到下一次输入。
 

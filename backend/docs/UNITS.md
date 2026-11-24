@@ -15,4 +15,4 @@
 
 原始振动的比例来自 raw 端点，各轴的特征单值使用 feature 端点。声音批次保存未标定的 PCM 计数。自定义声音特征沿用现有服务输出策略，详细遥测保留节点读回和 `unit_unconfirmed`。
 
-型号通道描述位于 `sensor/models/`，计算由 `sensor/feature/units.cpp` 执行，输出单位符号由 `domain/units.hpp` 提供。
+型号通道描述位于 `sensor/models.cpp`，计算由 `sensor/feature.cpp` 执行，输出单位符号由 `domain/types.hpp` 提供。

@@ -5,6 +5,7 @@
   "port": 8080,
   "pollIntervalMs": 1000,
   "staleAfterMs": 15000,
+  "enableRawCapture": false,
   "enableSoundCapture": false,
   "corsOrigins": [
     "http://localhost:5173",
@@ -19,18 +20,14 @@
       "name": "RS485-1 温振声测点",
       "port": "RS485-1",
       "model": "xyzs",
-      "parent": "serial0-0",
-      "baudRate": 128000,
-      "sampleRate": 5333.4
+      "parent": "serial0-0"
     },
     {
       "id": "sensor-2",
       "name": "RS485-2 温振声测点",
       "port": "RS485-2",
       "model": "xyzs",
-      "parent": "serial1-0",
-      "baudRate": 128000,
-      "sampleRate": 5333.4
+      "parent": "serial1-0"
     }
   ]
 }

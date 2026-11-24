@@ -1,26 +1,32 @@
 # C++ 后端
 
-当前后端以驱动 IIO 接口为依据，提供设备发现、特征缓存观察、XYZS 声音定长单批任务和 HTTP 缓存查询。声音任务默认关闭；没有实现振动裸数据消费者、自动声音消费者、特征历史或通用设置写入。
+当前后端以驱动 IIO 接口为依据，提供设备发现、特征缓存观察、XYZ/XYZS 三轴振动单批和 XYZS 声音单批。两条写入路线均须在配置中单独启用。
 
 驱动 ABI 以同一工作区的 [mems_driver IIO 实现](../../mems_driver/iio/ssf_mems_iio.c) 和型号描述为准。XYZ 提供 feature/raw，XYZS 提供 feature/raw/sound。后端的配置、缓存、任务和 HTTP 状态属于服务策略。模块边界见[采集架构说明](docs/ACQUISITION_ARCHITECTURE_2026-11-09.md)。
 
-## 并列的采集业务与公共层
+## 模块与执行路径
 
-- `common/` 提供有界文本读取、数值解析、时间格式化和错误结果。
-- `sensor/iio/` 提供属性描述、读回、缓存、驱动状态快照、扫描解码和端点资源会话。
-- `sensor/feature/`：读取驱动已经缓存的特征单值、单位换算和新鲜度判断，不宣称产生了完整特征 Buffer 帧。
-- `sensor/sound/`：声音状态解析、单批准入策略、固定布局、触发与收流、逐点和整批质量校验。它不调用特征观察模块。
-- `domain/operation.hpp`：两类操作共用的 OperationReport/OperationContext；记录实际阶段、驱动前后快照、主错误及清理错误。驱动状态读回时刻与硬件采样时刻分开表达。
-- `domain/feature.hpp`、`domain/sound.hpp`：各自的数据和质量结果；`domain/observation.hpp` 在设备组合边界并列聚合。
-- `sensor/models/`：XYZ/XYZS 的驱动属性和通道描述，明确区分型号支持与实例节点存在性。
+| 模块 | 职责 |
+| --- | --- |
+| `common/`、`domain/` | 文本与时间工具、服务配置数据、设备状态和操作报告 |
+| `sensor/sensor.hpp`、`sensor/catalog.hpp` | 设备发现、观察、波形采集入口与静态型号描述 |
+| `sensor/device_io.cpp`、`sensor/iio.cpp` | Sysfs 访问与端点身份、文件描述符和协作锁、属性读回策略与状态解析 |
+| `sensor/iio_session.cpp`、`sensor/scan.cpp` | Buffer 生命周期、扫描配置、收流与二进制解码 |
+| `sensor/feature.cpp` | 特征观察和量纲换算 |
+| `sensor/waveform.cpp`、`sensor/waveform_parameters.cpp` | 共用的波形采集流程与驱动校验，以及振动和声音各自的参数规则 |
+| `collector/` | 每设备拥有周期观察和串行任务执行，发布快照并计算受理能力与服务就绪 |
+| `api/` | JSON 配置文件、HTTP 请求与序列化 |
 
-`AttributeReader` 借用不可变的属性 Profile，型号表只建立一次；独立 AttributeObservations 是一张动态记录表，统一保存文本、存在性、读取时间和错误，不再复制静态访问方式或维护第二张能力表。读取器不依赖 DeviceObservation，也不解释声音状态。每轮去重、设备会话缓存及 30 秒慢速缓存不会刷新原有读回时间；实时校验显式绕过这些缓存。只写命令仅探测存在性，绝不作为普通属性读值。
+只读观察和采集会话使用各自的 I/O 接口，原生实现复用 sysfs 文本读取与端点身份检查。属性缓存保留真实读回时间，只写属性仅探测存在性。采集会话相对固定的端点目录打开属性进行读写，按请求启用扫描字段并关闭其余字段。会话在触发前后复核扫描布局和 Buffer 状态，退出时确认停流并释放资源。
 
-驱动负责总线和路线调度。后端声音任务只配置自己的端点：全声音通道、length=8192、watermark=1；结束后确认关闭 Buffer，释放流、目录 fd 和端点协作锁，保留固定布局。配置不保存/回滚，其他路线的 Buffer 不被接管。公共 IioSession 与 IioDeviceIo 同样能管理 feature/raw 端点资源，但资源测试不等于已经实现振动采集。
+周期观察访问驱动的内核状态和特征缓存，可与波形任务并行。设备上线后立即安排控制属性读回，之后由任务线程在设备在线且空闲时约每 30 秒再读。首次读回前对应值为空。同一设备的控制属性整轮读回失败时，保留此前的读数和读回时间，详细遥测通过 `controlAttributeError` 显示本轮错误。设备身份变化后，旧设备的属性和波形批次都失效。
 
-声音仍要求 16000 Hz、4096 点完整单批、64 包顺序、有效时间戳、无驱动质量错误及确认清理；EINTR/超时不自动重发同步触发。自动声音与手动请求共享流，当前单批任务遇到自动 sound 模式或启用自动声音的 alternating 模式时报告冲突，由设备配置方决定模式和路线开关。
+同一设备的振动和声音任务串行执行，各自记录 Buffer 清理状态。单次触发使用一条同步 sysfs 写，读线程在写调用返回前持续消费 IIO。两条路线共用批次 ID、来源、包序、IIO 时间戳和驱动完成状态的验收。正在自动采集的同路线不可受理手动任务，驱动 `off` 模式允许手动单批。
 
-特征观察与声音任务都记录公共操作报告；声音特有的初始完成计数只保留在声音会话内部，最终质量只进入 SoundBatch。SoundCaptureEvidence 以及旧 evidence/兼容占位已经移除。声音任务只刷新公共/声音状态，保留其他路线真实的读回时间；配置版本变化会使旧特征结果失去新鲜资格。
+| 路线 | 触发值 | 数据 |
+| --- | --- | --- |
+| 振动 | `default` 或驱动允许的点数 | XYZ 支持 1024 点，XYZS 支持 1024 到 32768 六档。采集前后核对驱动采样率与三轴 scale。超时包含采样时间和按驱动最低波特率估算的传输时间。 |
+| 声音 | `1` | XYZS 的 16000 Hz、4096 点原始 PCM。 |
 
 ## 构建与检查
 
@@ -55,9 +61,11 @@ cp backend/config.example.json backend/build/local/config.json
 ./backend/build/edgesense_server --config backend/build/local/config.json
 ```
 
-`--once` 输出 `{snapshot, telemetry}`。所有配置传感器均有新鲜、可换算的温度时返回 0，否则返回 1，同时保留每只设备的错误说明。`--discover` 为空表示当前没有发现支持的实例，不代表通信或硬件验收通过。
+`--once` 输出 `{snapshot, telemetry}`。所有配置传感器均在线、设备身份已核验且没有设备级观察错误时返回 0，否则返回 1。特征新鲜度和波形状态分别随结果输出。`--discover` 的空列表表示当前没有发现支持的实例。
 
-配置中 `baudRate/sampleRate` 是本机期望值，不向硬件下发。驱动的波特率、采样率等读回值作为独立属性低频展示，并不自动确认整份配置，接口通过 `desiredConfiguration` 明确区分期望配置与属性读回。配置文件变化后重启服务；修订来自传感器配置的稳定指纹，正常遥测不改变修订。`pollIntervalMs` 是用户态观察间隔，不改变采样率或驱动轮询策略。
+波特率和采样率由驱动管理，后端在 `attributes` 中展示实际读回和读回时间。采样参数的调整使用驱动接口。配置文件变化后重启服务。修订来自传感器配置的稳定指纹，`pollIntervalMs` 设置用户态观察间隔。
+
+启用手动波形采集时，运行账户需要相应 IIO 节点的访问权限，并能在 `/run/lock` 创建和打开本账户持有的协作锁。
 
 ### 配置字段速查
 
@@ -70,6 +78,7 @@ cp backend/config.example.json backend/build/local/config.json
 | `host` / `port` | 监听地址与端口，默认 `127.0.0.1:8080`；端口 `0` 自动分配。 |
 | `pollIntervalMs` | 每只设备采集完成后的等待时间，默认 `1000` ms。 |
 | `staleAfterMs` | 输入过期阈值，默认 `15000` ms，不能小于观察间隔。 |
+| `enableRawCapture` | 可选布尔值，默认 `false`，开启 XYZ/XYZS 振动单批。 |
 | `enableSoundCapture` | 可选布尔值，默认 `false`；只开启 XYZS 声音单批任务。 |
 | `corsOrigins` | 允许的浏览器来源列表，默认空；按完整 origin 精确匹配。 |
 | `webRoot` | 可选前端构建目录绝对路径，启用时必须有 `index.html`。 |
@@ -82,8 +91,6 @@ cp backend/config.example.json backend/build/local/config.json
 | `port` | 必填、唯一的机壳端口标签，例如 `RS485-1`；不是 Linux 设备路径。 |
 | `model` | 必填，`xyzs` 或 `xyz`。 |
 | `parent` | 必填、唯一的物理父设备映射，完整绝对路径或无歧义的 serdev 名称。 |
-| `baudRate` | 期望波特率，默认 `128000`，当前不下发硬件。 |
-| `sampleRate` | 期望采样率，单位 Hz；XYZS 默认 `5333.4`，XYZ 默认 `1333.35`。 |
 
 ## HTTP 数据契约
 
@@ -94,24 +101,27 @@ curl http://127.0.0.1:8080/api/v1/health/live
 curl http://127.0.0.1:8080/api/v1/health/ready
 ```
 
-HTTP 仅查询服务缓存。快照按设备提供真实身份、驱动 acquisition 状态和并列的 feature/sound 结果；详细遥测增加属性原文、读取时间、能力和声音样本。acquisition 直接支持驱动的 raw/feature/sound/alternating 请求模式及 none/feature/raw/sound 实际路线，不按页面旧枚举进行限制。
+HTTP 仅查询服务缓存。快照按设备提供真实身份、驱动 acquisition 状态和并列的 feature/raw/sound 结果。详细遥测增加属性原文、读取时间、能力和波形样本。acquisition 支持驱动的 `raw`、`feature`、`sound`、`alternating`、`off` 五种配置模式。实际路线的取值为 `none`、`feature`、`raw`、`sound`。首次应用配置前，`appliedMode` 为 `none`。
 
-详细遥测只用 `attributes[key]` 表达属性：静态的 supported/access/readPolicy/required 来自型号表，动态的 present/value/at/error 来自读回缓存。不再输出独立 attributeCapabilities。未支持时 supported=false；已支持但未观察时 present=null；已确认缺失时 present=false；读取失败通过 error 保存原因。只探测命令的 at/value 为 null。
+详细遥测只用 `attributes[key]` 表达属性：静态的 supported/access/readPolicy/required 来自型号表，动态的 present/value/at/error 来自读回缓存。不再输出独立 attributeCapabilities。未支持时 supported=false；已支持但未观察时 present=null；已确认缺失时 present=false；读取失败通过 error 保存原因。只探测命令的 at/value 为 null。`sensor_feature_capture` 作为驱动属性展示。波形写入使用下方的任务入口。
 
 `feature.values` 保存逐通道 raw/scale/offset、IIO 值和换算结果，`feature.report` 是本轮观察的公共记录。逐项读取不保证同轮，故 coherent=false；不生成占位 features/rawBatch 或假历史。
 
-`sound.status` 是驱动状态，`sound.batch` 是验收且清理成功后发布的完整批次；声音队列/等待清理/清理失败仅放在 sound 下。快照中的批次摘要不带样本，详细遥测带样本。声音任务响应以 report 返回公共阶段、beforeState/afterState 和错误，不再提供声音专属 evidence。
+用 `POST /api/v1/sensors/<id>/iio/operations` 提交任务。请求包含 `key`、`value`、`expectedRevision`、`expectedDeviceGeneration` 和 `clientRequestId`，均为字符串。前两个字段使用下表，修订和代次取自遥测，重试同一动作时复用相同请求 ID。
 
-完整性是声音批次的发布约束，不存储或输出可变 complete 标记；expectedSamples 从声音固定合约生成。任务参数只保存在 request 中，响应按该请求生成 key/value；configPending 根据请求/生效版本计算，解析时仍校验驱动原字段的一致性。
+| key | value |
+| --- | --- |
+| `feature/sensor_raw_capture` | `default` 或十进制点数，执行前与驱动支持列表核对。 |
+| `feature/sensor_sound_capture` | `1`。 |
 
-`health/ready` 按各路线独立判断：特征新鲜且至少有一项有效换算值，或启用的声音任务有效在途/存在新鲜完整批次，可以使该设备就绪。某条路线的失败不会直接抹除另一条路线的数据。共享设备身份或驱动配置失效仍会影响使用同一来源的结果。
+使用返回的任务 ID 查询 `GET /api/v1/sensors/<id>/iio/operations/<operation-id>`。任务报告包含路线、阶段、前后驱动状态和错误。成功批次发布到对应路线的 `batch`，快照提供摘要，遥测提供样本。
+
+`raw.batch.samples` 是按 X、Y、Z 排列的有符号三轴计数，乘同轴 `scales` 得到 m/s²。`sound.batch.samples` 是单声道计数。两条路线都保留实际采样率、驱动批次号、IIO 时钟和首尾时间戳。主机完成时间和 IIO 时间戳不作为硬件逐点采样时刻。
+
+`raw` 和 `sound` 分别报告忙、收尾和清理失败状态。单设备共用一个队列，可同时容纳一项执行和一项等待。`health/ready` 使用新鲜特征、有效在途波形或新鲜完整波形作为设备就绪证据。
 
 跨域来源按 corsOrigins 精确匹配。可选 webRoot 只提供静态文件与 SPA 回退，不能改变后端数据模型；路径穿越与越界符号链接被拒绝。
 
 ## 当前边界
 
-振动裸数据、特征历史、设置写入、训练、固件更新等业务尚未实现，相应动作继续明确拒绝。当前 HTTP 类型以此目录中的领域类型和序列化为准，不以旧前端接口作为兼容约束。
-
-新增振动消费者应复用公共端点 I/O、IioSession、扫描布局和操作记录，在独立业务模块实现振动的数据形态、参数和质量策略，再接入设备组合边界；不要复制声音代码或使用声音固定采样参数。该业务本轮没有实现。
-
-主机夹具只能验证用户态行为。本轮没有部署或访问真实采集硬件；板端 ABI、真实吞吐、长期通信稳定性和掉电恢复需另外验收。
+当前服务提供实时观察与手动波形单批。Replay 的存储与回放接入留给下一阶段。波形模型已保留批次标识、采样率、原始样本、振动比例和时钟来源，便于未来的入库适配使用。

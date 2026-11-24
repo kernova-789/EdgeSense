@@ -1,12 +1,9 @@
-#include "common/time.hpp"
+#include "common/support.hpp"
 #include "sensor/sensor.hpp"
-#include "sensor/iio/attribute_reader.hpp"
-#include "common/text.hpp"
-#include "sensor/iio/acquisition_state.hpp"
-#include "sensor/models/attributes.hpp"
-#include "sensor/models/channels.hpp"
-#include "sensor/feature/observe.hpp"
-#include "sensor/sound/state.hpp"
+#include "sensor/detail.hpp"
+#include "sensor/iio.hpp"
+#include "sensor/waveform.hpp"
+#include "sensor/catalog.hpp"
 #include <algorithm>
 namespace edgesense {
 // 扫描支持的 IIO 实例，解析符号链接后按实际父路径配对各角色。
@@ -29,21 +26,17 @@ Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path 
     if (entry_name.rfind("iio:device", 0) != 0) continue;
     const auto device_number = entry_name.substr(10);
     if (device_number.empty() || device_number.find_first_not_of("0123456789") != std::string::npos) continue;
-    const auto iio_name_result = read_text_file(device_link / "name");
+    const auto iio_name_result = native_iio_sysfs().read_text(device_link / "name");
     if (!iio_name_result) continue;
-    std::string model_name, role_name; // 识别结果，如 model_name="xyzs"、role_name="sound"；未匹配时为空；role 只取 feature/raw/sound。
-    for (const auto *candidate_model : {"xyzs", "xyz"}) {
-      const auto iio_base_name = std::string("ssf_mems_") + candidate_model;
-      if (*iio_name_result.data == iio_base_name) { model_name = candidate_model; role_name = "feature"; }
-      else if (*iio_name_result.data == iio_base_name + "_raw") { model_name = candidate_model; role_name = "raw"; }
-      else if (*iio_name_result.data == iio_base_name + "_sound" &&
-               model_supports_role(candidate_model, DeviceRole::sound)) {
-        model_name = candidate_model; role_name = "sound";
-      }
-      if (!model_name.empty()) break;
+    const auto matched_device = match_iio_device(*iio_name_result.data);
+    if (!matched_device) continue;
+    const auto &[model_name, matched_role] = *matched_device;
+    const auto actual_device_path = std::filesystem::canonical(device_link, filesystem_error);
+    if (filesystem_error == std::errc::no_such_file_or_directory ||
+        filesystem_error == std::errc::not_a_directory) {
+      filesystem_error.clear();
+      continue; // 端点可能在枚举过程中注销，继续观察其他传感器。
     }
-    if (model_name.empty()) continue;
-    const auto actual_device_path = std::filesystem::canonical(device_link, filesystem_error); // 解析实际路径和符号链接。
     if (filesystem_error)
       return failure<std::vector<DeviceMapping>>(
           "discovery_failed", filesystem_error.message(), filesystem_error.value());
@@ -53,11 +46,9 @@ Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path 
       device_mapping.error = Error{"ambiguous_device", "同一父设备出现不同型号"};
     device_mapping.parent = parent_path;
     device_mapping.model = model_name;
-    // 引用绑定到本角色对应的路径成员，不复制出另一份独立路径。
-    auto &role_path = role_name == "feature" ? device_mapping.feature_path :
-        role_name == "raw" ? device_mapping.raw_path : device_mapping.sound_path;
-    if (!role_path.empty()) device_mapping.error = Error{"ambiguous_device", "同一父设备出现重复 IIO 角色"};
-    role_path = actual_device_path;
+    auto &endpoint = role_path(device_mapping, matched_role);
+    if (!endpoint.empty()) device_mapping.error = Error{"ambiguous_device", "同一父设备出现重复 IIO 角色"};
+    endpoint = actual_device_path;
   }
   if (filesystem_error)
     return failure<std::vector<DeviceMapping>>(
@@ -91,8 +82,7 @@ Result<DeviceMapping> select_device(const std::vector<DeviceMapping> &discovered
 
 // 完成一轮观察：发现 → 选择 → 读取/解析 → 换算；定时与线程由 Collector 管理。
 DeviceObservation observe_sensor(const std::filesystem::path &iio_root,
-    const SensorConfig &config, int stale_after_ms, AttributeCache *cache,
-    std::chrono::steady_clock::time_point cache_now, std::optional<DeviceRole> route) {
+    const SensorConfig &config, int stale_after_ms, AttributeCache *cache) {
   DeviceObservation result;
   const auto &specs = attributes_for_model(config.model);
   result.received_at = utc_now();
@@ -102,25 +92,20 @@ DeviceObservation observe_sensor(const std::filesystem::path &iio_root,
   if (!selected) { if (cache) *cache = {}; result.error = selected.error; return result; }
   result.mapping = *selected.data;
   AttributeReader reader(*result.mapping, config.revision, specs,
-                          result.properties, cache, cache_now);
-  const auto online = reader.read("feature", "sensor_online");
+                          result.properties, cache);
+  const auto online = reader.read(DeviceRole::feature, "sensor_online");
   if (!online) result.error = online.error;
   else if (*online.data != "0" && *online.data != "1")
     result.error = Error{"invalid_online_status", "在线状态不是 0 或 1"};
   else result.online = *online.data == "1";
-  const auto state = read_acquisition_snapshot(reader);
+  const auto state = reader.acquisition_snapshot();
   if (state) result.acquisition = *state.data;
   else if (!result.error) result.error = state.error;
-  if (!route || *route == DeviceRole::feature) {
-    result.feature = observe_features(reader, feature_channels_for_model(config.model), result.online, stale_after_ms, state);
-    if (result.feature.report.after_state) result.acquisition = result.feature.report.after_state;
-  }
-  if (!route || *route == DeviceRole::sound) {
-    if (model_supports_role(config.model, DeviceRole::sound)) result.sound.status = observe_sound_status(reader);
-    if (reader.supports("feature", "sensor_alternating_sound_en"))
-      reader.read("feature", "sensor_alternating_sound_en");
-  }
-  reader.read_remaining(route);
+  result.feature = observe_features(reader, feature_channels_for_model(config.model), result.online, stale_after_ms, state);
+  if (result.feature.report.after_state) result.acquisition = result.feature.report.after_state;
+  for (const auto role : waveform_roles)
+    if (model_supports_role(config.model, role)) result.waveform(role).status = observe_waveform_status(reader, role);
+  reader.read_remaining(AttributeScope::telemetry);
   const auto identity = reader.verified_device_identity();
   if (identity) {
     result.verified_device_identity = *identity.data;
@@ -135,4 +120,75 @@ DeviceObservation observe_sensor(const std::filesystem::path &iio_root,
   result.received_at = utc_now();
   return result;
 }
+Result<AttributeObservations> read_control_attributes(const DeviceMapping &mapping,
+                                                      const std::string &expected_identity) {
+  AttributeObservations attributes;
+  AttributeReader reader(mapping, {}, attributes_for_model(mapping.model), attributes, nullptr);
+  const auto before = reader.verified_device_identity();
+  if (!before) return failure<AttributeObservations>(*before.error);
+  if (*before.data != expected_identity)
+    return failure<AttributeObservations>("device_changed", "读回设置前设备身份已变化");
+  reader.read_remaining(AttributeScope::control);
+  const auto after = reader.verified_device_identity();
+  if (!after) return failure<AttributeObservations>(*after.error);
+  std::optional<Error> failure_reason;
+  for (const auto &[key, attribute] : attributes) {
+    if (attribute.text && !attribute.error) return {std::move(attributes), std::nullopt};
+    if (attribute.error && (!failure_reason ||
+        (failure_reason->system_errno == ENOENT && attribute.error->system_errno != ENOENT))) {
+      failure_reason = *attribute.error;
+      failure_reason->message = "整轮控制属性读回失败，" + key + "：" + failure_reason->message;
+    }
+  }
+  if (failure_reason) return failure<AttributeObservations>(std::move(*failure_reason));
+  return {std::move(attributes), std::nullopt};
+}
+
+bool device_identity_matches(const DeviceMapping &mapping, const std::string &expected_identity) {
+  const auto current = native_iio_sysfs().sysfs_identity(mapping);
+  return current && *current.data == expected_identity;
+}
+
+SensorObserver::SensorObserver() : cache_(std::make_unique<AttributeCache>()) {}
+SensorObserver::~SensorObserver() = default;
+
+DeviceObservation SensorObserver::observe(const std::filesystem::path &iio_root, const SensorConfig &config,
+                                           int stale_after_ms) {
+  return observe_sensor(iio_root, config, stale_after_ms, cache_.get());
+}
+
+Result<DeviceRole> validate_waveform_request(const OperationRequest &request) {
+  for (const auto role : waveform_roles) {
+    if (request.attribute_key != attribute_key(DeviceRole::feature, waveform_route(role).trigger)) continue;
+    const auto &value = request.requested_value;
+    if ((role == DeviceRole::sound && value == "1") || (role == DeviceRole::raw && value == "default"))
+      return {role, std::nullopt};
+    if (role == DeviceRole::raw) {
+      const auto count = parse_integer(value);
+      if (count && raw_sample_count_valid(*count.data)) return {role, std::nullopt};
+    }
+    return failure<DeviceRole>("invalid_request", "声音触发值为 1，振动为 default 或 1024 至 32768 之间的二次幂");
+  }
+  return failure<DeviceRole>("operation_not_implemented", "当前开放振动和声音单批采集");
+}
+
+std::optional<Error> waveform_readiness_error(const DeviceObservation &device, DeviceRole role,
+    const SensorConfig &sensor, const CollectionConfig &config, bool in_progress) {
+  if (!model_supports_role(sensor.model, role))
+    return Error{"model_not_supported", "当前型号不支持该波形采集"};
+  if (!config.capture_enabled(role))
+    return Error{std::string(device_role_name(role)) + "_capture_disabled", "配置尚未启用该路线采集"};
+  if (device.waveform(role).cleanup_required) return Error{"cleanup_required", "该路线 Buffer 清理未确认"};
+  if (!device.mapping || role_path(*device.mapping, role).empty())
+    return Error{"device_missing", "尚未发现该路线 IIO 设备"};
+  return waveform_capture_precondition(device, role, in_progress);
+}
+
+WaveformCaptureOutcome capture_waveform(const DeviceMapping &mapping, const DeviceOperation &task,
+    const std::atomic<bool> &stopping, const std::string &expected_identity,
+    const CaptureDeadlineObserver &on_deadline) {
+  auto io = make_native_iio_io(task.report.route);
+  return capture_waveform(*io, mapping, task, stopping, expected_identity, on_deadline);
+}
+
 } // namespace edgesense

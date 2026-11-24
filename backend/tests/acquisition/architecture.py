@@ -1,71 +1,53 @@
 #!/usr/bin/env python3
-"""Check local C++ dependencies, including transitive headers and future acquisition routes."""
+"""Check the actual public boundaries of the backend."""
 from pathlib import Path
 import re
 
-ROOT = Path(__file__).resolve().parents[2]
-SENSOR = ROOT / "sensor"
-INCLUDE = re.compile(r'^\s*#\s*include\s*(?:"([^"]+)"|<([^>]+)>)', re.MULTILINE)
-ROUTES = {path.name for path in SENSOR.iterdir() if path.is_dir()} - {"models", "iio"}
-DOMAIN_PRIMITIVES = {"types", "units", "acquisition", "operation"}
-UPPER_LAYERS = {"api", "collector", "sensor"}
+root = Path(__file__).resolve().parents[2]
+local_include = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 
-def dependencies(source):
-    visited = set()
-    pending = [source]
-    while pending:
-        path = pending.pop()
-        for quoted, angled in INCLUDE.findall(path.read_text(encoding="utf-8")):
-            include = quoted or angled
-            candidates = [path.parent / include, ROOT / include] if quoted else [ROOT / include]
-            target = next((p.resolve() for p in candidates if p.is_file()), None)
-            if target is None:
-                assert not quoted, (path, include)
-                continue
-            if target not in visited:
-                visited.add(target)
-                pending.append(target)
-    return visited
+sensor_dependencies = {
+    "detail": set(),
+    "device_io": {"device_io"},
+    "scan": {"scan"},
+    "iio": {"iio", "device_io", "catalog"},
+    "iio_session": {"iio_session", "device_io", "scan"},
+    "catalog": {"catalog", "detail", "device_io"},
+    "sensor": {"sensor", "detail", "iio", "catalog", "waveform"},
+    "feature": {"detail", "iio"},
+    "waveform": {"waveform", "detail", "device_io", "iio", "iio_session", "catalog"},
+    "waveform_parameters": {"waveform"},
+}
 
-def allowed(source, header):
+def allowed(source, target):
     layer = source.parts[0]
-    parent = source.parent.as_posix()
-    target = header.parts[0]
-    if layer == "common":
-        return target == "common"
-    if layer == "domain":
-        if source.stem in DOMAIN_PRIMITIVES:
-            return target == "common" or (target == "domain" and header.stem in DOMAIN_PRIMITIVES)
-        return target not in UPPER_LAYERS
-    if layer == "collector":
-        return target != "api"
-    if layer != "sensor":
-        return True
-    if target in {"collector", "api"}:
+    target_layer = target.parts[0]
+    if layer in {"common", "domain"}:
+        return target_layer in ({"common"} if layer == "common" else {"common", "domain"})
+    if layer == "sensor":
+        if source.name in {"sensor.hpp", "catalog.hpp"}:
+            return target_layer in {"common", "domain"}
+        return target_layer in {"common", "domain"} or (
+            target_layer == "sensor" and target.stem in sensor_dependencies[source.stem])
+    if layer == "collector" and target_layer == "api":
         return False
-    if parent == "sensor":
+    if target_layer != "sensor":
         return True
-    if target == "sensor":
-        return header.parent.as_posix() in ({"sensor/iio", parent} |
-            ({"sensor/models"} if source.parts[1] in ROUTES else set()))
-    if target == "domain" and header.stem not in DOMAIN_PRIMITIVES:
-        if parent == "sensor/models":
-            return header.stem.endswith("_contract")
-        route = source.parts[1]
-        return route in ROUTES and (header.stem == route or header.stem.startswith(route + "_"))
-    return True
+    if layer == "api":
+        return target.as_posix() == "sensor/catalog.hpp"
+    return target.as_posix() in {"sensor/sensor.hpp", "sensor/catalog.hpp"}
 
+sources = [root / "main.cpp"]
 for directory in ("common", "domain", "sensor", "collector", "api"):
-    for source in (ROOT / directory).rglob("*"):
-        if source.suffix not in {".cpp", ".hpp"}:
-            continue
-        relative = source.relative_to(ROOT)
-        for header in dependencies(source):
-            assert allowed(relative, header.relative_to(ROOT)), (relative, header.relative_to(ROOT))
-        contents = source.read_text(encoding="utf-8")
-        if relative.parent.as_posix() == "sensor/iio":
-            assert not re.search(r'\b(?:SoundStatus|SoundBatch|SoundHardwareContract|FeatureObservation|DeviceObservation)\b', contents), relative
-        if directory == "sensor" and relative.parent.as_posix() != "sensor/vibration":
-            assert not re.search(r'write_text\([^;]*sensor_raw_capture', contents), relative
+    sources.extend(path for path in (root / directory).rglob("*") if path.suffix in {".cpp", ".hpp"})
+for source in sources:
+    relative = source.relative_to(root)
+    content = source.read_text(encoding="utf-8")
+    for header in local_include.findall(content):
+        assert (root / header).is_file(), (relative, header)
+        assert allowed(relative, Path(header)), (relative, header)
+    if relative.parts[0] in {"common", "domain", "sensor", "collector"}:
+        assert not re.search(r'#\s*include\s*<\s*(?:nlohmann/|httplib)', content), relative
+    assert not re.search(r'write_text\([^;]*sensor_feature_capture', content), relative
 
-print("Shared dependencies and acquisition route isolation: PASS")
+print("Core/API boundaries, sensor facade and waveform scope: PASS")

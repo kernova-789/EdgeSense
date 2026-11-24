@@ -1,11 +1,12 @@
 #include "domain/observation.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 
 namespace edgesense {
 
 bool DeviceObservation::has_fresh_features(int stale_after_ms) const {
-  if (!online || !feature.report.succeeded() || !feature.sample_age_ms || !acquisition ||
+  if (!online || !feature.report.succeeded() || !feature.sample_age_ms || !acquisition || !acquisition->state.feature_valid ||
       !feature.report.after_state) return false;
   const auto &observed_state = feature.report.after_state->state;
   if (observed_state.config_version != acquisition->state.config_version ||
@@ -22,14 +23,24 @@ bool DeviceObservation::has_ready_features(int stale_after_ms) const {
           [](const auto &entry) { return entry.second.quantity.has_value(); });
 }
 
-bool DeviceObservation::is_acquiring_sound() const {
-  return mapping && online && sound.busy && !sound.waiting_cleanup && !sound.cleanup_required;
+WaveformObservation &DeviceObservation::waveform(DeviceRole role) {
+  return const_cast<WaveformObservation &>(std::as_const(*this).waveform(role));
 }
 
-bool DeviceObservation::has_fresh_sound_batch(int stale_after_ms) const {
-  if (!mapping || !online || sound.cleanup_required || !sound.batch ||
-      sound.batch->device_generation != device_generation) return false;
-  const auto age = std::chrono::steady_clock::now() - sound.batch_observed_at;
+const WaveformObservation &DeviceObservation::waveform(DeviceRole role) const {
+  switch (role) {
+  case DeviceRole::raw: return raw;
+  case DeviceRole::sound: return sound;
+  case DeviceRole::feature: break;
+  }
+  throw std::invalid_argument("端点没有波形观察状态");
+}
+
+bool DeviceObservation::has_fresh_waveform(DeviceRole role, int stale_after_ms) const {
+  const auto &observed = waveform(role);
+  if (!mapping || !online || observed.cleanup_required || !observed.batch ||
+      observed.batch->device_generation != device_generation) return false;
+  const auto age = std::chrono::steady_clock::now() - observed.batch_observed_at;
   return age >= std::chrono::steady_clock::duration::zero() && age < std::chrono::milliseconds{stale_after_ms};
 }
 
