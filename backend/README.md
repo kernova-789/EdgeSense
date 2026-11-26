@@ -52,6 +52,8 @@ ctest --test-dir backend/build --output-on-failure
 
 ## HTTP 数据契约
 
+可选 `monitoring` 配置提供具名操作员、机器和测点、工况记录及 Replay 告警。标准依据与开启方法见 [无模型监测开发报告](../docs/MONITORING_DEVELOPMENT_REPORT.md)。用于现场浏览时，设备写入通过环回地址或本机 HTTPS 反向代理进入 C++ 服务。
+
 ### 实时状态与设备操作
 
 - `GET /api/v1/snapshot`、`GET /api/v1/sensors/<id>/telemetry`、`GET /api/v1/health/live`、`GET /api/v1/health/ready`

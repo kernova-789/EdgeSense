@@ -70,7 +70,7 @@ BackendConfig load_config(const std::filesystem::path &config_path) {
   require_config(config_json.is_object(), "根节点必须为对象");
   validate_keys(config_json, {"schemaVersion", "iioRoot", "webRoot", "host", "port", "pollIntervalMs",
               "staleAfterMs", "corsOrigins", "sensors", "storage",
-              "enableFeatureCapture", "enableRawCapture", "enableSoundCapture", "enableConfiguration"});
+              "enableFeatureCapture", "enableRawCapture", "enableSoundCapture", "enableConfiguration", "monitoring"});
   require_config(config_json.value("schemaVersion", 0) == 1, "schemaVersion 必须为 1");
   BackendConfig settings;
   auto &service_config = settings.collection;
@@ -209,6 +209,10 @@ BackendConfig load_config(const std::filesystem::path &config_path) {
             "父设备别名和完整路径可能指向同一物理实例");
     }
     service_config.sensors.push_back(std::move(sensor_config)); // 将本项配置交给服务配置列表。
+  }
+  if (config_json.contains("monitoring")) {
+    require_config(storage_config.enabled, "monitoring 需要启用历史存储");
+    http_config.monitoring = load_monitoring_config(config_json.at("monitoring"), service_config);
   }
   return settings;
 }

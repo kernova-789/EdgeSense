@@ -51,7 +51,7 @@ export function validateSnapshot(value: unknown): Snapshot {
       ].every((k) => text(s[k])) ||
       !["enabled", "online", "monitoring"].every((k) => bool(s[k])) ||
       !["baudRate", "sampleRate", "address"].every(
-        (k) => finite(s[k]) && s[k] > 0,
+        (k) => finite(s[k]) && (s[k] > 0 || (s.source === "device" && s[k] === 0)),
       ) ||
       !["raw", "feature", "alternating"].includes(s.mode) ||
       !["raw", "feature"].includes(s.phase) ||

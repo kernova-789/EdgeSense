@@ -2,6 +2,7 @@ import { validateSnapshot, validateConnectionTest } from "./validation";
 import type { EdgeApi } from "./types";
 import type { IioOperation, SensorTelemetry } from "../telemetry/types";
 
+import { adaptSnapshot, adaptTelemetry } from "./deviceWire";
 import {
   validateSupportTicket,
   validateDeviceIdentity,
@@ -18,9 +19,13 @@ export class HttpError extends Error {
   }
 }
 
+let operatorToken = "";
+export const setOperatorToken = (token: string) => { operatorToken = token; };
+export const hasOperatorToken = () => operatorToken.length > 0;
+
 const base =
   (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "") + "/api/v1";
-async function request<T>(
+export async function request<T>(
   path: string,
   body?: unknown,
   method = "POST",
@@ -38,7 +43,10 @@ async function request<T>(
     const response = await fetch(base + path, {
       method: body === undefined ? "GET" : method,
       credentials: "same-origin",
-      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+      headers: body === undefined ? {} : {
+        "Content-Type": "application/json",
+        ...(operatorToken ? { Authorization: `Bearer ${operatorToken}` } : {}),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
     });
@@ -67,10 +75,13 @@ async function request<T>(
 }
 const snapshot = async (signal?: AbortSignal) =>
   validateSnapshot(
-    await request<unknown>("/snapshot", undefined, "GET", signal),
+    adaptSnapshot(await request<unknown>("/snapshot", undefined, "GET", signal)),
   );
+const adaptOperation = (operation: IioOperation): IioOperation => operation.result
+  ? { ...operation, result: adaptTelemetry(operation.result) as SensorTelemetry }
+  : operation;
 const mutate = async (path: string, body: unknown, method = "POST") =>
-  validateSnapshot(await request<unknown>(path, body, method));
+  validateSnapshot(adaptSnapshot(await request<unknown>(path, body, method)));
 const mutateSensor = async (
   id: string,
   path: string,
@@ -159,27 +170,27 @@ export const httpApi: EdgeApi = {
     if (ticket.id !== id) throw new Error("协助服务返回的工单编号不匹配。");
     return ticket;
   },
-  telemetry: (id, signal) =>
-    request<SensorTelemetry>(
+  telemetry: async (id, signal) =>
+    adaptTelemetry(await request<unknown>(
       `/sensors/${encodeURIComponent(id)}/telemetry`,
       undefined,
       "GET",
       signal,
-    ),
-  writeIio: (id, write, signal) =>
-    request<IioOperation>(
+    )) as SensorTelemetry,
+  writeIio: async (id, write, signal) =>
+    adaptOperation(await request<IioOperation>(
       `/sensors/${encodeURIComponent(id)}/iio/operations`,
       write,
       "POST",
       signal,
-    ),
-  iioOperation: (id, operationId, signal) =>
-    request<IioOperation>(
+    )),
+  iioOperation: async (id, operationId, signal) =>
+    adaptOperation(await request<IioOperation>(
       `/sensors/${encodeURIComponent(id)}/iio/operations/${encodeURIComponent(operationId)}`,
       undefined,
       "GET",
       signal,
-    ),
+    )),
   saveSensor: (config) =>
     mutateSensor(
       config.id,
@@ -246,3 +257,6 @@ export const httpApi: EdgeApi = {
     };
   },
 };
+
+export const updateMonitoring = (route: "bindings" | "work", value: unknown) => mutate(`/monitoring/${route}`, value);
+export const confirmMonitoringAlarm = (id: string, note: string) => mutate(`/alarms/${encodeURIComponent(id)}/acknowledge`, { note });

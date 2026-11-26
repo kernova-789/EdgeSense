@@ -433,9 +433,11 @@ void Collector::refresh(Device &device) {
           current.batch_observed_at = cached.batch_observed_at;
           current.cleanup_required = cached.cleanup_required;
         }
-        // 在非自动特征阶段（如 off/raw/sound 模式），若手动特征采集刚写入有效缓存而当前特征未变，保留其采样年龄基准。
+        // 手动特征缓存可跨非特征阶段保留，但已读到的过期年龄优先于缓存。
         if (!observation.feature.report.succeeded() && previous.feature.report.succeeded() &&
-            observation.acquisition && observation.acquisition->state.feature_valid) {
+            observation.acquisition && observation.acquisition->state.feature_valid &&
+            (!observation.feature.sample_age_ms || *observation.feature.sample_age_ms <
+                 static_cast<std::uint64_t>(config_.stale_after_ms))) {
           observation.feature = previous.feature;
         }
       }

@@ -489,12 +489,14 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
       return std::nullopt;
     };
 
-    const auto write_and_confirm = [&](const std::filesystem::path &path,
+    const auto write_and_confirm = [&](DeviceRole role, const std::string &attribute,
                                        const std::string &expected) -> std::optional<Error> {
+      const auto path = role_path(mapping, role) / attribute;
       if (const auto err = check_budget()) return err;
       if (const auto err = io.write_text(path, expected)) return with_partial_context(*err);
       const auto readback = io.read_text(path);
       if (!readback) return with_partial_context(*readback.error);
+      outcome.report.readback[attribute_key(role, attribute)] = {*readback.data, utc_now()};
       if (*readback.data != expected)
         return with_partial_context(Error{"configuration_unconfirmed",
                      "属性读回未确认生效：" + path.filename().string()});
@@ -509,7 +511,7 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
       const auto key = attribute_key(role, "current_timestamp_clock");
       const auto it = plan.settings.find(key);
       if (it == plan.settings.end()) continue;
-      if (const auto err = write_and_confirm(role_path(mapping, role) / "current_timestamp_clock", it->second))
+      if (const auto err = write_and_confirm(role, "current_timestamp_clock", it->second))
         return err;
     }
 
@@ -518,24 +520,24 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
         *parse_integer(min_it->second).data > *current_poll_max;
     if (raise_max_first) {
       if (max_it != plan.settings.end())
-        if (const auto err = write_and_confirm(mapping.feature_path / "sensor_poll_max_interval_ms", max_it->second))
+        if (const auto err = write_and_confirm(DeviceRole::feature, "sensor_poll_max_interval_ms", max_it->second))
           return err;
-      if (const auto err = write_and_confirm(mapping.feature_path / "sensor_poll_min_interval_ms", min_it->second))
+      if (const auto err = write_and_confirm(DeviceRole::feature, "sensor_poll_min_interval_ms", min_it->second))
         return err;
     } else {
       if (min_it != plan.settings.end())
-        if (const auto err = write_and_confirm(mapping.feature_path / "sensor_poll_min_interval_ms", min_it->second))
+        if (const auto err = write_and_confirm(DeviceRole::feature, "sensor_poll_min_interval_ms", min_it->second))
           return err;
       if (max_it != plan.settings.end())
-        if (const auto err = write_and_confirm(mapping.feature_path / "sensor_poll_max_interval_ms", max_it->second))
+        if (const auto err = write_and_confirm(DeviceRole::feature, "sensor_poll_max_interval_ms", max_it->second))
           return err;
     }
     if (const auto it = plan.settings.find("feature/sensor_poll_fixed_interval_ms"); it != plan.settings.end()) {
-      if (const auto err = write_and_confirm(mapping.feature_path / "sensor_poll_fixed_interval_ms", it->second))
+      if (const auto err = write_and_confirm(DeviceRole::feature, "sensor_poll_fixed_interval_ms", it->second))
         return err;
     }
     if (const auto it = plan.settings.find("feature/sensor_poll_mode"); it != plan.settings.end()) {
-      if (const auto err = write_and_confirm(mapping.feature_path / "sensor_poll_mode", it->second))
+      if (const auto err = write_and_confirm(DeviceRole::feature, "sensor_poll_mode", it->second))
         return err;
     }
 
@@ -546,7 +548,7 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
                               "sensor_alternating_sound_en"}) {
         const auto it = plan.settings.find(attribute_key(DeviceRole::feature, rel));
         if (it == plan.settings.end() || it->second != target_val) continue;
-        if (const auto err = write_and_confirm(mapping.feature_path / rel, it->second))
+        if (const auto err = write_and_confirm(DeviceRole::feature, rel, it->second))
           return err;
       }
     }
@@ -556,13 +558,13 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
                             "sensor_sound_duration_ms", "sensor_raw_batch_samples"}) {
       const auto it = plan.settings.find(attribute_key(DeviceRole::feature, rel));
       if (it == plan.settings.end()) continue;
-      if (const auto err = write_and_confirm(mapping.feature_path / rel, it->second))
+      if (const auto err = write_and_confirm(DeviceRole::feature, rel, it->second))
         return err;
     }
 
     // 5. 自动采集模式（放在窗口与交替开关之后写入，使新窗口直接按完整目标配置启动）
     if (const auto it = plan.settings.find("feature/sensor_acquisition_mode"); it != plan.settings.end()) {
-      if (const auto err = write_and_confirm(mapping.feature_path / "sensor_acquisition_mode", it->second))
+      if (const auto err = write_and_confirm(DeviceRole::feature, "sensor_acquisition_mode", it->second))
         return err;
     }
 
@@ -581,6 +583,7 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
       }
       const auto confirmed = io.read_text(mapping.feature_path / "sensor_baudrate");
       if (!confirmed) return with_partial_context(*confirmed.error);
+      outcome.report.readback[baud_it->first] = {*confirmed.data, utc_now()};
       if (*confirmed.data != baud_it->second)
         return with_partial_context(Error{"configuration_unconfirmed", "串口波特率读回未确认生效"});
       ++applied_count;
@@ -591,7 +594,7 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
                             "sensor_feature_enable"}) {
       const auto it = plan.settings.find(attribute_key(DeviceRole::feature, rel));
       if (it == plan.settings.end()) continue;
-      if (const auto err = write_and_confirm(mapping.feature_path / rel, it->second))
+      if (const auto err = write_and_confirm(DeviceRole::feature, rel, it->second))
         return err;
     }
 

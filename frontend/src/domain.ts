@@ -1,6 +1,7 @@
 import { BAUD_RATES } from "./telemetry/iio";
 import type { DeviceCapabilities, ServiceCapabilities } from "./capabilities";
 import type { DiagnosticReport, FaultType } from "./diagnostics/types";
+import type { Evaluation } from "./api/monitoring";
 
 export type AcquisitionMode = "raw" | "feature" | "alternating";
 export type Route = "raw" | "feature";
@@ -20,6 +21,7 @@ export interface Sensor {
   revision?: string;
   validForMs?: number;
   deviceCapabilities?: DeviceCapabilities;
+  vibrationEvaluations?: Evaluation[];
   connection?: "online" | "offline" | "unknown";
   acquisition?: "idle" | "collecting" | "waiting" | "error";
   acquisitionReason?: string;
@@ -68,6 +70,8 @@ export interface Machine {
   name: string;
   kind: string;
   location: string;
+  ratedPowerKw?: number;
+  ratedRpm?: number;
 }
 export interface DiagnosticTask {
   id: string;
@@ -128,11 +132,17 @@ export interface Alarm {
   recoveredAt?: string;
   occurrences?: number;
   note?: string;
+  startUs?: number;
+  endUs?: number;
+  dataType?: string;
 }
 export interface Operation {
   id: string;
   at: string;
   message: string;
+  actor?: string;
+  state?: "pending" | "succeeded" | "failed" | "unknown";
+  readback?: Record<string, { value: string; at: string }>;
 }
 export interface Snapshot {
   sensors: Sensor[];

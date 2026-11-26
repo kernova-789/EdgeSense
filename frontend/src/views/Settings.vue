@@ -23,6 +23,8 @@ import ToolbarSettings from "../components/ToolbarSettings.vue";
 import BackgroundSettings from "../components/BackgroundSettings.vue";
 import DevelopmentScenarios from "../components/DevelopmentScenarios.vue";
 import IconSettings from "../components/IconSettings.vue";
+import DeviceOperations from "../components/DeviceOperations.vue";
+import { confirmMonitoringAlarm } from "../api/http";
 const route = useRoute();
 const router = useRouter();
 const validTab = (v: unknown) =>
@@ -44,6 +46,7 @@ watch(
   },
 );
 const acknowledging = ref("");
+const acknowledgmentNotes = ref<Record<string, string>>({});
 const recordPage = ref(1);
 const pageSize = 30;
 const operations = computed(() =>
@@ -66,10 +69,14 @@ async function acknowledge(id: string) {
   if (acknowledging.value) return;
   acknowledging.value = id;
   await perform(
-    () => api.acknowledgeAlarm(id),
+    () => isMock ? api.acknowledgeAlarm(id) : confirmMonitoringAlarm(id, acknowledgmentNotes.value[id]?.trim() || ""),
     "告警已确认，诊断状态仍由实时数据决定",
   );
   acknowledging.value = "";
+}
+function evidence(id: string, startUs: number, endUs: number, dataType?: string) {
+  return { path: `/sensors/${id}`, query: { tab: "history", startUs: Math.max(0, startUs - 30_000_000),
+    endUs: Math.max(endUs, startUs + 1) + 30_000_000, dataType } };
 }
 async function resetData() {
   busy.value = true;
@@ -177,7 +184,9 @@ async function resetData() {
           <div class="alarm-meta">
             <span>{{ formatTime(alarm.at, true) }}</span
             ><span>{{ alarm.source }}</span
-            ><RouterLink
+            ><RouterLink v-if="!isMock && alarm.startUs !== undefined && alarm.endUs !== undefined"
+              :to="evidence(alarm.sensorId, alarm.startUs, alarm.endUs, alarm.dataType)">查看前后数据 <ArrowUpRight :size="12" /></RouterLink
+            ><RouterLink v-else
               :to="`/diagnostics?sensor=${encodeURIComponent(alarm.sensorId)}&returnTo=${encodeURIComponent(route.fullPath)}`"
               >{{
                 data.sensors.find((s) => s.id === alarm.sensorId)?.port ||
@@ -186,6 +195,9 @@ async function resetData() {
               <ArrowUpRight :size="12"
             /></RouterLink>
           </div>
+          <label v-if="!isMock && !alarm.acknowledged && !capabilityReason('alarmAcknowledgement')">
+            处理备注 <input v-model="acknowledgmentNotes[alarm.id]" maxlength="150" />
+          </label>
           <button
             v-if="!alarm.acknowledged"
             class="button secondary"
@@ -229,7 +241,18 @@ async function resetData() {
         <tbody>
           <tr v-for="op in operations" :key="op.id">
             <td class="mono">{{ formatTime(op.at, true) }}</td>
-            <td>{{ op.message }}</td>
+            <td>
+              {{ op.message }}
+              <details v-if="op.state">
+                <summary>{{ { pending: '等待完成', succeeded: '任务已完成', failed: '任务失败', unknown: '任务结果待核实' }[op.state] }}</summary>
+                <dl v-if="op.readback && Object.keys(op.readback).length">
+                  <div v-for="(entry, key) in op.readback" :key="key">
+                    <dt>{{ key }}</dt><dd>{{ entry.value }} · {{ formatTime(entry.at, true) }}</dd>
+                  </div>
+                </dl>
+                <p v-else class="small muted">无可展示的属性读回。</p>
+              </details>
+            </td>
             <td>
               <span class="tiny-tag">{{
                 isMock ? "本地模拟" : "边缘设备"
@@ -269,6 +292,7 @@ async function resetData() {
     <IconSettings />
     <BackgroundSettings />
     <GlassSettings />
+    <DeviceOperations v-if="!isMock" :history="data.serviceCapabilities?.history === true" />
     <section class="glass settings-panel">
       <h2 data-motion-reveal>设备与连接</h2>
       <dl class="review-list">

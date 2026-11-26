@@ -10,11 +10,12 @@ import {
   Cable,
 } from "lucide-vue-next";
 import { runtimeMachineHealth, sensorRuntime } from "../runtime";
-import { capabilityReason, api, perform, store } from "../store";
+import { capabilityReason, api, isMock, perform, store } from "../store";
 import { healthLabels, modeLabels } from "../domain";
 import type { Machine } from "../domain";
 import StatusPill from "../components/StatusPill.vue";
 import Modal from "../components/Modal.vue";
+import MachineMonitoring from "../components/MachineMonitoring.vue";
 const managementReason = computed(() => capabilityReason("assetManagement"));
 const route = useRoute();
 const router = useRouter();
@@ -55,13 +56,16 @@ const draft = reactive<Machine>({
 function edit(m?: Machine) {
   Object.assign(
     draft,
+    { ratedPowerKw: undefined, ratedRpm: undefined },
     m || { id: "", name: "", kind: "离心水泵", location: "" },
   );
   open.value = true;
 }
 async function save() {
   busy.value = true;
-  if (await perform(() => api.saveMachine({ ...draft }), "机器信息已保存")) {
+  const machine = { ...draft, ratedPowerKw: typeof draft.ratedPowerKw === "number" ? draft.ratedPowerKw : undefined,
+    ratedRpm: typeof draft.ratedRpm === "number" ? draft.ratedRpm : undefined };
+  if (await perform(() => api.saveMachine(machine), "机器信息已保存")) {
     if (!selectedId.value) selectedId.value = data.value.machines[0]!.id;
     open.value = false;
   }
@@ -184,6 +188,7 @@ async function save() {
       <p>将传感器分配到机器和测点，统一查看运行状态。</p>
     </div>
   </div>
+  <MachineMonitoring v-if="!isMock && machine && !managementReason" :machine-id="machine.id" :sensors="data.sensors" />
   <Modal
     v-model="open"
     :title="draft.id ? '编辑机器' : '添加机器'"
@@ -209,6 +214,10 @@ async function save() {
           placeholder="例如：二号车间 · 冷却系统"
           maxlength="60"
       /></label>
+      <template v-if="!isMock">
+        <label>额定功率（kW）<input v-model.number="draft.ratedPowerKw" type="number" min="0" step="any" /></label>
+        <label>额定转速（r/min）<input v-model.number="draft.ratedRpm" type="number" min="0" step="any" /></label>
+      </template>
     </form>
     <template #footer
       ><button class="button secondary" @click="open = false">取消</button

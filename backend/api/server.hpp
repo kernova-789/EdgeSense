@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include "domain/types.hpp"
+#include "monitoring/monitor.hpp"
 
 namespace edgesense {
 class Collector;
@@ -12,6 +13,7 @@ struct HttpConfig {
   std::string host = "127.0.0.1";
   int port = 8080;
   std::vector<std::string> cors_origins;
+  MonitoringConfig monitoring;
 };
 
 struct BackendConfig {

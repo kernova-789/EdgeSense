@@ -2,7 +2,7 @@
 
 面向 RK3588 的边缘监测项目：设备触屏与局域网电脑共用网页界面，计划由 C++ 服务接入传感器、训练和诊断。
 
-当前前端默认提供独立模拟演示；C++ 后端已有首版只读采集缓存与 HTTP 服务，主机模拟联调已通过，真实板端接入仍待验证。构建、设备映射和运行方法见 [后端说明](backend/README.md)。
+前端默认提供独立模拟演示，也可连接 C++ 服务。设备模式支持 IIO 实时波形与频谱、Replay 历史回放，以及可选的规则告警、工况记录和操作审计。构建和设备映射见 [后端说明](backend/README.md)，现场规则与网页配置见 [监测开发报告](docs/MONITORING_DEVELOPMENT_REPORT.md)。
 
 ## 目录
 
@@ -39,7 +39,7 @@ npm test
 npm run build
 ```
 
-构建产物在 `frontend/dist/`，未来 C++ HTTP 服务可托管该目录。前端完整功能、环境变量、部署和浏览器测试说明见 [前端说明](frontend/README.md)。
+构建产物在 `frontend/dist/`，可通过后端配置的 `webRoot` 托管。环境变量、部署和浏览器测试说明见 [前端说明](frontend/README.md)。
 
 ## 后端开发参考
 

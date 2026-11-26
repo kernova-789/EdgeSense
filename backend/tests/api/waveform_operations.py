@@ -491,6 +491,17 @@ def run_full_capabilities_contract(binary):
                 f"/history/plot?sensorId=sensor-1&dataType=vibration_waveform&unit=count&startUs={w_start}&endUs={w_end}&buckets=32")
             assert st == 200 and len(plot_doc["channels"]) == 3
             assert plot_doc["channels"][0]["unit"] == "m/s²" and plot_doc["samplesVisited"] >= 1024
+            st, block_list, _ = server.request(
+                f"/history/records?sensorId=sensor-1&dataType=vibration_waveform&startUs={w_start}&endUs={w_end}&includePayload=false")
+            assert st == 200 and block_list["items"]
+            block = block_list["items"][0]
+            at = block["timestampUs"]
+            st, block_payload, _ = server.request(
+                f"/history/records?sensorId=sensor-1&dataType=vibration_waveform&startUs={at}&endUs={at + 1}&batchId={block['batchId']}&limit=1")
+            assert st == 200 and block_payload["items"][0]["id"] == block["id"]
+            assert [ch["name"] for ch in block_payload["items"][0]["channels"]] == ["x", "y", "z"]
+            assert all(ch["unit"] == "m/s²" and ch["scale"] > 0 for ch in block_payload["items"][0]["channels"])
+            assert len(block_payload["items"][0]["samples"]) >= 1024
 
             st, rec_doc, _ = server.request(
                 f"/history/records?sensorId=sensor-1&startUs={w_start - 60000000}&endUs={w_end + 60000000}&limit=2&includePayload=false")

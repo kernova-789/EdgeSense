@@ -25,6 +25,7 @@ import { useTelemetry } from "../telemetry/useTelemetry";
 import { validRawBatch, validSoundBatch, type SensorTelemetry } from "../telemetry/types";
 import { computeSpectrum } from "../telemetry/fft";
 import SignalChart from "../components/SignalChart.vue";
+import SignalHistory from "../components/SignalHistory.vue";
 import IioControls from "../components/IioControls.vue";
 import SoundCapturePanel from "../components/SoundCapturePanel.vue";
 import StatusPill from "../components/StatusPill.vue";
@@ -110,15 +111,16 @@ const runtime = computed(() =>
     ? sensorRuntime(sensor.value, store.data!, store.syncing, store.now)
     : null,
 );
-const tabs = [
+const tabs = computed(() => [
   { id: "signals", label: "实时信号", icon: Waves },
   { id: "sound", label: "声音波形", icon: Waves },
   { id: "features", label: "特征趋势", icon: Activity },
   { id: "iio", label: "IIO 配置", icon: SlidersHorizontal },
   { id: "config", label: "接口设置", icon: Settings2 },
-];
+  ...(store.data?.serviceCapabilities?.history ? [{ id: "history", label: "历史回放", icon: Activity }] : []),
+]);
 const tab = computed(() =>
-  tabs.some((t) => t.id === route.query.tab)
+  tabs.value.some((t) => t.id === route.query.tab)
     ? String(route.query.tab)
     : "signals",
 );
@@ -477,7 +479,7 @@ onBeforeRouteUpdate(() => {
     </div>
     <div v-if="tab === 'iio'" class="notice">
       工程高级配置 ·
-      扫描布局、缓冲区等更改会影响当前接口的采集与监测。提交后需检查任务最终状态、读回值与新批次。权限由未来服务端校验，隐藏入口不构成权限控制。
+      扫描布局、缓冲区等更改会影响当前接口的采集与监测。提交后可查看任务状态与设备读回。
     </div>
     <div
       id="sensor-detail-panel"
@@ -490,6 +492,7 @@ onBeforeRouteUpdate(() => {
         :sensor-id="sensorId"
         embedded
       />
+      <SignalHistory v-else-if="tab === 'history'" :key="sensorId" :sensor-id="sensorId" :stale-after-ms="sensor.validForMs" />
       <div v-else-if="loading" class="glass empty-state">
         <RefreshCw :size="26" class="spin" />
         <h3>正在读取此接口</h3>
@@ -505,6 +508,18 @@ onBeforeRouteUpdate(() => {
         </button>
       </div>
       <template v-else-if="tab === 'signals'">
+        <section v-if="!isMock && sensor.vibrationEvaluations" class="glass signal-panel">
+          <div class="section-heading"><h2>振动严重度</h2></div>
+          <p v-if="!sensor.vibrationEvaluations.length" class="muted">此测点尚未配置振动标准。</p>
+          <div v-for="result in sensor.vibrationEvaluations" :key="`${result.standard}/${result.channel}`" class="notice">
+            <p><strong>{{ result.standard }} · {{ result.channel }}</strong></p>
+            <p>{{ result.zone === '?' || !store.syncing ? '未评估' : `${result.zone} 区` }}
+              <span v-if="result.zone !== '?' && store.syncing && result.velocityMmS !== null"> · {{ result.velocityMmS.toFixed(3) }} mm/s RMS</span>
+              <span v-if="result.reason"> · {{ result.reason }}</span></p>
+            <p class="small muted">{{ result.basis }} · {{ result.group }} · {{ result.support === 'rigid' ? '刚性支撑' : '柔性支撑' }} · {{ result.lowHz }}–{{ result.highHz }} Hz</p>
+            <p class="small muted">A/B、B/C、C/D 边界 {{ result.boundariesMmS.join(' / ') }} mm/s RMS</p>
+          </div>
+        </section>
         <section class="glass signal-panel">
           <div class="section-heading" data-motion-reveal>
             <div>

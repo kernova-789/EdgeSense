@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <iomanip>
 #include <iostream>
+#include <locale.h>
 #include <mutex>
 #include <random>
 #include <sstream>
@@ -96,17 +97,23 @@ Result<std::int64_t> parse_integer(const std::string &number_text) {
   return {integer_value, std::nullopt};
 }
 
-// 与整数解析统一使用 from_chars；拒绝尾随内容、越界和非有限数值。
 // 把整段文本解析成一个有限的 double 数值，当前主要用于解析 scale 和 offset
 // number_text 如 "0.001" 或 "1.25e-3"；输入不含单位，结果必须有限且无越界。
 Result<double> parse_decimal(const std::string &number_text) {
-  double decimal_value = 0;
-  // 默认支持普通小数和科学计数法；不依赖 locale，不跳过空白，不接受开头正号。
-  const auto parse_status = std::from_chars(
-      number_text.data(), number_text.data() + number_text.size(), decimal_value);
-  // 错误码、停止位置和有限性必须全部通过；越界包括溢出及下溢为零。
-  if (number_text.empty() || parse_status.ec != std::errc{} ||
-      parse_status.ptr != number_text.data() + number_text.size() || !std::isfinite(decimal_value))
+  // Debian 11 的 GCC 10 没有浮点 from_chars。固定 C locale，保留原十进制语法。
+  static const struct NumericLocale {
+    locale_t handle = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    ~NumericLocale() { if (handle) freelocale(handle); }
+  } locale;
+  if (!locale.handle || number_text.empty() || number_text.front() == '+' ||
+      number_text.find_first_not_of("0123456789eE+.-") != std::string::npos)
+    return failure<double>("invalid_decimal", "不是有限的十进制数");
+
+  char *end = nullptr;
+  errno = 0;
+  const double decimal_value = strtod_l(number_text.c_str(), &end, locale.handle);
+  if (end != number_text.c_str() + number_text.size() || !std::isfinite(decimal_value) ||
+      (errno == ERANGE && decimal_value == 0.0))
     return failure<double>("invalid_decimal", "不是有限的十进制数");
   return {decimal_value, std::nullopt};
 }

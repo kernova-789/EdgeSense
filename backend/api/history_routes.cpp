@@ -247,6 +247,12 @@ Json record_json(const edgesense::replay::AssessedRecord &item,
       edgesense::replay::SignalView view(rec);
       out["sampleCount"] = view.sample_count();
       out["channelCount"] = view.channel_count();
+      out["channels"] = Json::array();
+      for (std::size_t ch = 0; ch < view.channel_count(); ++ch) {
+        const auto cal = view.calibration(ch);
+        out["channels"].push_back({{"name", view.channel_name(ch)}, {"scale", cal.scale},
+            {"offset", cal.offset}, {"unit", cal.unit.empty() ? rec.unit : cal.unit}});
+      }
       const std::size_t elements = view.sample_count() * std::max<std::size_t>(1, view.channel_count());
       if (view.sample_count() <= 32768 && elements <= remaining_sample_budget) {
         remaining_sample_budget -= elements;
@@ -432,7 +438,8 @@ bool is_history_post_path(const std::string &path) {
   return std::regex_match(path, pattern);
 }
 
-void register_history_routes(httplib::Server &server, Collector &collector, StorageService *storage) {
+void register_history_routes(httplib::Server &server, Collector &collector, StorageService *storage,
+                             const HistoryActor &actor, bool verify_actor) {
   server.Get("/api/v1/history/status", [storage](const httplib::Request &, httplib::Response &response) {
     if (!require_storage(storage, response)) return;
     const auto st = storage->status();
@@ -531,6 +538,7 @@ void register_history_routes(httplib::Server &server, Collector &collector, Stor
     if (req.has_param("sensorId")) q.sensors.push_back(req.get_param_value("sensorId"));
     if (req.has_param("dataType")) q.types.push_back(req.get_param_value("dataType"));
     if (req.has_param("unit")) q.units.push_back(req.get_param_value("unit"));
+    if (req.has_param("batchId")) q.batch_ids.push_back(req.get_param_value("batchId"));
     if (req.has_param("order")) {
       const auto ord = req.get_param_value("order");
       if (ord == "desc") q.order = edgesense::replay::QueryOrder::descending;
@@ -605,8 +613,9 @@ void register_history_routes(httplib::Server &server, Collector &collector, Stor
         if (!part.empty()) channels.push_back(part);
     }
     if (channels.empty()) {
-      if (data_type == "vibration_waveform") channels = {"x", "y", "z"};
-      else if (data_type == "sound_waveform") channels = {"sound"};
+      if (data_type == "vibration_waveform" || data_type == "vibration_iio_block") channels = {"x", "y", "z"};
+      else if (data_type == "sound_waveform" || data_type == "raw_sound_iio") channels = {"sound"};
+      else if (data_type == "feature_iio_scan") channels = {"temperature"};
       else channels = {"value"};
     }
 
@@ -795,7 +804,7 @@ void register_history_routes(httplib::Server &server, Collector &collector, Stor
     });
   });
 
-  server.Post("/api/v1/history/events", [&collector, storage](const httplib::Request &req, httplib::Response &response) {
+  server.Post("/api/v1/history/events", [&collector, storage, actor, verify_actor](const httplib::Request &req, httplib::Response &response) {
     if (!require_storage(storage, response)) return;
     const auto doc = Json::parse(req.body, nullptr, false);
     if (!doc.is_object() || !doc.contains("id") || !doc.at("id").is_string() ||
@@ -807,6 +816,7 @@ void register_history_routes(httplib::Server &server, Collector &collector, Stor
     edgesense::replay::EventOperation op;
     if (!parse_event_payload(doc, collector, doc.at("id").get<std::string>(), ev, op, response))
       return;
+    if (verify_actor) op.actor = actor(req);
 
     const auto res = storage->create_event(ev, op);
     if (!res) { error_response(response, status_for_storage_error(*res.error), res.error->code, res.error->message); return; }
@@ -817,7 +827,7 @@ void register_history_routes(httplib::Server &server, Collector &collector, Stor
   });
 
   server.Post(R"(/api/v1/history/events/([A-Za-z0-9_.:-]+)/revise)",
-      [&collector, storage](const httplib::Request &req, httplib::Response &response) {
+      [&collector, storage, actor, verify_actor](const httplib::Request &req, httplib::Response &response) {
     if (!require_storage(storage, response)) return;
     const auto id = req.matches[1].str();
     const auto doc = Json::parse(req.body, nullptr, false);
@@ -828,6 +838,7 @@ void register_history_routes(httplib::Server &server, Collector &collector, Stor
     edgesense::replay::Event ev;
     edgesense::replay::EventOperation op;
     if (!parse_event_payload(doc, collector, id, ev, op, response)) return;
+    if (verify_actor) op.actor = actor(req);
     const auto expected_rev = doc.at("expectedRevision").get<std::int64_t>();
     const auto res = storage->revise_event(ev, expected_rev, op);
     if (!res) { error_response(response, status_for_storage_error(*res.error), res.error->code, res.error->message); return; }
@@ -838,7 +849,7 @@ void register_history_routes(httplib::Server &server, Collector &collector, Stor
   });
 
   server.Post(R"(/api/v1/history/events/([A-Za-z0-9_.:-]+)/(confirm|revoke|note))",
-      [storage](const httplib::Request &req, httplib::Response &response) {
+      [storage, actor, verify_actor](const httplib::Request &req, httplib::Response &response) {
     if (!require_storage(storage, response)) return;
     const auto id = req.matches[1].str();
     const auto action = req.matches[2].str();
@@ -854,6 +865,7 @@ void register_history_routes(httplib::Server &server, Collector &collector, Stor
     edgesense::replay::EventOperation op{
         doc.at("requestId").get<std::string>(), utc_now_us(),
         doc.at("actor").get<std::string>(), doc.at("reason").get<std::string>()};
+    if (verify_actor) op.actor = actor(req);
 
     Result<edgesense::replay::EventMutationResult> res;
     if (action == "confirm") {

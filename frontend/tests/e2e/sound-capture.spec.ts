@@ -16,20 +16,20 @@ async function setup(page: Page, loseFirstPost = false) {
   function telemetry(id = "sensor-1") {
     const at = new Date().toISOString();
     const value = structuredClone(source);
-    value.sensorId = id;
+    value.id = id;
     value.receivedAt = at;
     value.deviceGeneration = id === "sensor-1" ? state.generation : "sensor-2-generation";
     for (const attribute of Object.values(value.attributes) as any[]) attribute.at = at;
-    value.attributes["feature/sensor_online"] = { value: "1", at };
+    value.attributes["feature/sensor_online"] = { ...value.attributes["feature/sensor_online"], value: "1", at };
     value.serviceCapabilities = snapshot.serviceCapabilities;
     value.deviceCapabilities.soundCapture = { supported: true, available: true, reason: "" };
-    value.soundBatch = state.captured && id === "sensor-1" ? {
+    value.sound.batch = state.captured && id === "sensor-1" ? {
       id: "complete-sound-batch", operationId: "sound-operation-1", revision: value.revision,
       deviceGeneration: state.generation, at, timeBasis: "host_completed", sampleRate: 16000,
-      expectedSamples: 4096, unit: "count", complete: true,
+      expectedSamples: 4096, unit: "count", source: "manual",
       samples: Array.from({ length: 4096 }, (_, i) => Math.round(1000 * Math.sin(2 * Math.PI * 1000 * i / 16000))),
       sourceClock: "realtime", firstIioTimestampNs: "1793318400000000000", lastIioTimestampNs: "1793318400000100000",
-      quality: { packets: 64, sequenceGaps: 0, crcErrors: 0, ignoredBytes: 0, bufferDrops: 0, driverError: 0, receivedSamples: 4096 },
+      quality: { packets: 64, sequenceGaps: 0, crcErrors: 0, frameErrors: 0, ignoredBytes: 0, error: 0, publishedSamples: 4096 },
     } : null;
     return value;
   }

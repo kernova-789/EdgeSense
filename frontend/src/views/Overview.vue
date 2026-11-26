@@ -316,7 +316,7 @@ const current = computed(
         <span class="event-icon amber"><TriangleAlert :size="16" /></span>
         <div>
           <strong>{{ alarms[0]!.title }}</strong>
-          <p>AI 异常检测 · 待确认</p>
+          <p>{{ alarms[0]!.source }} · {{ alarms[0]!.acknowledged ? '已确认' : '待确认' }}</p>
           <time>{{ formatTime(alarms[0]!.at) }}</time>
         </div>
       </div>

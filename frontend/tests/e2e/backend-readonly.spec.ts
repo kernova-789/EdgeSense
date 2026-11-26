@@ -15,7 +15,7 @@ test.beforeEach(async ({ page }) => {
       return;
     }
     const id = /\/sensors\/([^/]+)\/telemetry/.exec(route.request().url())?.[1];
-    const json = id ? fixture.telemetry.find((entry: any) => entry.sensorId === id) : fixture.snapshot;
+    const json = id ? fixture.telemetry.find((entry: any) => entry.id === id) : fixture.snapshot;
     await route.fulfill({ json });
   });
 });

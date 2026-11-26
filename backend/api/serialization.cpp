@@ -43,6 +43,11 @@ Json report_json(const OperationReport &report) {
       {"cleanupErrors", Json::array()}};
   result["error"] = report.error ? error_json(*report.error) : Json(nullptr);
   for (const auto &error : report.cleanup_errors) result["cleanupErrors"].push_back(error_json(error));
+  if (!report.readback.empty()) {
+    result["readback"] = Json::object();
+    for (const auto &[key, value] : report.readback)
+      result["readback"][key] = {{"value", value.value}, {"at", value.at}};
+  }
   return result;
 }
 
@@ -343,6 +348,15 @@ Json device_json(const CollectionConfig &config, std::size_t index, const Device
       {"raw", waveform_json(device.raw, detailed)}, {"sound", waveform_json(device.sound, detailed)},
       {"configurationBusy", device.configuration_busy},
       {"deviceCapabilities", device_capabilities(device)}};
+  result["validForMs"] = config.stale_after_ms;
+  const auto read_number = [&](const std::string &key) -> Json {
+    const auto found = device.properties.find(key);
+    if (found == device.properties.end() || found->second.error || !found->second.text) return nullptr;
+    const auto parsed = parse_decimal(*found->second.text);
+    return parsed ? Json(*parsed.data) : Json(nullptr);
+  };
+  result["baudRate"] = read_number("feature/sensor_baudrate");
+  result["sampleRate"] = read_number("feature/sensor_sampling_frequency");
   result["error"] = device.error ? error_json(*device.error) : Json(nullptr);
   if (detailed) {
     result["configuration"] = configuration_json(sensor, device.properties);

@@ -51,6 +51,8 @@ inline const char *operation_phase_name(OperationPhase phase) {
   return "failed";
 }
 
+struct SettingReadback { std::string value, at; };
+
 // 每个设备、每次操作独立持有；仅记录公共语义，不含声音包计数等业务字段。
 struct OperationReport {
   DeviceRole route = DeviceRole::feature;
@@ -63,6 +65,7 @@ struct OperationReport {
   std::optional<Error> error;
   bool cleanup_required = false;
   std::vector<Error> cleanup_errors;
+  std::map<std::string, SettingReadback> readback;
   bool succeeded() const { return phase == OperationPhase::completed && !error && !cleanup_required; }
 };
 

@@ -24,6 +24,7 @@ export interface SoundStatus {
 /** A validated single sound capture. Counts have no acoustic calibration. */
 export interface SoundBatch {
   id: string;
+  source?: "manual" | "automatic";
   operationId: string;
   revision: string;
   deviceGeneration: string;
@@ -146,8 +147,10 @@ export function validSoundBatch(batch: unknown): batch is SoundBatch {
   const positiveTimestamp = (timestamp: unknown): timestamp is string =>
     typeof timestamp === "string" && /^[1-9][0-9]{0,18}$/.test(timestamp) &&
     BigInt(timestamp) <= 9223372036854775807n;
-  if (!["id", "operationId", "revision", "deviceGeneration", "sourceClock"].every(key =>
+  if (!["id", "revision", "deviceGeneration", "sourceClock"].every(key =>
     typeof value[key] === "string" && value[key].length > 0 && value[key].length <= 256) ||
+    typeof value.operationId !== "string" || value.operationId.length > 256 ||
+    (value.operationId.length === 0 && value.source !== "automatic") ||
     typeof value.at !== "string" || !Number.isFinite(Date.parse(value.at)) ||
     value.timeBasis !== "host_completed" || value.sampleRate !== 16000 || value.expectedSamples !== 4096 ||
     value.unit !== "count" || value.complete !== true || !Array.isArray(value.samples) ||
@@ -167,7 +170,7 @@ export function validRawBatch(batch: RawBatch | null): batch is RawBatch {
   if (
     !batch ||
     !batch.complete ||
-    batch.expectedSamples !== 1024 ||
+    ![1024, 2048, 4096, 8192, 16384, 32768].includes(batch.expectedSamples) ||
     batch.unit !== "m/s²" ||
     !Number.isFinite(batch.sampleRate) ||
     batch.sampleRate <= 0

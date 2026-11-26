@@ -50,8 +50,10 @@ def allowed(source: Path, target: Path) -> bool:
         if target_layer == "sensor":
             return target.as_posix() in {"sensor/sensor.hpp", "sensor/catalog/catalog.hpp"}
         return False
+    if layer == "monitoring":
+        return target_layer in {"common", "domain", "monitoring", "storage", "collector"}
     if layer == "api":
-        if target_layer in {"common", "domain", "storage", "collector", "api"}:
+        if target_layer in {"common", "domain", "storage", "collector", "monitoring", "api"}:
             return True
         if target_layer == "sensor":
             return target.as_posix() == "sensor/catalog/catalog.hpp"
@@ -64,7 +66,7 @@ def allowed(source: Path, target: Path) -> bool:
 
 
 sources = [root / "main.cpp"]
-for directory in ("common", "domain", "sensor", "storage", "collector", "api"):
+for directory in ("common", "domain", "sensor", "storage", "collector", "monitoring", "api"):
     sources.extend(path for path in (root / directory).rglob("*") if path.suffix in {".cpp", ".hpp"})
 
 for source in sources:

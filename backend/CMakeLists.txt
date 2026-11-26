@@ -58,6 +58,8 @@ add_library(edgesense_api STATIC
     api/config.cpp
     api/serialization.cpp
     api/history_routes.cpp
+    monitoring/standards.cpp
+    monitoring/monitor.cpp
     api/server.cpp)
 target_link_libraries(edgesense_api PUBLIC edgesense_core)
 target_compile_options(edgesense_api PRIVATE -Wall -Wextra -Wpedantic)
@@ -118,4 +120,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/waveform_operations.py"
         "$<TARGET_FILE:edgesense_server>" "$<TARGET_FILE:edgesense_waveform_test_server>")
     set_tests_properties(backend_waveform_http PROPERTIES TIMEOUT 60)
+    add_test(NAME backend_monitoring_http COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/monitoring/monitoring_http.py" "$<TARGET_FILE:edgesense_server>")
+    set_tests_properties(backend_monitoring_http PROPERTIES TIMEOUT 35)
 endif()
