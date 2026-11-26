@@ -71,10 +71,16 @@ Result<T> io_failure(const std::string &context, int system_errno = errno) {
   return failure<T>(Error::from_errno(context, system_errno));
 }
 
+// 文本结尾 NUL 处理策略：默认 strict 拒绝任意 NUL；newline_then_nul 仅剥离紧跟在 '\n' 后的单个末尾 '\0'，
+// 用于兼容旧版 Linux 内核 sysfs（如 5.10 IIO 以 sizeof("realtime\n") 计入结尾空字节）。
+enum class TextTermination { strict, newline_then_nul };
+
 // 成功返回去首尾空白的非空文本，例文件内容 "2500\n" 得到 "2500"；也可读完整 JSON 配置；失败返回 Error。
-Result<std::string> read_text_file(const std::filesystem::path &path);
+Result<std::string> read_text_file(const std::filesystem::path &path,
+    TextTermination termination = TextTermination::strict);
 // 读取已打开的文本描述符，调用方继续负责其生命周期。
-Result<std::string> read_text_fd(int fd, const std::filesystem::path &path);
+Result<std::string> read_text_fd(int fd, const std::filesystem::path &path,
+    TextTermination termination = TextTermination::strict);
 // text 填完整十进制整数，例 "2500"、"-120"；不带单位、首尾空白或尾随文本，"2500abc" 会失败。
 Result<std::int64_t> parse_integer(const std::string &text);
 // text 填有限十进制数，例 "0.001"、"1.25e-3"；不接受单位、逗号小数、前导 +、NaN 或无穷大。

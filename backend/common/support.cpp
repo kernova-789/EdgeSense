@@ -34,7 +34,7 @@ std::string trim(std::string text) {
 // 读取有长度上限的文本，返回原始错误；也供配置文件读取复用。
 // 从文件路径中读出字符串内容
 // 成功 data 例 "2500" 或完整配置 JSON；失败只返回 Error；底层路径必须是真实文件路径，不是 role/path 属性键。
-Result<std::string> read_text_file(const std::filesystem::path &file_path) {
+Result<std::string> read_text_file(const std::filesystem::path &file_path, TextTermination termination) {
   // :: 指定全局 Linux 函数；只读、exec 时关闭。O_NONBLOCK 不等于读取超时。
   const int file_descriptor = ::open(file_path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (file_descriptor < 0) {
@@ -47,10 +47,11 @@ Result<std::string> read_text_file(const std::filesystem::path &file_path) {
     int owned_fd; // 由这个守卫负责关闭的文件描述符。
     ~FileDescriptorGuard() { ::close(owned_fd); } // 正常返回或异常退出都会关闭。
   } descriptor_guard{file_descriptor};
-  return read_text_fd(file_descriptor, file_path);
+  return read_text_fd(file_descriptor, file_path, termination);
 }
 
-Result<std::string> read_text_fd(int file_descriptor, const std::filesystem::path &file_path) {
+Result<std::string> read_text_fd(int file_descriptor, const std::filesystem::path &file_path,
+    TextTermination termination) {
   const auto path = file_path.string();
   struct stat file_info{};
   // fstat 将文件状态写入 file_info，成功返回 0；S_ISREG 检查是否为普通文件。
@@ -75,7 +76,10 @@ Result<std::string> read_text_fd(int file_descriptor, const std::filesystem::pat
       return failure<std::string>("attribute_too_large", "文本超过 64 KiB 上限");
     text.append(read_buffer.data(), static_cast<std::size_t>(bytes_read)); // 按实际字节数追加。
   }
-  // 拒绝内容中的 NUL 字节；它不是文本字符 '0'。
+  // 部分旧内核 sysfs 会把换行后的 NUL 计入返回长度。
+  if (termination == TextTermination::newline_then_nul &&
+      text.size() >= 2 && text.back() == '\0' && text[text.size() - 2] == '\n')
+    text.pop_back();
   if (text.find('\0') != std::string::npos)
     return failure<std::string>("invalid_attribute", "文本包含 NUL");
   text = trim(std::move(text)); // 去首尾空白；全空白文本也视为无效。

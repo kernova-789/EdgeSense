@@ -33,7 +33,7 @@ Result<std::string> read_device_identity(const DeviceMapping &mapping,
         ::stat(path.c_str(), &entry) || !S_ISDIR(entry.st_mode) ||
         (matches_pinned && !matches_pinned(path, entry)))
       return failure<std::string>("device_changed", "IIO 角色目录或物理父路径发生变化");
-    const auto name = read_text_file(path / "name");
+    const auto name = native_iio_sysfs().read_text(path / "name");
     if (!name || *name.data != iio_device_name(mapping.model, role))
       return failure<std::string>("device_changed", "IIO 角色名称发生变化");
     identity << ':' << entry.st_dev << ':' << entry.st_ino;
@@ -49,6 +49,7 @@ std::size_t role_ordinal(DeviceRole role) noexcept {
   }
   return 0;
 }
+
 } // namespace
 
 namespace {
@@ -123,7 +124,8 @@ public:
   Result<std::string> read_text(const fs::path &path) override {
     const auto fd = open_attribute(path, O_RDONLY | O_NONBLOCK);
     if (!fd) return failure<std::string>(*fd.error);
-    return read_text_fd(fd.data->get(), path);
+    // 统一在 IIO sysfs 适配层兼容旧内核 "\n\0" 结尾，无需按属性名特判。
+    return read_text_fd(fd.data->get(), path, TextTermination::newline_then_nul);
   }
 
   void release() noexcept override {
@@ -348,7 +350,10 @@ std::unique_ptr<IioDeviceIo> make_native_iio_io(DeviceRole role, std::array<bool
 namespace {
 class NativeIioSysfs final : public IioSysfs {
 public:
-  Result<std::string> read_text(const fs::path &path) override { return read_text_file(path); }
+  Result<std::string> read_text(const fs::path &path) override {
+    // 与 NativeIioIo 保持一致的 IIO sysfs 文本读取规则。
+    return read_text_file(path, TextTermination::newline_then_nul);
+  }
 
   Result<bool> probe(const fs::path &path) override {
     std::error_code error;

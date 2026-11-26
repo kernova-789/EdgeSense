@@ -4,8 +4,10 @@
 #include "api/server.hpp"
 #include "sensor/sensor.hpp"
 #include "sensor/feature/feature.hpp"
+#include "sensor/iio/device_io.hpp"
 
 #include <cmath>
+#include <fcntl.h>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -210,6 +212,68 @@ int main() {
     check(!read_text_file(temporary.path), "directory accepted as attribute");
     check(::mkfifo((temporary.path / "fifo").c_str(), 0600) == 0, "mkfifo failed");
     check(!read_text_file(temporary.path / "fifo"), "FIFO accepted as attribute");
+    // 利用 sizeof 故意包含字符串字面量末尾 '\0'，复现 Linux 5.10 IIO sysfs 返回 "realtime\n\0" 的行为。
+    const auto clock = temporary.path / "current_timestamp_clock";
+    constexpr char padded_clock[] = "realtime\n";
+    std::ofstream(clock, std::ios::binary).write(padded_clock, sizeof(padded_clock));
+    const auto legacy_value = native_iio_sysfs().read_text(clock);
+    check(legacy_value && *legacy_value.data == "realtime", "padded IIO clock rejected");
+    check(!read_text_file(clock), "strict reader accepted a NUL");
+
+    // 同步验证已打开描述符路径（read_text_fd）的 strict 与 newline_then_nul 语义一致。
+    {
+      const int fd_compat = ::open(clock.c_str(), O_RDONLY | O_CLOEXEC);
+      check(fd_compat >= 0, "open padded clock failed");
+      const auto fd_ok = read_text_fd(fd_compat, clock, TextTermination::newline_then_nul);
+      ::close(fd_compat);
+      check(fd_ok && *fd_ok.data == "realtime", "read_text_fd newline_then_nul rejected padded clock");
+      const int fd_strict = ::open(clock.c_str(), O_RDONLY | O_CLOEXEC);
+      check(fd_strict >= 0, "open padded clock for strict check failed");
+      const auto fd_fail = read_text_fd(fd_strict, clock, TextTermination::strict);
+      ::close(fd_strict);
+      check(!fd_fail && fd_fail.error->code == "invalid_attribute", "read_text_fd strict accepted NUL");
+    }
+
+    const auto temperature = temporary.path / "in_temp_raw";
+    constexpr char padded_temperature[] = "2500\n";
+    std::ofstream(temperature, std::ios::binary).write(padded_temperature, sizeof(padded_temperature));
+    const auto temperature_value = native_iio_sysfs().read_text(temperature);
+    check(temperature_value && *temperature_value.data == "2500", "padded IIO attribute rejected");
+
+    // 验证设备身份识别读取 name 时也复用同一 IIO sysfs 规则。
+    {
+      TemporaryDirectory padded_id_fixture;
+      const auto padded_feature = device(padded_id_fixture.path, "serial0-0", 12, "ssf_mems_xyzs");
+      constexpr char padded_name[] = "ssf_mems_xyzs\n";
+      std::ofstream(padded_feature / "name", std::ios::binary).write(padded_name, sizeof(padded_name));
+      DeviceMapping padded_mapping;
+      padded_mapping.parent = fs::canonical(padded_feature).parent_path().string();
+      padded_mapping.model = "xyzs";
+      padded_mapping.feature_path = padded_feature;
+      check(static_cast<bool>(native_iio_sysfs().sysfs_identity(padded_mapping)),
+            "sysfs_identity rejected padded device name");
+    }
+
+    // 拒绝嵌入 NUL、多余连续 NUL、无换行尾随 NUL，以及仅 "\n\0" 的空属性。
+    constexpr char corrupted_clock[] = "real\0time\n";
+    std::ofstream(clock, std::ios::binary).write(corrupted_clock, sizeof(corrupted_clock));
+    const auto embedded_nul = native_iio_sysfs().read_text(clock);
+    check(!embedded_nul && embedded_nul.error->code == "invalid_attribute", "embedded NUL accepted in IIO clock");
+
+    constexpr char double_nul_clock[] = "realtime\n\0";
+    std::ofstream(clock, std::ios::binary).write(double_nul_clock, sizeof(double_nul_clock));
+    const auto extra_nul = native_iio_sysfs().read_text(clock);
+    check(!extra_nul && extra_nul.error->code == "invalid_attribute", "double trailing NUL accepted in IIO clock");
+
+    constexpr char bare_nul_clock[] = "realtime";
+    std::ofstream(clock, std::ios::binary).write(bare_nul_clock, sizeof(bare_nul_clock));
+    const auto bare_nul = native_iio_sysfs().read_text(clock);
+    check(!bare_nul && bare_nul.error->code == "invalid_attribute", "trailing NUL without newline accepted");
+
+    constexpr char empty_line_nul[] = "\n";
+    std::ofstream(clock, std::ios::binary).write(empty_line_nul, sizeof(empty_line_nul));
+    const auto empty_nul = native_iio_sysfs().read_text(clock);
+    check(!empty_nul && empty_nul.error->code == "empty_attribute", "empty line with trailing NUL accepted");
 
     // 6. 断开后重新发现编号；同一父设备出现重复角色时拒绝猜测。
     fs::remove(temporary.path / "iio" / first.filename());
