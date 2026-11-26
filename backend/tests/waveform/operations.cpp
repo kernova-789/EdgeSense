@@ -66,6 +66,15 @@ public:
       write(sound / "sound_capture_status",
           "active_id=0 id=0 source=0 expected_samples=0 published_samples=0 sampling_rate_millihz=0 "
           "packets=0 sequence_gaps=0 crc_errors=0 frame_errors=0 ignored_bytes=0 elapsed_ms=0 error=0");
+      write(feature / "sensor_acquisition_mode", "off");
+      write(feature / "sensor_alternating_feature_en", "1");
+      write(feature / "sensor_alternating_raw_en", "0");
+      write(feature / "sensor_alternating_sound_en", "0");
+      write(feature / "sensor_poll_min_interval_ms", "500");
+      write(feature / "sensor_poll_max_interval_ms", "2000");
+      write(feature / "current_timestamp_clock", "realtime");
+      write(raw / "current_timestamp_clock", "realtime");
+      write(sound / "current_timestamp_clock", "realtime");
     }
   }
 
@@ -89,6 +98,11 @@ public:
     if (baudrate) write(path, *baudrate);
     else fs::remove(path);
   }
+
+  fs::path first_feature() const { return root / "serial0-0/iio:device0"; }
+  fs::path first_sound() const { return root / "serial0-0/iio:device1"; }
+  fs::path first_raw() const { return root / "serial0-0/iio:device10"; }
+  static void write_attr(const fs::path &path, const std::string &text) { write(path, text); }
 
   void expose_feature_during_sound() {
     const auto feature = root / "serial0-0/iio:device0";
@@ -115,7 +129,7 @@ private:
 
 OperationRequest request(const Collector &collector, const std::string &id, std::size_t index = 0) {
   return {"feature/sensor_sound_capture", "1", collector.config().sensors.at(index).revision,
-          collector.observation(index).device_generation, id};
+          collector.observation(index).device_generation, id, {}};
 }
 
 // id 是队列传给执行器的任务 ID，如 "sound-1a2b3c4d-1"；本测试使用 "batch-" 前缀模拟成功批次。
@@ -410,19 +424,239 @@ void bounded_retention_preserves_first_request() {
   Collector operations(fixture.config, [](auto, const auto &task, const auto &, const auto &) { return success(task); });
   operations.collect_once();
   operations.start();
-  std::string first_id; // 记录首次受理任务的 id，如 "sound-1a2b3c4d-1"；用于验证预算耗尽后重试仍能找回原任务。
-  bool budget_reached = false;
+  std::string first_id;
+  std::string window_start_id;
+  std::string latest_id;
+  // 连续执行超过 1024 项终态任务：按 FIFO 淘汰最早已结束记录，保持服务长期可受理且窗口内幂等可用。
   for (int index = 0; index < 1100; ++index) {
     const auto reply = operations.submit_operation(0, request(operations, "bounded-" + std::to_string(index)));
-    if (reply.disposition == OperationDisposition::capacity_exhausted) { budget_reached = true; break; }
-    check(reply.operation.has_value(), "retention request unexpectedly rejected");
+    check(reply.disposition == OperationDisposition::accepted && reply.operation.has_value(),
+          "long-running service rejected new operation after 1024 completed tasks");
     if (index == 0) first_id = reply.operation->id;
+    if (index == 100) window_start_id = reply.operation->id;
+    if (index == 1099) latest_id = reply.operation->id;
     check(terminal(operations, 0, reply.operation->id).state == "succeeded", "retention task failed");
   }
-  check(budget_reached, "operation record budget not enforced");
-  const auto original = operations.submit_operation(0, request(operations, "bounded-0"));
-  check(original.operation && original.operation->id == first_id,
-        "budget eviction allowed old trigger to be resubmitted");
+  check(!operations.observation(0).sound.capture.unavailable,
+        "device capability became unavailable after 1024 completed operations");
+  check(operations.operation(0, first_id).disposition == OperationDisposition::not_found,
+        "oldest completed operation was not evicted past 1024 retention window");
+  const auto retained = operations.submit_operation(0, request(operations, "bounded-100"));
+  check(retained.disposition == OperationDisposition::found &&
+        retained.operation && retained.operation->id == window_start_id,
+        "in-window request lost idempotency record");
+  const auto recent = operations.submit_operation(0, request(operations, "bounded-1099"));
+  check(recent.disposition == OperationDisposition::found &&
+        recent.operation && recent.operation->id == latest_id,
+        "latest request lost idempotency record");
+}
+
+void multi_mode_stream_feature_and_configuration_operations() {
+  Fixture fixture;
+  fixture.config.enable_feature_capture = true;
+  fixture.config.enable_raw_capture = true;
+  fixture.config.enable_sound_capture = true;
+  fixture.config.enable_configuration = true;
+  fixture.set_first_baudrate("115200");
+
+  std::atomic<unsigned> auto_raw_count{0}, auto_sound_count{0};
+  std::atomic<bool> raw_stream_paused{false};
+  std::atomic<bool> raw_stream_running{false};
+
+  Collector::Executors executors;
+  executors.waveform = [](auto, const DeviceOperation &task, const auto &, const auto &) {
+    auto out = success(task);
+    out.batch = std::make_shared<WaveformBatch>(*out.batch);
+    auto mutable_batch = std::const_pointer_cast<WaveformBatch>(out.batch);
+    mutable_batch->source = WaveformSource::manual;
+    return out;
+  };
+  executors.feature = [&](std::size_t, const DeviceOperation &, const auto &, const auto &) {
+    const auto f = fixture.first_feature();
+    Fixture::write_attr(f / "in_temp_raw", "2850");
+    Fixture::write_attr(f / "in_temp_scale", "10");
+    Fixture::write_attr(f / "sensor_sample_age_ms", "0");
+    Fixture::write_attr(f / "sensor_acquisition_status",
+        "connection=ready route=none busy=0 manual_active=0 manual_pending=0 idle_reason=off "
+        "requested_mode=off applied_mode=off config_version=1 applied_config_version=1 config_pending=0 feature_valid=1");
+    FeatureCaptureOutcome outcome;
+    outcome.report.route = DeviceRole::feature;
+    outcome.report.kind = OperationKind::feature_capture;
+    outcome.report.started_at = utc_now();
+    AcquisitionState after_state;
+    after_state.connection = "ready";
+    after_state.route = "none";
+    after_state.idle_reason = "off";
+    after_state.requested_mode = "off";
+    after_state.applied_mode = "off";
+    after_state.config_version = 1;
+    after_state.applied_config_version = 1;
+    after_state.feature_valid = true;
+    outcome.report.after_state = AcquisitionSnapshot{after_state, utc_now()};
+    finish_operation(outcome.report);
+    FeatureObservation feat;
+    feat.report = outcome.report;
+    feat.sample_age_ms = 0;
+    feat.age_observed_at = std::chrono::steady_clock::now();
+    feat.estimated_sample_at = utc_now();
+    Measurement temp;
+    temp.raw = 2850;
+    temp.scale = 10.0;
+    temp.offset = 0.0;
+    temp.quantity = Quantity{28500.0, Unit::milli_celsius, 28.5, Unit::celsius};
+    feat.measurements["temp"] = temp;
+    outcome.feature = std::move(feat);
+    return outcome;
+  };
+  executors.configuration = [&](std::size_t, const DeviceOperation &,
+                                const std::map<std::string, std::string> &settings,
+                                const auto &, const auto &) {
+    if (settings.count("raw/current_timestamp_clock") && !raw_stream_running.load())
+      raw_stream_paused = true;
+    const auto f = fixture.first_feature();
+    for (const auto &[key, value] : settings) {
+      const auto slash = key.find('/');
+      const auto role_str = key.substr(0, slash);
+      const auto rel = key.substr(slash + 1);
+      const auto base = role_str == "raw" ? fixture.first_raw() :
+                        role_str == "sound" ? fixture.first_sound() : f;
+      Fixture::write_attr(base / rel, value);
+    }
+    if (const auto it = settings.find("feature/sensor_acquisition_mode"); it != settings.end()) {
+      const auto &m = it->second;
+      const std::string route = m == "off" ? "none" : (m == "alternating" ? "raw" : m);
+      const std::string idle = m == "off" ? "off" : "none";
+      Fixture::write_attr(f / "sensor_acquisition_status",
+          "connection=ready route=" + route + " busy=0 manual_active=0 manual_pending=0 idle_reason=" + idle +
+          " requested_mode=" + m + " applied_mode=" + m +
+          " config_version=2 applied_config_version=2 config_pending=0 feature_valid=1");
+    }
+    OperationReport report;
+    report.route = DeviceRole::feature;
+    report.kind = OperationKind::configuration;
+    report.started_at = utc_now();
+    finish_operation(report);
+    return report;
+  };
+  executors.stream = [&](std::size_t, DeviceRole role, const std::string &rev, const std::string &gen,
+                         const std::string &prefix, const std::atomic<bool> &stopping,
+                         const std::function<bool()> &keep_running,
+                         const std::function<void(std::shared_ptr<const WaveformBatch>)> &on_auto,
+                         const std::function<void(bool, const std::optional<Error> &)> &on_state) {
+    if (role == DeviceRole::raw) raw_stream_running = true;
+    on_state(true, std::nullopt);
+    std::uint64_t seq = 0;
+    while (!stopping.load() && keep_running()) {
+      auto batch = std::make_shared<WaveformBatch>();
+      batch->id = prefix + "-" + std::to_string(++seq);
+      batch->revision = rev;
+      batch->device_generation = gen;
+      batch->source = WaveformSource::automatic;
+      batch->source_clock = "realtime";
+      batch->completed_at = utc_now();
+      batch->quality.id = seq;
+      batch->quality.source = 1;
+      if (role == DeviceRole::raw) {
+        batch->samples.emplace<VibrationSamples>();
+        ++auto_raw_count;
+      } else {
+        batch->samples.emplace<SoundSamples>();
+        ++auto_sound_count;
+      }
+      on_auto(std::move(batch));
+      std::this_thread::sleep_for(15ms);
+    }
+    if (role == DeviceRole::raw) raw_stream_running = false;
+    on_state(false, std::nullopt);
+    OperationReport report;
+    report.route = role;
+    report.kind = OperationKind::batch_capture;
+    report.started_at = utc_now();
+    finish_operation(report);
+    return report;
+  };
+
+  Collector collector(fixture.config, std::move(executors));
+  collector.collect_once();
+  // off 模式下两台在线且 connection=ready 的设备均应视为服务就绪。
+  check(collector.readiness().ready(), "idle off mode was treated as unhealthy");
+  collector.start();
+
+  // OTA 固件升级暂留白，必须返回 unsupported。
+  OperationRequest ota{"feature/sensor_firmware_update", "1",
+      collector.config().sensors[0].revision, collector.observation(0).device_generation, "ota-req", {}};
+  check(collector.submit_operation(0, ota).disposition == OperationDisposition::unsupported,
+        "OTA firmware update was not blocked at collector boundary");
+
+  // 1. off 模式下手动单次特征采集并刷新缓存。
+  OperationRequest feat_req{"feature/sensor_feature_capture", "1",
+      collector.config().sensors[0].revision, collector.observation(0).device_generation, "manual-feat", {}};
+  const auto feat_sub = collector.submit_operation(0, feat_req);
+  check(feat_sub.operation && terminal(collector, 0, feat_sub.operation->id).state == "succeeded",
+        "manual feature capture failed");
+  check(collector.observation(0).has_ready_features(fixture.config.stale_after_ms),
+        "manual feature capture did not publish fresh feature values");
+
+  // 2. 组合配置切换至 alternating（raw + sound 双流），验证幂等、双流自动启动与自动批次发布。
+  OperationRequest alt_req{"", "", collector.config().sensors[0].revision,
+      collector.observation(0).device_generation, "cfg-alt",
+      {{"feature/sensor_acquisition_mode", "alternating"},
+       {"feature/sensor_alternating_feature_en", "0"},
+       {"feature/sensor_alternating_raw_en", "1"},
+       {"feature/sensor_alternating_sound_en", "1"},
+       {"feature/sensor_raw_duration_ms", "1500"},
+       {"feature/sensor_sound_duration_ms", "1200"}}};
+  const auto alt_sub = collector.submit_operation(0, alt_req);
+  check(alt_sub.operation && terminal(collector, 0, alt_sub.operation->id).state == "succeeded",
+        "composite alternating configuration failed");
+  const auto alt_dup = collector.submit_operation(0, alt_req);
+  check(alt_dup.operation && alt_dup.operation->id == alt_sub.operation->id,
+        "composite configuration idempotency lost");
+  auto alt_conflict = alt_req;
+  alt_conflict.settings["feature/sensor_raw_duration_ms"] = "2000";
+  check(collector.submit_operation(0, alt_conflict).disposition == OperationDisposition::conflict,
+        "changed composite settings with same request id was accepted");
+
+  until([&] {
+    const auto obs = collector.observation(0);
+    return obs.raw.streaming && obs.sound.streaming &&
+           obs.raw.batch && obs.raw.batch->source == WaveformSource::automatic &&
+           obs.sound.batch && obs.sound.batch->source == WaveformSource::automatic;
+  }, "automatic raw/sound streams did not publish batches in alternating mode");
+
+  // 3. 自动收流期间执行手动单次声音与振动采集。
+  check(!collector.observation(0).sound.capture.unavailable &&
+        !collector.observation(0).raw.capture.unavailable,
+        "owned automatic stream falsely blocked manual capture capability");
+  const auto manual_sound = collector.submit_operation(0, request(collector, "manual-over-stream"));
+  check(manual_sound.operation && terminal(collector, 0, manual_sound.operation->id).state == "succeeded",
+        "manual sound capture failed while automatic stream was active");
+
+  // 4. 自动收流期间修改 raw/current_timestamp_clock（自动暂停收流，写完后自动恢复）及串口波特率立即回读。
+  OperationRequest clk_baud{"", "", collector.config().sensors[0].revision,
+      collector.observation(0).device_generation, "cfg-clk-baud",
+      {{"raw/current_timestamp_clock", "boottime"},
+       {"feature/sensor_baudrate", "256000"}}};
+  const auto cb_sub = collector.submit_operation(0, clk_baud);
+  check(cb_sub.operation && terminal(collector, 0, cb_sub.operation->id).state == "succeeded",
+        "clock + baudrate configuration failed");
+  check(raw_stream_paused.load(), "active raw stream was not paused before changing timestamp clock");
+  until([&] {
+    const auto obs = collector.observation(0);
+    return obs.raw.streaming && obs.properties.count("feature/sensor_baudrate") &&
+           obs.properties.at("feature/sensor_baudrate").text == "256000";
+  }, "raw stream did not resume or serial baudrate was not immediately refreshed");
+
+  // 5. 切回 feature 模式后自动波形流干净退出。
+  OperationRequest to_feat{"feature/sensor_acquisition_mode", "feature",
+      collector.config().sensors[0].revision, collector.observation(0).device_generation, "cfg-feature", {}};
+  const auto feat_mode = collector.submit_operation(0, to_feat);
+  check(feat_mode.operation && terminal(collector, 0, feat_mode.operation->id).state == "succeeded",
+        "switching back to feature mode failed");
+  until([&] {
+    const auto obs = collector.observation(0);
+    return !obs.raw.streaming && !obs.sound.streaming;
+  }, "waveform streams stayed active after leaving waveform mode");
 }
 } // namespace
 
@@ -436,7 +670,8 @@ int main() {
     exceptions_and_stopping();
     control_readback_survives_failure_and_retries_on_online_edge();
     bounded_retention_preserves_first_request();
-    std::cout << checks << " waveform operation checks passed (injected executor only)\n";
+    multi_mode_stream_feature_and_configuration_operations();
+    std::cout << checks << " waveform/feature/configuration operation checks passed (injected executor only)\n";
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "FAIL: " << error.what() << '\n';

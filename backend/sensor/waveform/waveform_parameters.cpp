@@ -1,4 +1,5 @@
-#include "sensor/waveform.hpp"
+#include "sensor/waveform/waveform.hpp"
+#include "sensor/catalog/catalog.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@ namespace edgesense {
 namespace {
 constexpr std::uint32_t sound_rate_millihz = 16000000;
 constexpr std::size_t sound_samples = 4096;
+constexpr std::size_t sound_packet_bytes = 267;
 constexpr auto minimum_timeout = std::chrono::milliseconds{45000};
 
 constexpr std::uint32_t minimum_raw_rate_millihz = 533340;
@@ -38,18 +40,19 @@ Result<std::uint32_t> read_raw_rate(IioDeviceIo &io, const DeviceMapping &mappin
   return {static_cast<std::uint32_t>(std::llround(*value.data * 1000)), std::nullopt};
 }
 
-Result<std::array<double, 3>> read_raw_scales(IioDeviceIo &io, const DeviceMapping &mapping) {
-  std::array<double, 3> scales{};
-  const auto &fields = waveform_route(DeviceRole::raw).fields;
-  for (std::size_t axis = 0; axis < scales.size(); ++axis) {
-    const auto text = io.read_text(mapping.raw_path / (std::string(fields[axis].name) + "_scale"));
-    if (!text) return failure<std::array<double, 3>>(*text.error);
-    const auto scale = parse_decimal(*text.data);
-    if (!scale || *scale.data <= 0)
-      return failure<std::array<double, 3>>("invalid_raw_scale", "振动三轴比例必须为正数");
-    scales[axis] = *scale.data;
+Result<std::size_t> read_max_supported_raw_count(IioDeviceIo &io, const DeviceMapping &mapping) {
+  const auto available = io.read_text(mapping.feature_path / "sensor_raw_batch_samples_available");
+  if (!available) return failure<std::size_t>(*available.error);
+  std::istringstream options(*available.data);
+  std::size_t maximum = 0;
+  for (std::string token; options >> token;) {
+    const auto option = parse_integer(token);
+    if (!option || !raw_sample_count_valid(*option.data))
+      return failure<std::size_t>("invalid_raw_available", "驱动振动点数列表无效");
+    maximum = std::max(maximum, static_cast<std::size_t>(*option.data));
   }
-  return {scales, std::nullopt};
+  if (!maximum) return failure<std::size_t>("invalid_raw_available", "驱动振动点数列表为空");
+  return {maximum, std::nullopt};
 }
 
 Result<std::size_t> read_raw_count(IioDeviceIo &io, const DeviceMapping &mapping, std::string value) {
@@ -76,18 +79,46 @@ Result<std::size_t> read_raw_count(IioDeviceIo &io, const DeviceMapping &mapping
   return {static_cast<std::size_t>(*count.data), std::nullopt};
 }
 
-std::chrono::milliseconds raw_timeout(std::size_t count, std::uint32_t rate_millihz) {
-  // 使用驱动支持的最低波特率估算 8N1 传输，避免在触发前用波特率探测扰动链路。
+// 覆盖最慢 2400 baud 串口下的完整采样、数据包线速传输（8N1 每字节 10 位）及驱动启动/恢复余量。
+std::chrono::milliseconds waveform_timeout(std::size_t count, std::uint32_t rate_millihz,
+                                           std::size_t packet_bytes) {
   const auto samples_per_second = rate_millihz / 1000;
   const auto sample_ms = (count * 1000 + samples_per_second - 1) / samples_per_second;
-  const auto wire_bits = count / waveform_samples_per_packet * raw_packet_bytes * 10;
+  const auto wire_bits = count / waveform_samples_per_packet * packet_bytes * 10;
   const auto wire_ms = (wire_bits * 1000ULL + minimum_baudrate - 1) / minimum_baudrate;
-  return std::max(minimum_timeout, std::chrono::milliseconds{2 * sample_ms + wire_ms + 20000});
+  return std::max(minimum_timeout, std::chrono::milliseconds{2 * sample_ms + wire_ms + 25000});
 }
 } // namespace
 
-bool raw_sample_count_valid(std::int64_t count) {
-  return count >= 1024 && count <= 32768 && (count & (count - 1)) == 0;
+Result<std::array<double, 3>> read_raw_acceleration_scales(IioDeviceIo &io, const DeviceMapping &mapping) {
+  std::array<double, 3> scales{};
+  const auto &fields = waveform_route(DeviceRole::raw).fields;
+  for (std::size_t axis = 0; axis < scales.size(); ++axis) {
+    const auto text = io.read_text(mapping.raw_path / (std::string(fields[axis].name) + "_scale"));
+    if (!text) return failure<std::array<double, 3>>(*text.error);
+    const auto scale = parse_decimal(*text.data);
+    if (!scale || *scale.data <= 0)
+      return failure<std::array<double, 3>>("invalid_raw_scale", "振动三轴比例必须为正数");
+    scales[axis] = *scale.data;
+  }
+  return {scales, std::nullopt};
+}
+
+Result<std::size_t> read_waveform_stream_buffer_length(IioDeviceIo &io, const DeviceMapping &mapping, DeviceRole role) {
+  if (role == DeviceRole::sound) {
+    if (const auto error = verify_sound_parameters(io, mapping)) return failure<std::size_t>(*error);
+    return {std::size_t{8192}, std::nullopt};
+  }
+  const auto max_samples = read_max_supported_raw_count(io, mapping);
+  if (!max_samples) return max_samples;
+  if (const auto scales = read_raw_acceleration_scales(io, mapping); !scales)
+    return failure<std::size_t>(*scales.error);
+  return {std::min<std::size_t>(65536, std::max<std::size_t>(4096, *max_samples.data * 2)), std::nullopt};
+}
+
+bool valid_waveform_sampling_rate_millihz(DeviceRole role, std::uint32_t rate_millihz) {
+  if (role == DeviceRole::sound) return rate_millihz == sound_rate_millihz;
+  return rate_millihz >= minimum_raw_rate_millihz && rate_millihz <= maximum_raw_rate_millihz;
 }
 
 Result<WaveformParameters> read_waveform_parameters(IioDeviceIo &io, const DeviceMapping &mapping,
@@ -95,16 +126,17 @@ Result<WaveformParameters> read_waveform_parameters(IioDeviceIo &io, const Devic
   if (role == DeviceRole::sound) {
     if (value != "1") return failure<WaveformParameters>("invalid_request", "声音触发值必须为 1");
     if (const auto error = verify_sound_parameters(io, mapping)) return failure<WaveformParameters>(*error);
-    return {WaveformParameters{sound_samples, 8192, sound_rate_millihz, minimum_timeout, {}}, std::nullopt};
+    const auto timeout = waveform_timeout(sound_samples, sound_rate_millihz, sound_packet_bytes);
+    return {WaveformParameters{sound_samples, 8192, sound_rate_millihz, timeout, {}}, std::nullopt};
   }
 
   const auto count = read_raw_count(io, mapping, value);
   if (!count) return failure<WaveformParameters>(*count.error);
-  const auto scales = read_raw_scales(io, mapping);
+  const auto scales = read_raw_acceleration_scales(io, mapping);
   if (!scales) return failure<WaveformParameters>(*scales.error);
   const auto rate = read_raw_rate(io, mapping);
   if (!rate) return failure<WaveformParameters>(*rate.error);
-  const auto timeout = raw_timeout(*count.data, *rate.data);
+  const auto timeout = waveform_timeout(*count.data, *rate.data, raw_packet_bytes);
   return {WaveformParameters{*count.data, *count.data, *rate.data, timeout, *scales.data}, std::nullopt};
 }
 
@@ -122,7 +154,7 @@ std::optional<Error> verify_waveform_parameters(IioDeviceIo &io, const DeviceMap
     return Error{"capture_context_changed", "驱动以不同于准备阶段的采样率完成振动采集"};
   const auto rate = read_raw_rate(io, mapping);
   if (!rate) return rate.error;
-  const auto scales = read_raw_scales(io, mapping);
+  const auto scales = read_raw_acceleration_scales(io, mapping);
   if (!scales) return scales.error;
   if (*rate.data != completed.sampling_rate_millihz ||
       parameters.acceleration_scales != scales.data)

@@ -13,13 +13,20 @@ struct Measurement {
   std::optional<Error> error;         // 本通道读取、解析或换算的问题。
 };
 
-
-// 特征缓存观察结果；并不声明同轮硬件采样或特征 Buffer 帧。
+// 特征缓存观察或单次特征刷新结果；并不声明同轮硬件采样或特征 Buffer 帧。
 struct FeatureObservation {
   std::map<std::string, Measurement> measurements; // 键是通道业务名，例 "temp"、"accel_x_rms"；不是 "in_temp_raw"；值保留该通道读数和错误。
   std::optional<std::uint64_t> sample_age_ms;
   std::string estimated_sample_at; // 按样本年龄估算的 UTC，例 "2026-11-16T03:20:09Z"；年龄无效时为空；自动计算，不是 IIO 源时间戳。
+  std::optional<std::int64_t> estimated_sample_utc_us; // 估算采样时刻的 Unix UTC 微秒，供历史入库精确对齐。
   std::chrono::steady_clock::time_point age_observed_at{};
+  OperationReport report;
+  bool busy = false;
+  CaptureAvailability capture{true, Error{"initializing", "等待设备就绪"}};
+};
+
+struct FeatureCaptureOutcome {
+  std::optional<FeatureObservation> feature;
   OperationReport report;
 };
 
@@ -37,6 +44,9 @@ struct DeviceObservation {
   FeatureObservation feature;
   WaveformObservation raw;
   WaveformObservation sound;
+  bool configuration_busy = false;
+  CaptureAvailability configuration{true, Error{"initializing", "等待设备就绪"}};
+  CaptureAvailability firmware_update{false, Error{"firmware_update_disabled", "OTA 固件升级尚未开放"}};
 
   WaveformObservation &waveform(DeviceRole role);
   const WaveformObservation &waveform(DeviceRole role) const;

@@ -3,7 +3,7 @@
 #include "collector/collector.hpp"
 #include "api/server.hpp"
 #include "sensor/sensor.hpp"
-#include "sensor/detail.hpp"
+#include "sensor/feature/feature.hpp"
 
 #include <cmath>
 #include <fstream>

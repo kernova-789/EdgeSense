@@ -1,7 +1,7 @@
 #include "common/support.hpp"
 #include "api/server.hpp"
 #include "domain/types.hpp"
-#include "sensor/catalog.hpp"
+#include "sensor/catalog/catalog.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -48,26 +48,89 @@ int optional_integer(const Json &json_object, const char *field_name, int defaul
   require_config(configured_integer >= minimum && configured_integer <= maximum, std::string(field_name) + " 超出范围");
   return static_cast<int>(configured_integer);
 }
+
+std::uint64_t optional_u64(const Json &json_object, const char *field_name,
+                           std::uint64_t default_value, std::uint64_t minimum, std::uint64_t maximum) {
+  if (!json_object.contains(field_name)) return default_value;
+  require_config(json_object.at(field_name).is_number_integer() || json_object.at(field_name).is_number_unsigned(),
+                 std::string(field_name) + " 必须为非负整数");
+  if (json_object.at(field_name).is_number_integer())
+    require_config(json_object.at(field_name).get<std::int64_t>() >= 0, std::string(field_name) + " 不能为负数");
+  const auto val = json_object.at(field_name).get<std::uint64_t>();
+  require_config(val >= minimum && val <= maximum, std::string(field_name) + " 超出范围");
+  return val;
+}
 } // namespace
 
-// 从同一份 JSON 读取设备采集配置和 HTTP 监听配置。
+// 从同一份 JSON 读取设备采集配置、历史存储配置和 HTTP 监听配置。
 BackendConfig load_config(const std::filesystem::path &config_path) {
   const auto config_read_result = read_text_file(config_path);
   if (!config_read_result) throw std::runtime_error("无法读取配置：" + config_read_result.error->message);
   const auto config_json = Json::parse(*config_read_result.data); // 格式错误由 JSON 库抛异常。
   require_config(config_json.is_object(), "根节点必须为对象");
   validate_keys(config_json, {"schemaVersion", "iioRoot", "webRoot", "host", "port", "pollIntervalMs",
-              "staleAfterMs", "corsOrigins", "sensors", "enableRawCapture", "enableSoundCapture"});
+              "staleAfterMs", "corsOrigins", "sensors", "storage",
+              "enableFeatureCapture", "enableRawCapture", "enableSoundCapture", "enableConfiguration"});
   require_config(config_json.value("schemaVersion", 0) == 1, "schemaVersion 必须为 1");
   BackendConfig settings;
   auto &service_config = settings.collection;
+  auto &storage_config = settings.storage;
   auto &http_config = settings.http;
   for (const auto &[name, enabled] : std::array{
+      std::pair{"enableFeatureCapture", &service_config.enable_feature_capture},
       std::pair{"enableRawCapture", &service_config.enable_raw_capture},
-      std::pair{"enableSoundCapture", &service_config.enable_sound_capture}}) {
+      std::pair{"enableSoundCapture", &service_config.enable_sound_capture},
+      std::pair{"enableConfiguration", &service_config.enable_configuration}}) {
     if (!config_json.contains(name)) continue;
     require_config(config_json.at(name).is_boolean(), std::string(name) + " 必须为布尔值");
     *enabled = config_json.at(name).get<bool>();
+  }
+  if (config_json.contains("storage")) {
+    const auto &st = config_json.at("storage");
+    require_config(st.is_object(), "storage 必须为对象");
+    validate_keys(st, {"enabled", "directory", "exportDirectory", "maxDatabaseBytes", "minFreeBytes",
+                       "maxBlockBytes", "maxBatchBytes", "retentionSeconds", "receiptRetentionSeconds",
+                       "maintenanceIntervalSeconds", "maxQueueBatches", "maxQueueBytes"});
+    if (st.contains("enabled")) {
+      require_config(st.at("enabled").is_boolean(), "storage.enabled 必须为布尔值");
+      storage_config.enabled = st.at("enabled").get<bool>();
+    } else {
+      storage_config.enabled = true;
+    }
+    if (st.contains("directory"))
+      storage_config.directory = required_string(st, "directory", 1024);
+    if (st.contains("exportDirectory"))
+      storage_config.export_directory = required_string(st, "exportDirectory", 1024);
+    storage_config.max_database_bytes = optional_u64(
+        st, "maxDatabaseBytes", storage_config.max_database_bytes, 1024ULL * 1024ULL, 1024ULL * 1024 * 1024 * 1024);
+    storage_config.min_free_bytes = optional_u64(
+        st, "minFreeBytes", storage_config.min_free_bytes, 0ULL, 1024ULL * 1024 * 1024 * 64);
+    storage_config.max_block_bytes = static_cast<std::size_t>(optional_u64(
+        st, "maxBlockBytes", storage_config.max_block_bytes, 65536ULL, 64ULL * 1024 * 1024));
+    storage_config.max_batch_bytes = static_cast<std::size_t>(optional_u64(
+        st, "maxBatchBytes", storage_config.max_batch_bytes, storage_config.max_block_bytes, 256ULL * 1024 * 1024));
+    if (st.contains("retentionSeconds") && !st.at("retentionSeconds").is_null())
+      storage_config.retention_seconds = static_cast<std::int64_t>(
+          optional_u64(st, "retentionSeconds", 0ULL, 1ULL, 86400ULL * 3650));
+    if (st.contains("receiptRetentionSeconds") && !st.at("receiptRetentionSeconds").is_null())
+      storage_config.receipt_retention_seconds = static_cast<std::int64_t>(
+          optional_u64(st, "receiptRetentionSeconds", 0ULL, 1ULL, 86400ULL * 3650));
+    storage_config.maintenance_interval_seconds = optional_integer(
+        st, "maintenanceIntervalSeconds", storage_config.maintenance_interval_seconds, 1, 86400);
+    storage_config.max_queue_batches = static_cast<std::size_t>(
+        optional_u64(st, "maxQueueBatches", storage_config.max_queue_batches, 1ULL, 8192ULL));
+    storage_config.max_queue_bytes = static_cast<std::size_t>(
+        optional_u64(st, "maxQueueBytes", storage_config.max_queue_bytes, 65536ULL, 1024ULL * 1024 * 1024));
+    if (storage_config.enabled) {
+      require_config(!storage_config.directory.empty() && storage_config.directory.is_absolute(),
+                     "storage 启用时 directory 必须为绝对路径");
+      if (!storage_config.export_directory.empty()) {
+        require_config(storage_config.export_directory.is_absolute() &&
+                       storage_config.export_directory.lexically_normal() !=
+                           storage_config.directory.lexically_normal(),
+                       "storage.exportDirectory 必须为独立于工作库的绝对路径");
+      }
+    }
   }
   if (config_json.contains("iioRoot")) service_config.iio_root = required_string(config_json, "iioRoot", 1024);
   require_config(service_config.iio_root.is_absolute(), "iioRoot 必须为绝对路径");

@@ -1,7 +1,10 @@
 #include "sensor/sensor.hpp"
-#include "sensor/waveform.hpp"
-#include "sensor/scan.hpp"
-#include "sensor/iio.hpp"
+#include "sensor/feature/feature.hpp"
+#include "sensor/settings/settings.hpp"
+#include "sensor/waveform/waveform.hpp"
+#include "sensor/iio/scan.hpp"
+#include "sensor/iio/iio.hpp"
+#include "sensor/catalog/catalog.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -518,6 +521,19 @@ void capture_tests() {
   const auto second = capture(io);
   check(second.batch && io.trigger_count == 2 && io.releases == 2 && !io.owned && !io.opened,
         "second capture could not reuse the disabled baseline");
+  {
+    const std::atomic<bool> not_stopping{false};
+    std::vector<std::chrono::milliseconds> sound_budgets;
+    const auto budgeted = capture_waveform(
+        io, io.mapping, capture_task(DeviceRole::sound, "1"), not_stopping, {},
+        [&](auto deadline) {
+          sound_budgets.push_back(std::chrono::duration_cast<std::chrono::milliseconds>(
+              deadline - std::chrono::steady_clock::now()));
+        });
+    check(budgeted.batch && sound_budgets.size() == 2 &&
+          sound_budgets.back() > std::chrono::seconds{85},
+          "standalone sound default timeout did not cover 2400 baud UART transmission");
+  }
   check(result.report.succeeded() && result.report.before_state && result.report.after_state &&
         result.report.before_state->state.route == "raw" && result.batch->quality.id == 8 &&
         !result.report.started_at.empty() && !result.report.finished_at.empty(), "shared operation report incomplete");
@@ -753,6 +769,556 @@ void native_guard_test() {
   std::ifstream(mapping.feature_path / "sensor_acquisition_mode") >> mode;
   check(mode == "alternating", "character-device preflight failure modified sysfs fixture");
 }
+
+class FakeStreamIo : public IioDeviceIo {
+public:
+  DeviceMapping mapping{"/physical/serial0-0", "xyzs", "/physical/serial0-0/iio:device1",
+                         "/physical/serial0-0/iio:device2", "/physical/serial0-0/iio:device3", {}};
+  const DeviceRole role;
+  const fs::path &endpoint;
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::map<fs::path, std::string> files;
+  std::vector<std::uint8_t> stream_bytes;
+  std::size_t read_pos = 0;
+  std::size_t max_chunk = 1024 * 40;
+  bool owned = false;
+  bool opened = false;
+  unsigned manual_triggers = 0;
+  bool suppress_manual_publish = false;
+  std::uint64_t next_id = 10;
+  std::vector<WaveformHistoryEntry> history_rows;
+  std::uint64_t seq_counter = 0;
+
+  explicit FakeStreamIo(DeviceRole route)
+      : role(route), endpoint(role_path(mapping, route)) {
+    for (const auto *p : {&mapping.feature_path, &mapping.raw_path, &mapping.sound_path})
+      files[*p / "buffer/enable"] = "0";
+    files[mapping.feature_path / "sensor_online"] = "1";
+    files[mapping.feature_path / "sensor_acquisition_mode"] = "alternating";
+    files[mapping.feature_path / "sensor_alternating_raw_en"] = "1";
+    files[mapping.feature_path / "sensor_alternating_sound_en"] = "1";
+    files[mapping.feature_path / "sensor_acquisition_status"] =
+        "connection=ready route=sound busy=1 manual_active=0 manual_pending=0 idle_reason=none "
+        "requested_mode=alternating applied_mode=alternating config_version=3 applied_config_version=3 config_pending=0 feature_valid=1";
+    files[endpoint / "buffer/length"] = "64";
+    files[endpoint / "buffer/watermark"] = "8";
+    files[endpoint / "current_timestamp_clock"] = "monotonic";
+    if (role == DeviceRole::raw) {
+      files[mapping.feature_path / "sensor_raw_batch_samples"] = "2048";
+      files[mapping.feature_path / "sensor_raw_batch_samples_available"] = "1024 2048 4096 8192 16384 32768";
+      files[mapping.feature_path / "sensor_sampling_frequency"] = "1333.35";
+      files[endpoint / "in_accel_x_scale"] = "0.004788403";
+      files[endpoint / "in_accel_y_scale"] = "0.004788403";
+      files[endpoint / "in_accel_z_scale"] = "0.004788403";
+    } else {
+      files[endpoint / "sampling_frequency"] = "16000";
+      files[endpoint / "sound_batch_samples"] = "4096";
+    }
+    const auto &route_spec = waveform_route(role);
+    const std::string idle_status =
+        "active_id=0 id=0 source=0 expected_samples=0 published_samples=0 sampling_rate_millihz=0 "
+        "packets=0 sequence_gaps=0 crc_errors=0 frame_errors=0 ignored_bytes=0 elapsed_ms=0 error=0";
+    files[endpoint / route_spec.status] = idle_status;
+    files[endpoint / route_spec.manual_status] = idle_status;
+    files[endpoint / route_spec.history] = format_history();
+    for (std::size_t idx = 0; idx < route_spec.fields.size(); ++idx) {
+      const auto &f = route_spec.fields[idx];
+      const std::string sign = f.is_signed ? "s" : "u";
+      files[endpoint / "scan_elements" / (std::string(f.name) + "_en")] = "0";
+      files[endpoint / "scan_elements" / (std::string(f.name) + "_index")] = std::to_string(idx);
+      files[endpoint / "scan_elements" / (std::string(f.name) + "_type")] =
+          "le:" + sign + std::to_string(f.bits) + "/" + std::to_string(f.bits) + ">>0";
+    }
+  }
+
+  std::string format_status(const WaveformStatus &st) const {
+    return "active_id=" + std::to_string(st.active_id) + " id=" + std::to_string(st.id) +
+        " source=" + std::to_string(st.source) + " expected_samples=" + std::to_string(st.expected_samples) +
+        " published_samples=" + std::to_string(st.published_samples) +
+        " sampling_rate_millihz=" + std::to_string(st.sampling_rate_millihz) +
+        " packets=" + std::to_string(st.packets) + " sequence_gaps=0 crc_errors=0 frame_errors=0 ignored_bytes=0 elapsed_ms=25 error=0";
+  }
+
+  std::string format_history() const {
+    const std::uint64_t first = history_rows.empty() ? 0 : history_rows.front().sequence;
+    const std::uint64_t last = history_rows.empty() ? 0 : history_rows.back().sequence;
+    std::string out = "first_seq=" + std::to_string(first) + " last_seq=" + std::to_string(last) + "\n"
+        "seq id source expected_samples published_samples sampling_rate_millihz packets sequence_gaps crc_errors frame_errors ignored_bytes elapsed_ms error\n";
+    for (const auto &entry : history_rows) {
+      const auto &r = entry.result;
+      out += std::to_string(entry.sequence) + " " + std::to_string(r.id) + " " + std::to_string(r.source) + " " +
+          std::to_string(r.expected_samples) + " " + std::to_string(r.published_samples) + " " +
+          std::to_string(r.sampling_rate_millihz) + " " + std::to_string(r.packets) + " 0 0 0 0 25 0\n";
+    }
+    return out;
+  }
+
+  std::uint64_t enqueue_batch_locked(std::uint32_t source, std::size_t count) {
+    const std::uint64_t id = ++next_id;
+    const std::size_t record_size = role == DeviceRole::raw ? 40u : 32u;
+    const std::size_t base = stream_bytes.size();
+    stream_bytes.resize(base + count * record_size);
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto off = base + i * record_size;
+      const auto ts = 2000000000ULL + id * 100000ULL + i;
+      if (role == DeviceRole::raw) {
+        put(stream_bytes, off, static_cast<std::uint16_t>(-100), 2);
+        put(stream_bytes, off + 2, 200, 2);
+        put(stream_bytes, off + 4, 300, 2);
+        put(stream_bytes, off + 8, i / 64, 4);
+        put(stream_bytes, off + 12, i % 64, 2);
+        put(stream_bytes, off + 16, id, 8);
+        put(stream_bytes, off + 24, source, 1);
+        put(stream_bytes, off + 32, ts, 8);
+      } else {
+        put(stream_bytes, off, static_cast<std::uint32_t>(static_cast<std::int32_t>(id * 1000 + i)), 4);
+        put(stream_bytes, off + 4, i / 64, 2);
+        put(stream_bytes, off + 6, i % 64, 2);
+        put(stream_bytes, off + 8, id, 8);
+        put(stream_bytes, off + 16, source, 1);
+        put(stream_bytes, off + 24, ts, 8);
+      }
+    }
+    WaveformStatus st{};
+    st.id = id;
+    st.source = source;
+    st.expected_samples = static_cast<std::uint32_t>(count);
+    st.published_samples = static_cast<std::uint32_t>(count);
+    st.sampling_rate_millihz = role == DeviceRole::raw ? 1333350u : 16000000u;
+    st.packets = static_cast<std::uint32_t>(count / 64);
+    if (history_rows.size() >= 16) history_rows.erase(history_rows.begin());
+    history_rows.push_back(WaveformHistoryEntry{++seq_counter, st});
+    const auto &route_spec = waveform_route(role);
+    files[endpoint / route_spec.status] = format_status(st);
+    if (source == 2) files[endpoint / route_spec.manual_status] = format_status(st);
+    files[endpoint / route_spec.history] = format_history();
+    cv.notify_all();
+    return id;
+  }
+
+  std::uint64_t push_automatic(std::size_t count) {
+    std::lock_guard<std::mutex> lock(mutex);
+    return enqueue_batch_locked(1, count);
+  }
+
+  Result<std::string> read_text(const fs::path &path) override {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto it = files.find(path);
+    if (it == files.end()) return {std::nullopt, Error{"ENOENT", "missing stream test file", ENOENT}};
+    return {it->second, std::nullopt};
+  }
+
+  std::optional<Error> write_text(const fs::path &path, const std::string &value) override {
+    const auto &route_spec = waveform_route(role);
+    std::lock_guard<std::mutex> lock(mutex);
+    if (path == mapping.feature_path / route_spec.trigger) {
+      ++manual_triggers;
+      if (suppress_manual_publish) return std::nullopt;
+      const std::size_t samples = role == DeviceRole::sound ? 4096u :
+          static_cast<std::size_t>(*parse_integer(value).data);
+      enqueue_batch_locked(2, samples);
+      // 紧接着再追加一包自动采集批次，验证自动与手动批次背靠背同流复用不会互相覆盖。
+      enqueue_batch_locked(1, role == DeviceRole::sound ? 4096u : 2048u);
+      return std::nullopt;
+    }
+    files[path] = value;
+    if (path == endpoint / "buffer/enable" && value == "1") {
+      stream_bytes.clear();
+      read_pos = 0;
+    }
+    return std::nullopt;
+  }
+
+  Result<std::vector<std::string>> scan_channels(const fs::path &) override {
+    std::vector<std::string> names;
+    for (const auto &f : waveform_route(role).fields) names.emplace_back(f.name);
+    return {std::move(names), std::nullopt};
+  }
+  Result<std::string> stream_identity(const DeviceMapping &) override { return {"stream-gen", std::nullopt}; }
+  std::optional<Error> acquire(const DeviceMapping &, const std::string &) override { owned = true; return std::nullopt; }
+  void release() noexcept override { owned = false; }
+  std::optional<Error> open_stream(const fs::path &) override { opened = true; return std::nullopt; }
+  Result<std::vector<std::uint8_t>> read_stream(std::size_t maximum) override {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto avail = stream_bytes.size() - read_pos;
+    const auto n = std::min({avail, max_chunk, maximum});
+    std::vector<std::uint8_t> out(stream_bytes.begin() + read_pos, stream_bytes.begin() + read_pos + n);
+    read_pos += n;
+    return {std::move(out), std::nullopt};
+  }
+  std::optional<Error> wait_stream(std::chrono::milliseconds timeout) override {
+    std::unique_lock<std::mutex> lock(mutex);
+    cv.wait_for(lock, std::min(timeout, std::chrono::milliseconds{10}),
+                [&] { return read_pos < stream_bytes.size(); });
+    return std::nullopt;
+  }
+  void close_stream() noexcept override { opened = false; }
+};
+
+void history_and_stream_tests() {
+  const std::string header =
+      "seq id source expected_samples published_samples sampling_rate_millihz packets sequence_gaps crc_errors frame_errors ignored_bytes elapsed_ms error\n";
+  const auto empty_hist = parse_waveform_history("first_seq=0 last_seq=0\n" + header, DeviceRole::raw);
+  check(empty_hist && empty_hist.data->first_sequence == 0 && empty_hist.data->entries.empty(),
+        "empty waveform history rejected");
+  const auto valid_hist = parse_waveform_history(
+      "first_seq=5 last_seq=6\n" + header +
+      "5 11 1 2048 2048 1333350 32 0 0 0 0 18 0\n"
+      "6 12 2 1024 512 1333350 8 1 0 0 0 12 -5\n", DeviceRole::raw);
+  check(valid_hist && valid_hist.data->entries.size() == 2 &&
+        valid_hist.data->entries[0].result.source == 1 &&
+        valid_hist.data->entries[1].result.error == -5, "valid waveform history rejected");
+  for (const auto &bad : {
+      std::string("first_seq=0 last_seq=1\n") + header + "1 11 1 1024 1024 1333350 16 0 0 0 0 10 0\n",
+      std::string("first_seq=2 last_seq=3\n") + header + "2 11 1 1024 1024 1333350 16 0 0 0 0 10 0\n",
+      std::string("first_seq=2 last_seq=3\n") + header +
+          "2 11 1 1024 1024 1333350 16 0 0 0 0 10 0\n4 12 1 1024 1024 1333350 16 0 0 0 0 10 0\n",
+      std::string("first_seq=1 last_seq=1\n") + header + "1 11 3 1024 1024 1333350 16 0 0 0 0 10 0\n",
+      std::string("first_seq=1 last_seq=1\n") + header + "1 11 1 1024 2048 1333350 16 0 0 0 0 10 0\n",
+      std::string("first_seq=1 last_seq=1\n") + header + "1 11 1 1024 1024 1333350 16 0 0 0 0 10 1\n",
+      std::string("first_seq=1 last_seq=17\n") + header}) {
+    check(!parse_waveform_history(bad, DeviceRole::raw), "malformed waveform history accepted");
+  }
+
+  for (const auto role : {DeviceRole::sound, DeviceRole::raw}) {
+    FakeStreamIo io(role);
+    WaveformStreamBridge bridge;
+    std::atomic<bool> stopping{false};
+    std::atomic<bool> keep{true};
+    std::mutex received_mutex;
+    std::condition_variable received_cv;
+    std::vector<std::shared_ptr<const WaveformBatch>> auto_batches;
+
+    OperationReport stream_report;
+    std::thread worker([&] {
+      stream_report = bridge.run(io, io.mapping, role, "rev-1", "gen-1", "auto-prefix", "stream-gen",
+          stopping, [&] { return keep.load(); },
+          [&](std::shared_ptr<const WaveformBatch> batch) {
+            std::lock_guard<std::mutex> lock(received_mutex);
+            auto_batches.push_back(std::move(batch));
+            received_cv.notify_all();
+          });
+    });
+    struct WorkerGuard {
+      std::atomic<bool> &keep_flag;
+      std::atomic<bool> &stop_flag;
+      FakeStreamIo &stream_io;
+      std::thread &thread;
+      ~WorkerGuard() {
+        keep_flag = false;
+        stop_flag = true;
+        stream_io.cv.notify_all();
+        if (thread.joinable()) thread.join();
+      }
+    } worker_guard{keep, stopping, io, worker};
+
+    const auto wait_err = bridge.wait_until_streaming(
+        std::chrono::steady_clock::now() + std::chrono::seconds{3}, stopping);
+    check(!wait_err && bridge.is_streaming(), "stream bridge did not enter streaming state");
+    if (role == DeviceRole::raw)
+      check(io.files.at(io.endpoint / "buffer/length") == "65536", "XYZS raw stream did not allocate 65536 buffer");
+
+    const std::size_t auto_count = role == DeviceRole::sound ? 4096u : 2048u;
+    const auto first_auto_id = io.push_automatic(auto_count);
+    {
+      std::unique_lock<std::mutex> lock(received_mutex);
+      check(received_cv.wait_for(lock, std::chrono::seconds{3}, [&] { return auto_batches.size() >= 1; }),
+            "first automatic batch was not decoded");
+      check(auto_batches[0]->source == WaveformSource::automatic &&
+            auto_batches[0]->quality.id == first_auto_id, "automatic batch source or id mismatch");
+      if (role == DeviceRole::raw)
+        check(std::get<VibrationSamples>(auto_batches[0]->samples).counts.size() == 2048u,
+              "2048-sample automatic vibration batch was prematurely split at 1024");
+    }
+
+    ManualWaveformTicket ticket{
+        "op-manual-1", role == DeviceRole::sound ? "1" : "1024", "rev-1", "gen-1", {}, std::chrono::seconds{5}};
+    const auto manual = bridge.capture_manual(ticket, stopping);
+    check(manual.report.succeeded() && manual.batch && manual.batch->source == WaveformSource::manual &&
+          manual.batch->operation_id == "op-manual-1" && io.manual_triggers == 1,
+          "interleaved manual capture over active stream failed");
+    if (role == DeviceRole::raw)
+      check(std::get<VibrationSamples>(manual.batch->samples).counts.size() == 1024u,
+            "manual vibration over shared stream had wrong sample count");
+    else
+      check(std::get<SoundSamples>(manual.batch->samples).size() == 4096u,
+            "manual sound over shared stream had wrong sample count");
+
+    {
+      std::unique_lock<std::mutex> lock(received_mutex);
+      check(received_cv.wait_for(lock, std::chrono::seconds{3}, [&] { return auto_batches.size() >= 2; }),
+            "back-to-back automatic batch after manual capture was lost");
+      check(auto_batches[1]->source == WaveformSource::automatic &&
+            auto_batches[1]->quality.id == manual.batch->quality.id + 1,
+            "second automatic batch identity mismatch");
+    }
+
+    // 验证共享流手动采集超时在锁内安全摘除观察者，超时后自动流继续无损收包且无并发竞态。
+    {
+      std::lock_guard<std::mutex> lock(io.mutex);
+      io.suppress_manual_publish = true;
+    }
+    ManualWaveformTicket timeout_ticket{
+        "op-manual-timeout", role == DeviceRole::sound ? "1" : "1024", "rev-1", "gen-1", {},
+        std::chrono::milliseconds{30}};
+    const auto timed_out = bridge.capture_manual(timeout_ticket, stopping);
+    check(timed_out.report.error && timed_out.report.error->code == "capture_timeout" && !timed_out.batch,
+          "shared-stream manual timeout did not report capture_timeout");
+    const auto post_timeout_auto = io.push_automatic(auto_count);
+    {
+      std::unique_lock<std::mutex> lock(received_mutex);
+      check(received_cv.wait_for(lock, std::chrono::seconds{3}, [&] { return auto_batches.size() >= 3; }) &&
+            auto_batches[2]->quality.id == post_timeout_auto,
+            "automatic stream stalled after manual capture timeout");
+    }
+
+    keep = false;
+    io.cv.notify_all();
+    worker.join();
+    check(stream_report.succeeded(), "continuous stream worker returned unexpected error");
+    check(!bridge.is_streaming() && !io.opened && !io.owned &&
+          io.files.at(io.endpoint / "buffer/enable") == "0",
+          "stream bridge leaked buffer or device ownership on exit");
+  }
+}
+
+class FakeControlIo : public IioDeviceIo {
+public:
+  DeviceMapping mapping{"/physical/serial0-0", "xyzs", "/physical/serial0-0/iio:device1",
+                         "/physical/serial0-0/iio:device2", "/physical/serial0-0/iio:device3", {}};
+  std::map<fs::path, std::string> files;
+  std::vector<std::pair<fs::path, std::string>> writes;
+  bool owned = false;
+  bool change_version_on_feature_trigger = false;
+  unsigned offline_reads_after_baudrate = 0;
+
+  FakeControlIo() {
+    for (const auto *p : {&mapping.feature_path, &mapping.raw_path, &mapping.sound_path}) {
+      files[*p / "buffer/enable"] = "0";
+      files[*p / "current_timestamp_clock"] = "realtime";
+    }
+    const auto &f = mapping.feature_path;
+    files[f / "sensor_online"] = "1";
+    files[f / "sensor_acquisition_mode"] = "off";
+    files[f / "sensor_acquisition_mode_available"] = "raw feature sound alternating off";
+    files[f / "sensor_acquisition_status"] =
+        "connection=ready route=none busy=0 manual_active=0 manual_pending=0 idle_reason=off "
+        "requested_mode=off applied_mode=off config_version=4 applied_config_version=4 config_pending=0 feature_valid=0";
+    files[f / "sensor_alternating_feature_en"] = "1";
+    files[f / "sensor_alternating_raw_en"] = "0";
+    files[f / "sensor_alternating_sound_en"] = "0";
+    files[f / "sensor_feature_duration_ms"] = "1000";
+    files[f / "sensor_raw_duration_ms"] = "1000";
+    files[f / "sensor_sound_duration_ms"] = "1000";
+    files[f / "sensor_raw_batch_samples"] = "1024";
+    files[f / "sensor_raw_batch_samples_available"] = "1024 2048 4096 8192 16384 32768";
+    files[f / "sensor_poll_mode"] = "fixed";
+    files[f / "sensor_poll_fixed_interval_ms"] = "1000";
+    files[f / "sensor_poll_min_interval_ms"] = "500";
+    files[f / "sensor_poll_max_interval_ms"] = "2000";
+    files[f / "sensor_baudrate"] = "115200";
+    files[f / "sensor_sampling_rate_index"] = "0";
+    files[f / "sensor_sampling_length_index"] = "0";
+    files[f / "sensor_feature_enable"] = "63";
+    files[f / "sensor_sample_age_ms"] = "90000";
+    files[f / "in_temp_raw"] = "2000";
+    files[f / "in_temp_scale"] = "10";
+    files[f / "in_accel_x_rms_raw"] = "100";
+    files[f / "in_accel_x_rms_scale"] = "0.0980665";
+  }
+
+  Result<std::string> read_text(const fs::path &path) override {
+    if (path == mapping.feature_path / "sensor_online" && offline_reads_after_baudrate > 0) {
+      --offline_reads_after_baudrate;
+      if (offline_reads_after_baudrate == 0) files[path] = "1";
+    }
+    const auto it = files.find(path);
+    if (it == files.end()) return {std::nullopt, Error{"ENOENT", "missing control file", ENOENT}};
+    return {it->second, std::nullopt};
+  }
+
+  std::optional<Error> write_text(const fs::path &path, const std::string &value) override {
+    writes.emplace_back(path, value);
+    const auto &f = mapping.feature_path;
+    if (path == f / "sensor_feature_capture") {
+      files[f / "in_temp_raw"] = "2650";
+      files[f / "sensor_sample_age_ms"] = "5";
+      files[f / "sensor_acquisition_status"] =
+          std::string("connection=ready route=none busy=0 manual_active=0 manual_pending=0 idle_reason=off "
+                      "requested_mode=off applied_mode=off config_version=") +
+          (change_version_on_feature_trigger ? "5" : "4") +
+          " applied_config_version=" + (change_version_on_feature_trigger ? "5" : "4") +
+          " config_pending=0 feature_valid=1";
+      return std::nullopt;
+    }
+    // 严格模拟内核驱动对交替开关与自适应轮询上下限的逐次写入约束。
+    if (path == f / "sensor_alternating_feature_en" ||
+        path == f / "sensor_alternating_raw_en" ||
+        path == f / "sensor_alternating_sound_en") {
+      auto next = files;
+      next[path] = value;
+      if (next[f / "sensor_alternating_feature_en"] == "0" &&
+          next[f / "sensor_alternating_raw_en"] == "0" &&
+          next[f / "sensor_alternating_sound_en"] == "0")
+        return Error{"EINVAL", "driver rejects disabling last alternating route", EINVAL};
+    }
+    if (path == f / "sensor_poll_min_interval_ms") {
+      if (*parse_integer(value).data > *parse_integer(files.at(f / "sensor_poll_max_interval_ms")).data)
+        return Error{"EINVAL", "min_interval_ms > current max_interval_ms", EINVAL};
+    }
+    if (path == f / "sensor_poll_max_interval_ms") {
+      if (*parse_integer(value).data < *parse_integer(files.at(f / "sensor_poll_min_interval_ms")).data)
+        return Error{"EINVAL", "max_interval_ms < current min_interval_ms", EINVAL};
+    }
+    if (path == f / "sensor_baudrate") {
+      files[path] = value;
+      files[f / "sensor_online"] = "0";
+      offline_reads_after_baudrate = 2;
+      return std::nullopt;
+    }
+    if (path == f / "sensor_sampling_rate_index" ||
+        path == f / "sensor_sampling_length_index" ||
+        path == f / "sensor_feature_enable") {
+      if (files.at(f / "sensor_online") != "1")
+        return Error{"ENETDOWN", "serial write before sensor reconnected after baudrate reboot", ENETDOWN};
+    }
+    files[path] = value;
+    return std::nullopt;
+  }
+
+  Result<std::vector<std::string>> scan_channels(const fs::path &) override { return {{}, std::nullopt}; }
+  Result<std::string> stream_identity(const DeviceMapping &) override { return {"control-gen", std::nullopt}; }
+  std::optional<Error> acquire(const DeviceMapping &, const std::string &) override { owned = true; return std::nullopt; }
+  void release() noexcept override { owned = false; }
+  std::optional<Error> open_stream(const fs::path &) override { return Error{"unexpected", "open_stream"}; }
+  Result<std::vector<std::uint8_t>> read_stream(std::size_t) override { return {{}, std::nullopt}; }
+  std::optional<Error> wait_stream(std::chrono::milliseconds) override { return std::nullopt; }
+  void close_stream() noexcept override {}
+};
+
+void feature_capture_tests() {
+  const std::atomic<bool> stopping{false};
+  SensorConfig sensor{"s1", "sensor", "RS485-1", "xyzs", "serial0-0", "rev-1"};
+  FakeControlIo io;
+  auto task = capture_task(DeviceRole::feature, "1");
+  task.report.kind = OperationKind::feature_capture;
+
+  const auto ok = capture_feature(io, io.mapping, sensor, 15000, task, stopping, "control-gen");
+  check(ok.report.succeeded() && ok.feature && !io.owned &&
+        ok.report.kind == OperationKind::feature_capture &&
+        ok.report.before_state && !ok.report.before_state->state.feature_valid &&
+        ok.report.after_state && ok.report.after_state->state.feature_valid &&
+        ok.feature->measurements.at("temp").quantity &&
+        std::abs(ok.feature->measurements.at("temp").quantity->output_value - 26.5) < 1e-9,
+        "manual single-shot feature capture failed to refresh telemetry in off mode");
+
+  FakeControlIo changed;
+  changed.change_version_on_feature_trigger = true;
+  const auto rejected_ver = capture_feature(changed, changed.mapping, sensor, 15000, task, stopping, "control-gen");
+  check(rejected_ver.report.error && rejected_ver.report.error->code == "capture_context_changed" && !rejected_ver.feature,
+        "feature capture accepted configuration version change");
+
+  FakeControlIo offline_io;
+  offline_io.files[offline_io.mapping.feature_path / "sensor_online"] = "0";
+  const auto rejected_off = capture_feature(offline_io, offline_io.mapping, sensor, 15000, task, stopping, "control-gen");
+  check(rejected_off.report.error && rejected_off.report.error->code == "offline" && offline_io.writes.empty(),
+        "offline feature capture still wrote trigger");
+}
+
+void configuration_tests() {
+  const std::atomic<bool> stopping{false};
+  SensorConfig xyzs{"s1", "sensor", "RS485-1", "xyzs", "serial0-0", "rev-1"};
+  SensorConfig xyz{"s2", "xyz", "RS485-2", "xyz", "serial0-0", "rev-1"};
+
+  check(!validate_configuration_settings({{"feature/sensor_firmware_update", "1"}}) &&
+        validate_configuration_settings({{"feature/sensor_firmware_update", "1"}}).error->code == "firmware_update_disabled",
+        "OTA firmware update was not explicitly blocked");
+  for (const auto &[k, v] : std::vector<std::pair<std::string, std::string>>{
+      {"feature/sensor_acquisition_mode", "continuous"},
+      {"feature/sensor_alternating_raw_en", "2"},
+      {"feature/sensor_raw_duration_ms", "99"},
+      {"feature/sensor_raw_duration_ms", "60001"},
+      {"feature/sensor_raw_batch_samples", "3000"},
+      {"feature/sensor_poll_mode", "auto"},
+      {"feature/sensor_poll_fixed_interval_ms", "50"},
+      {"feature/sensor_baudrate", "9999"},
+      {"feature/sensor_sampling_rate_index", "10"},
+      {"feature/sensor_sampling_length_index", "6"},
+      {"feature/sensor_feature_enable", "64"},
+      {"raw/current_timestamp_clock", "utc"}}) {
+    check(!validate_configuration_settings({{k, v}}), "invalid setting value accepted");
+  }
+  check(!validate_configuration_settings({
+      {"feature/sensor_poll_min_interval_ms", "3000"},
+      {"feature/sensor_poll_max_interval_ms", "1000"}}), "inverted poll range accepted");
+  check(!validate_configuration_settings({
+      {"feature/sensor_alternating_feature_en", "0"},
+      {"feature/sensor_alternating_raw_en", "0"},
+      {"feature/sensor_alternating_sound_en", "0"}}), "all-disabled alternating routes accepted");
+
+  // 1. 交替路线切换顺序（先写 "1" 再写 "0"，最后写 sensor_acquisition_mode）+ 自适应轮询先升上限再升下限。
+  FakeControlIo io;
+  const auto plan1 = validate_configuration_settings({
+      {"feature/sensor_acquisition_mode", "alternating"},
+      {"feature/sensor_alternating_feature_en", "0"},
+      {"feature/sensor_alternating_raw_en", "1"},
+      {"feature/sensor_alternating_sound_en", "1"},
+      {"feature/sensor_raw_duration_ms", "2500"},
+      {"feature/sensor_sound_duration_ms", "1500"},
+      {"feature/sensor_raw_batch_samples", "4096"},
+      {"feature/sensor_poll_mode", "adaptive"},
+      {"feature/sensor_poll_min_interval_ms", "5000"},
+      {"feature/sensor_poll_max_interval_ms", "10000"},
+      {"feature/current_timestamp_clock", "monotonic"},
+      {"raw/current_timestamp_clock", "boottime"},
+      {"sound/current_timestamp_clock", "tai"}});
+  check(static_cast<bool>(plan1) && plan1.data->pauses_waveform_stream == std::array<bool, 2>{true, true},
+        "valid composite configuration rejected");
+  const auto res1 = apply_configuration(io, io.mapping, xyzs, *plan1.data, stopping, "control-gen");
+  check(res1.report.succeeded() && !res1.modified_serial_settings && !io.owned &&
+        io.writes.back().first == io.mapping.feature_path / "sensor_acquisition_mode",
+        "composite schedule/poll/clock configuration failed or wrote mode before parameters");
+
+  // 2. 自适应轮询先降下限再降上限。
+  const auto plan2 = validate_configuration_settings({
+      {"feature/sensor_poll_min_interval_ms", "200"},
+      {"feature/sensor_poll_max_interval_ms", "1000"}});
+  check(apply_configuration(io, io.mapping, xyzs, *plan2.data, stopping, "control-gen").report.succeeded(),
+        "lowering adaptive poll interval failed ordering invariant");
+
+  // 3. 串口波特率重启等待重连后再写采样率、采样长度与特征使能掩码（含 1000000 bps）。
+  const auto plan3 = validate_configuration_settings({
+      {"feature/sensor_baudrate", "1000000"},
+      {"feature/sensor_sampling_rate_index", "9"},
+      {"feature/sensor_sampling_length_index", "5"},
+      {"feature/sensor_feature_enable", "42"}});
+  check(static_cast<bool>(plan3) && plan3.data->uses_serial, "serial settings plan rejected");
+  const auto res3 = apply_configuration(io, io.mapping, xyzs, *plan3.data, stopping, "control-gen");
+  check(res3.report.succeeded() && res3.modified_serial_settings &&
+        io.files.at(io.mapping.feature_path / "sensor_baudrate") == "1000000" &&
+        io.files.at(io.mapping.feature_path / "sensor_feature_enable") == "42",
+        "baudrate reconnect wait or subsequent serial register writes failed");
+
+  // 4. XYZ 型号边界与活跃 Buffer 保护。
+  FakeControlIo xyz_io;
+  xyz_io.mapping.model = "xyz";
+  xyz_io.mapping.sound_path.clear();
+  xyz_io.files[xyz_io.mapping.feature_path / "sensor_raw_batch_samples_available"] = "1024";
+  for (const auto &[k, v, code] : std::vector<std::tuple<std::string, std::string, std::string>>{
+      {"feature/sensor_acquisition_mode", "sound", "model_not_supported"},
+      {"feature/sensor_feature_enable", "7", "model_not_supported"},
+      {"feature/sensor_raw_batch_samples", "4096", "unsupported_raw_parameters"}}) {
+    const auto p = validate_configuration_settings({{k, v}});
+    const auto r = apply_configuration(xyz_io, xyz_io.mapping, xyz, *p.data, stopping, "control-gen");
+    check(r.report.error && r.report.error->code == code, "XYZ model boundary was not enforced");
+  }
+  io.files[io.mapping.raw_path / "buffer/enable"] = "1";
+  const auto clock_plan = validate_configuration_settings({{"raw/current_timestamp_clock", "monotonic"}});
+  const auto clock_rej = apply_configuration(io, io.mapping, xyzs, *clock_plan.data, stopping, "control-gen");
+  check(clock_rej.report.error && clock_rej.report.error->code == "external_buffer_active",
+        "timestamp clock modified while buffer was enabled");
+}
 } // namespace
 
 int main() {
@@ -763,7 +1329,10 @@ int main() {
     vibration_capture_tests();
     cleanup_tests();
     native_guard_test();
-    std::cout << checks << " scan/waveform checks passed (synthetic IO only)\n";
+    history_and_stream_tests();
+    feature_capture_tests();
+    configuration_tests();
+    std::cout << checks << " scan/waveform/feature/configuration checks passed (synthetic IO only)\n";
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "FAIL: " << error.what() << '\n';

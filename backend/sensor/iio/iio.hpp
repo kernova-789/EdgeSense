@@ -1,8 +1,8 @@
 #pragma once
 
 #include "domain/operation.hpp"
-#include "sensor/device_io.hpp"
-#include "sensor/catalog.hpp"
+#include "sensor/iio/device_io.hpp"
+#include "sensor/catalog/catalog.hpp"
 
 namespace edgesense {
 

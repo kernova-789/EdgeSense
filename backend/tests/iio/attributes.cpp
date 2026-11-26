@@ -1,9 +1,9 @@
-#include "sensor/catalog.hpp"
+#include "sensor/catalog/catalog.hpp"
 #include "api/serialization.hpp"
-#include "sensor/iio.hpp"
+#include "sensor/iio/iio.hpp"
 #include "sensor/sensor.hpp"
-#include "sensor/detail.hpp"
-#include "sensor/waveform.hpp"
+#include "sensor/feature/feature.hpp"
+#include "sensor/waveform/waveform.hpp"
 
 #include <algorithm>
 #include <array>
@@ -87,7 +87,7 @@ const AttributeSpec *find_spec(const AttributeProfile &specs,
 }
 
 void verify_profiles() {
-  for (const auto *model : {"xyz", "xyzs"}) {
+  for (const std::string model : {"xyz", "xyzs"}) {
     const auto &specs = attributes_for_model(model);
     for (const auto &entry : specs) {
       const auto &spec = entry.second;
@@ -111,8 +111,10 @@ void verify_profiles() {
     const auto *offset = find_spec(specs, DeviceRole::feature, "in_temp_offset");
     check(offset && !offset->required, "optional offset became mandatory");
   }
-  const auto &xyz = attributes_for_model("xyz");
-  const auto &xyzs = attributes_for_model("xyzs");
+  const std::string xyz_name = "xyz";
+  const std::string xyzs_name = "xyzs";
+  const auto &xyz = attributes_for_model(xyz_name);
+  const auto &xyzs = attributes_for_model(xyzs_name);
   check(find_spec(xyz, DeviceRole::feature, "in_distance_x_peak_to_peak_raw") != nullptr,
         "XYZ displacement missing");
   check(find_spec(xyzs, DeviceRole::feature, "in_distance_x_peak_to_peak_raw") == nullptr,
@@ -125,7 +127,7 @@ void verify_profiles() {
         "XYZS sound trigger not explicitly write-only");
   check(find_spec(xyzs, DeviceRole::sound, "sound_capture_status") != nullptr,
         "XYZS sound status missing");
-  for (const auto *model : {"xyz", "xyzs"}) {
+  for (const std::string model : {"xyz", "xyzs"}) {
     const auto &specs = attributes_for_model(model);
     const auto *feature_trigger = find_spec(specs, DeviceRole::feature, "sensor_feature_capture");
     check(feature_trigger && feature_trigger->access == AttributeAccess::write_only &&

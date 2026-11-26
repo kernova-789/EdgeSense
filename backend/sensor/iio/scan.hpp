@@ -1,8 +1,12 @@
 #pragma once
 
 #include "domain/types.hpp"
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <string_view>
 #include <variant>
 
 namespace edgesense {
@@ -36,48 +40,66 @@ struct ScanField {
 struct ScanLayout {
   std::vector<ScanField> fields;      // 按扫描顺序排列的字段。
   std::size_t record_size_bytes = 0; // 一条记录占用的总字节数，包含对齐填充。
+  std::shared_ptr<const std::vector<std::string>> field_names; // 会话共享的有序字段名表。
 };
 
-// 一条解码记录：扫描字段名 → 已解释符号的整数值。
-// 键是 ScanFieldSpec::name，例 {"in_count0_sound", 42}；声音时间戳键为 "in_timestamp"。
+// 一条解码记录：≤8 字段（振动 8 项、声音 6 项）完全内联存储，热路径零堆分配。
 using ScanValue = std::variant<std::int64_t, std::uint64_t>;
-using ScanRecord = std::map<std::string, ScanValue>;
 
-template<typename T>
-const T *scan_value(const ScanRecord &record, const std::string &name) {
-  const auto field = record.find(name);
-  return field == record.end() ? nullptr : std::get_if<T>(&field->second);
+class ScanRecord {
+public:
+  static constexpr std::size_t inline_capacity = 8;
+
+  ScanRecord() = default;
+  ScanRecord(std::shared_ptr<const std::vector<std::string>> names, std::size_t count);
+
+  std::size_t size() const noexcept { return count_; }
+  bool empty() const noexcept { return count_ == 0; }
+
+  const ScanValue *value_at(std::size_t index) const noexcept;
+  const ScanValue *find_value(std::string_view name) const noexcept;
+  const ScanValue &at(std::string_view name) const;
+  void set_value(std::size_t index, ScanValue value);
+
+private:
+  std::shared_ptr<const std::vector<std::string>> names_;
+  std::size_t count_ = 0;
+  std::array<ScanValue, inline_capacity> inline_values_{};
+  std::vector<ScanValue> overflow_values_;
+};
+
+template <typename T>
+const T *scan_value_at(const ScanRecord &record, std::size_t index) noexcept {
+  const auto *val = record.value_at(index);
+  return val ? std::get_if<T>(val) : nullptr;
 }
 
+template <typename T>
+const T *scan_value(const ScanRecord &record, std::string_view name) noexcept {
+  const auto *val = record.find_value(name);
+  return val ? std::get_if<T>(val) : nullptr;
+}
 
-// 当前支持标量整数，8/16/32/64 位存储；repeat>1、浮点等明确拒绝。
-// 保留字段的符号类型与完整有效位宽。
-// type_text 例 "le:s32/32>>0"：小端、有符号、有效/存储均 32 位、不移位；格式和位宽必须通过校验。
 Result<ScanType> parse_scan_type(const std::string &type_text);
-// 排序、检查重复项并计算字段对齐和记录总长度。
 Result<ScanLayout> make_scan_layout(std::vector<ScanFieldSpec> fields);
-// 按布局解码恰好一条记录，不要求输入地址天然对齐。
 Result<ScanRecord> decode_scan_record(const ScanLayout &layout,
                                       const std::uint8_t *bytes, std::size_t size);
-// 将布局转换为任务证据使用的可读文本。
-// 返回布局描述，例前缀 "record_bytes=16;in_count0_sound:index=0,type=le:s32/32>>0,offset=0"；后续字段以分号追加，自动生成。
 std::string describe_scan_layout(const ScanLayout &layout);
 
-// 短读的残片保留至下一次 feed；finish 拒绝非完整记录，不跨会话复用。
+// 短读的残片保留至下一次 feed；支持定长单批上限与连续无界流两种模式。
 class ScanStreamDecoder {
 public:
-  // 每个采集会话创建一个解码器，设置允许接收的记录数量上限。
-  explicit ScanStreamDecoder(ScanLayout layout, std::size_t maximum_records);
-  // 输入任意长度的字节块，返回其中完整记录，保留末尾残片。
+  explicit ScanStreamDecoder(ScanLayout layout, std::optional<std::size_t> maximum_records = std::nullopt);
   Result<std::vector<ScanRecord>> feed(const std::uint8_t *bytes, std::size_t size);
   std::optional<Error> finish() const; // 收尾时检查失败状态或未组成完整记录的残片。
-  std::size_t decoded_record_count() const { return decoded_record_count_; } // 已成功解码的记录数。
+  std::size_t decoded_record_count() const { return decoded_record_count_; }
+  bool has_pending_fragment() const { return !pending_bytes_.empty(); }
 private:
-  ScanLayout layout_;                     // 本次会话固定使用的扫描布局。
-  std::size_t max_record_count_;          // 防止多余数据被拼入当前批次的数量上限。
-  std::size_t decoded_record_count_ = 0;  // 已返回给调用方的完整记录数量。
-  bool failed_ = false;                  // 解码失败后不再接受新数据。
-  std::vector<std::uint8_t> pending_bytes_; // 下一次输入需要继续拼接的末尾字节。
+  ScanLayout layout_;
+  std::optional<std::size_t> max_record_count_;
+  std::size_t decoded_record_count_ = 0;
+  bool failed_ = false;
+  std::vector<std::uint8_t> pending_bytes_;
 };
 
 } // namespace edgesense

@@ -14,7 +14,7 @@ struct AcquisitionState {
   bool busy = false;
   bool manual_active = false;
   bool manual_pending = false;
-  bool feature_valid = false;
+  bool feature_valid = false; //驱动特征缓存当前是否有效
   std::string idle_reason; // 驱动原因文本，例如 "interval"、"manual_queued" 或 "off"。
   std::string requested_mode; // 自动采集模式为 "feature"、"raw"、"sound"、"alternating" 或 "off"。
   std::string applied_mode; // 已生效的自动采集模式。首次应用配置前为 "none"。
@@ -28,7 +28,16 @@ struct AcquisitionSnapshot {
   std::string observed_at; // 本次状态读回的 UTC，例 "2026-11-16T03:20:10Z"；由读取函数生成，不是传感器采样时刻。
 };
 
-enum class OperationKind { observation, batch_capture };
+enum class OperationKind { observation, feature_capture, batch_capture, configuration };
+inline const char *operation_kind_name(OperationKind kind) {
+  switch (kind) {
+  case OperationKind::observation: return "observation";
+  case OperationKind::feature_capture: return "feature_capture";
+  case OperationKind::batch_capture: return "batch_capture";
+  case OperationKind::configuration: return "configuration";
+  }
+  return "observation";
+}
 enum class OperationPhase { preparing, reading, validating, cleaning_up, completed, failed };
 inline const char *operation_phase_name(OperationPhase phase) {
   switch (phase) {
@@ -105,11 +114,23 @@ void run_operation(OperationReport &report, DeviceRole route, OperationKind kind
 
 // 同一设备内，同一请求标识与参数返回同一任务。
 struct OperationRequest {
-  std::string attribute_key; // 请求填写完整属性键，例如 "feature/sensor_raw_capture"。
-  std::string requested_value; // 请求填写触发文本，振动用 "default" 或点数，声音用 "1"。
+  std::string attribute_key; // 单项请求填写完整属性键，如 "feature/sensor_raw_capture"；组合配置时为 "configuration"。
+  std::string requested_value; // 单项请求填写触发文本或配置值；组合配置时为空串。
   std::string expected_revision; // 请求复制最新遥测 revision；例 "cfg-9ab7d2"，不能自行递增；用来拒绝过期配置请求。
   std::string expected_device_generation; // 请求复制最新 deviceGeneration；例 "device-314159265-0-1"；重连后须重新取得。
   std::string client_request_id; // 调用方为一次动作生成，如 "capture-20261116-001"；1～128 字节，仅 ASCII 字母/数字及 -_.:；重试同一动作复用它。
+  std::map<std::string, std::string> settings; // 可选组合配置键值表；为空时按单键 attribute_key/requested_value 解释。
+
+  bool same_parameters(const OperationRequest &other) const {
+    const auto normalized_key = [](const OperationRequest &req) -> const std::string & {
+      static const std::string config_key = "configuration";
+      return (req.attribute_key.empty() && !req.settings.empty()) ? config_key : req.attribute_key;
+    };
+    return normalized_key(*this) == normalized_key(other) &&
+           requested_value == other.requested_value &&
+           settings == other.settings && expected_revision == other.expected_revision &&
+           expected_device_generation == other.expected_device_generation;
+  }
 };
 
 // 任务状态快照；保留请求和执行证据，样本本体放在所属路线的观察状态。

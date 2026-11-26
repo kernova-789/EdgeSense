@@ -156,6 +156,8 @@ def run_contract(binary, production_binary):
             assert "content-type" in headers.get("Access-Control-Allow-Headers", "").lower()
             assert server.request("/learning", "POST", {})[0] == 501
             assert server.request("/sensors/sensor-1/config", "PUT", {})[0] == 501
+            assert server.request("/history/status")[0] == 501
+            assert server.request("/history/events", "POST", {})[0] == 501
             xyz = server.until("/sensors/sensor-3/telemetry", lambda _, value: bool(value.get("deviceGeneration")))
             assert server.request("/sensors/sensor-3/iio/operations", "POST", sound_request(xyz, "xyz"))[0] == 409
 
@@ -287,7 +289,261 @@ def run_contract(binary, production_binary):
             assert (sounds[0].parent / "iio:device1" / "sensor_sound_capture").read_text().strip() == "never-trigger"
         finally:
             server.close()
-    print("waveform HTTP queue/idempotency, capability, generation, isolation, CORS, fake-device refusal: PASS (host only)")
+
+    run_full_capabilities_contract(binary)
+    print("waveform/feature/configuration HTTP contracts, automatic streams, manual refresh, OTA guard, fake-device refusal: PASS (host only)")
+
+
+def run_full_capabilities_contract(binary):
+    with tempfile.TemporaryDirectory(prefix="edgesense-full-driver-api-") as folder:
+        root = Path(folder)
+        config_path, sounds = create_fixture(root)
+        # 补齐驱动全部可配置属性、手动状态与批次历史节点，启用全部后端能力（OTA 保持关闭）。
+        history_text = (
+            "first_seq=1 last_seq=1\n"
+            "seq id source expected_samples published_samples sampling_rate_millihz packets "
+            "sequence_gaps crc_errors frame_errors ignored_bytes elapsed_ms error\n"
+            "1 3 1 1024 1024 1333350 16 0 0 0 0 18 0"
+        )
+        for index, model in enumerate(["xyzs", "xyzs", "xyz"]):
+            parent = root / "physical" / f"serial{index}-0"
+            feature = parent / f"iio:device{index * 10 + 1}"
+            raw = parent / f"iio:device{index * 10 + 2}"
+            for k, v in {
+                "sensor_acquisition_mode_available": "raw feature sound alternating off" if model == "xyzs" else "raw feature alternating off",
+                "sensor_alternating_feature_en": 1,
+                "sensor_feature_duration_ms": 1000,
+                "sensor_raw_duration_ms": 1000,
+                "sensor_raw_batch_samples": 1024,
+                "sensor_raw_batch_samples_available": "1024 2048 4096 8192 16384 32768" if model == "xyzs" else "1024",
+                "sensor_poll_mode": "fixed",
+                "sensor_poll_mode_available": "fixed adaptive",
+                "sensor_poll_fixed_interval_ms": 1000,
+                "sensor_poll_min_interval_ms": 500,
+                "sensor_poll_max_interval_ms": 5000,
+                "sensor_baudrate": 115200,
+                "sensor_sampling_rate_index": 0,
+                "sensor_sampling_frequency": "533.34",
+                "sensor_sampling_length_index": 0,
+                "sensor_sampling_length": 1024,
+                "sensor_feature_capture": "never-trigger",
+                "sensor_firmware_update": "never-trigger",
+                "current_timestamp_clock": "realtime",
+            }.items():
+                write(feature / k, v)
+            if model == "xyzs":
+                write(feature / "sensor_sound_duration_ms", 1000)
+                write(feature / "sensor_feature_enable", 63)
+                write(feature / "sensor_firmware_update_status", "state=idle error=0")
+                sound = parent / f"iio:device{index * 10 + 3}"
+                write(sound / "sound_manual_capture_status", (sound / "sound_capture_status").read_text().strip())
+                write(sound / "sound_capture_history", history_text.replace("1024 1024 1333350 16", "4096 4096 16000000 64"))
+            write(raw / "current_timestamp_clock", "realtime")
+            write(raw / "raw_manual_capture_status", (raw / "raw_capture_status").read_text().strip())
+            write(raw / "raw_capture_history", history_text)
+
+        cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        cfg["enableFeatureCapture"] = True
+        cfg["enableConfiguration"] = True
+        cfg["storage"] = {
+            "enabled": True,
+            "directory": str(root / "replay-history"),
+            "exportDirectory": str(root / "replay-exports"),
+            "minFreeBytes": 0,
+            "retentionSeconds": 86400,
+        }
+        write(config_path, json.dumps(cfg))
+
+        server = Server(binary, config_path)
+        try:
+            telemetry = server.until("/sensors/sensor-1/telemetry", lambda _, v:
+                                     bool(v.get("deviceGeneration")) and
+                                     v.get("configuration", {}).get("sensor", {}).get("baudrate") == 115200)
+            _, snapshot, _ = server.request("/snapshot")
+            caps = snapshot["serviceCapabilities"]
+            assert caps == {
+                "readOnly": False,
+                "featureObservation": True,
+                "featureCapture": True,
+                "rawCapture": True,
+                "soundCapture": True,
+                "configuration": True,
+                "historyStorage": True,
+                "firmwareUpdate": False,
+            }
+            cfg_meta = telemetry["configuration"]
+            assert cfg_meta["schedule"]["availableModes"] == ["raw", "feature", "sound", "alternating", "off"]
+            assert 1000000 in cfg_meta["sensor"]["availableBaudrates"]
+            assert len(cfg_meta["sensor"]["availableSamplingRates"]) == 10
+            assert len(cfg_meta["sensor"]["availableSamplingLengths"]) == 6
+            assert cfg_meta["sensor"]["featureEnable"]["supported"] is True
+            assert cfg_meta["sensor"]["featureEnable"]["mask"] == 63
+            assert len(cfg_meta["sensor"]["featureEnable"]["flags"]) == 6
+            assert telemetry["raw"]["history"]["lastSequence"] == "1"
+
+            op_path = "/sensors/sensor-1/iio/operations"
+            base_meta = {"expectedRevision": telemetry["revision"],
+                         "expectedDeviceGeneration": telemetry["deviceGeneration"]}
+
+            # OTA 固件升级接口必须明确返回 501。
+            status, ota_err, _ = server.request(op_path, "POST", {
+                **base_meta, "clientRequestId": "ota-denied",
+                "key": "feature/sensor_firmware_update", "value": "1"})
+            assert status == 501 and ota_err["code"] == "firmware_update_disabled"
+
+            # 1. 组合配置切换至 alternating（开启 raw + sound，设置窗口时长、轮询、串口参数与时钟）。
+            status, cfg_op, _ = server.request(op_path, "POST", {
+                **base_meta,
+                "clientRequestId": "cfg-alternating-full",
+                "settings": {
+                    "feature/sensor_acquisition_mode": "alternating",
+                    "feature/sensor_alternating_feature_en": "0",
+                    "feature/sensor_alternating_raw_en": "1",
+                    "feature/sensor_alternating_sound_en": "1",
+                    "feature/sensor_raw_duration_ms": "2000",
+                    "feature/sensor_sound_duration_ms": "1500",
+                    "feature/sensor_raw_batch_samples": "2048",
+                    "feature/sensor_poll_mode": "adaptive",
+                    "feature/sensor_poll_min_interval_ms": "300",
+                    "feature/sensor_poll_max_interval_ms": "6000",
+                    "feature/sensor_baudrate": "256000",
+                    "feature/sensor_sampling_rate_index": "4",
+                    "feature/sensor_sampling_length_index": "2",
+                    "feature/sensor_feature_enable": "21",
+                    "raw/current_timestamp_clock": "boottime",
+                },
+            })
+            assert status == 202
+            cfg_done = server.until(op_path + "/" + cfg_op["id"], lambda _, v: v.get("state") == "succeeded")
+            assert cfg_done["report"]["kind"] == "configuration"
+            assert cfg_done["result"]["configuration"]["sensor"]["baudrate"] == 256000
+            assert cfg_done["result"]["configuration"]["clocks"]["raw"] == "boottime"
+            assert cfg_done["result"]["configuration"]["schedule"]["mode"] == "alternating"
+            assert cfg_done["result"]["configuration"]["schedule"]["routes"]["raw"]["durationMs"] == 2000
+            assert cfg_done["result"]["configuration"]["schedule"]["routes"]["sound"]["alternatingEnabled"] is True
+            assert cfg_done["result"]["configuration"]["poll"]["mode"] == "adaptive"
+            assert cfg_done["result"]["configuration"]["sensor"]["featureEnable"]["mask"] == 21
+
+            # 等待自动 raw 与 sound 流同时消费并发布 automatic 批次。
+            streaming_tel = server.until("/sensors/sensor-1/telemetry", lambda _, v:
+                                         v["raw"]["streaming"] and v["sound"]["streaming"] and
+                                         (v["raw"]["batch"] or {}).get("source") == "automatic" and
+                                         (v["sound"]["batch"] or {}).get("source") == "automatic")
+            assert streaming_tel["deviceCapabilities"]["soundCapture"]["available"] is True
+            assert streaming_tel["deviceCapabilities"]["rawCapture"]["available"] is True
+            assert streaming_tel["deviceCapabilities"]["featureCapture"]["available"] is True
+
+            # 2. 在自动流运行期间手动触发单次声音采集与单次特征采集，刷新最新数据。
+            status, manual_snd, _ = server.request(op_path, "POST", {
+                **base_meta, "clientRequestId": "manual-snd-in-alt",
+                "key": "feature/sensor_sound_capture", "value": "1"})
+            assert status == 202
+            snd_done = server.until(op_path + "/" + manual_snd["id"], lambda _, v: v.get("state") == "succeeded")
+            assert snd_done["result"]["sound"]["batch"]["source"] == "manual"
+
+            status, manual_feat, _ = server.request(op_path, "POST", {
+                **base_meta, "clientRequestId": "manual-feat-in-alt",
+                "key": "feature/sensor_feature_capture", "value": "1"})
+            assert status == 202
+            feat_done = server.until(op_path + "/" + manual_feat["id"], lambda _, v: v.get("state") == "succeeded")
+            assert feat_done["report"]["kind"] == "feature_capture"
+            assert feat_done["result"]["feature"]["values"]["temp"]["value"] == 29.5
+
+            # 3. 逐一验证其余采集模式（raw、sound、off、feature）切换与 off 模式服务就绪。
+            for idx_mode, target_mode in enumerate(["raw", "sound", "off", "feature"]):
+                status, m_op, _ = server.request(op_path, "POST", {
+                    **base_meta, "clientRequestId": f"mode-{idx_mode}-{target_mode}",
+                    "key": "feature/sensor_acquisition_mode", "value": target_mode})
+                assert status == 202
+                server.until(op_path + "/" + m_op["id"], lambda _, v: v.get("state") == "succeeded")
+                cur = server.until("/sensors/sensor-1/telemetry", lambda _, v:
+                                   (v.get("acquisition") or {}).get("appliedMode") == target_mode)
+                if target_mode == "off":
+                    assert server.request("/health/ready")[0] == 200
+                    server.until("/sensors/sensor-1/telemetry", lambda _, v:
+                                 not v["raw"]["streaming"] and not v["sound"]["streaming"])
+
+            # 4. 验证 XYZ 型号边界：拒绝 sound 模式与高低频特征掩码。
+            xyz_tel = server.until("/sensors/sensor-3/telemetry", lambda _, v: bool(v.get("deviceGeneration")))
+            assert xyz_tel["configuration"]["sensor"]["featureEnable"]["supported"] is False
+            xyz_meta = {"expectedRevision": xyz_tel["revision"],
+                        "expectedDeviceGeneration": xyz_tel["deviceGeneration"]}
+            for bad_k, bad_v in [("feature/sensor_acquisition_mode", "sound"),
+                                 ("feature/sensor_feature_enable", "7")]:
+                st, err, _ = server.request("/sensors/sensor-3/iio/operations", "POST", {
+                    **xyz_meta, "clientRequestId": f"xyz-reject-{bad_v}", "key": bad_k, "value": bad_v})
+                assert st == 409 and err["code"] == "model_not_supported"
+
+            # 5. 验证 Replay 历史存储 HTTP 契约：入库账本、系列摘要、记录查询、三轴标定抽稀绘图、事件与切片/备份导出。
+            hist_status = server.until("/history/status", lambda s, v:
+                                       s == 200 and v["ledger"]["committedBatches"] >= 4 and v["ledger"]["queuedBatches"] == 0)
+            assert hist_status["enabled"] is True and hist_status["batchState"]["storedReceipts"] >= 4
+            _, series_doc, _ = server.request("/history/series")
+            series_types = {(item["sensorId"], item["dataType"]) for item in series_doc["items"]}
+            assert ("sensor-1", "temp") in series_types
+            assert ("sensor-1", "vibration_waveform") in series_types
+            assert ("sensor-1", "sound_waveform") in series_types
+
+            vib_entry = next(i for i in series_doc["items"]
+                             if i["sensorId"] == "sensor-1" and i["dataType"] == "vibration_waveform")
+            w_start, w_end = vib_entry["startUs"], vib_entry["endUs"] + 1000000
+            st, plot_doc, _ = server.request(
+                f"/history/plot?sensorId=sensor-1&dataType=vibration_waveform&unit=count&startUs={w_start}&endUs={w_end}&buckets=32")
+            assert st == 200 and len(plot_doc["channels"]) == 3
+            assert plot_doc["channels"][0]["unit"] == "m/s²" and plot_doc["samplesVisited"] >= 1024
+
+            st, rec_doc, _ = server.request(
+                f"/history/records?sensorId=sensor-1&startUs={w_start - 60000000}&endUs={w_end + 60000000}&limit=2&includePayload=false")
+            assert st == 200 and len(rec_doc["items"]) == 2
+            assert rec_doc["hasMore"] is True and rec_doc["nextCursor"]
+            st, rec_page2, _ = server.request(
+                f"/history/records?sensorId=sensor-1&startUs={w_start - 60000000}&endUs={w_end + 60000000}&limit=2&includePayload=false&cursor={rec_doc['nextCursor']}")
+            assert st == 200 and len(rec_page2["items"]) >= 1
+            assert rec_page2["items"][0]["id"] != rec_doc["items"][0]["id"]
+            assert server.request(
+                f"/history/records?sensorId=sensor-1&startUs={w_start - 60000000}&endUs={w_end + 60000000}&cursor=not-base64!")[0] == 400
+
+            st, ev_created, _ = server.request("/history/events", "POST", {
+                "id": "http-ev-1", "sensorId": "sensor-1", "dataType": "temp",
+                "startUs": w_start - 60000000, "endUs": w_end + 60000000,
+                "assessment": "warning", "severity": "warning",
+                "eventType": "temp.high", "description": "HTTP event test",
+                "source": "http-test", "requestId": "ev-req-1", "actor": "tester",
+                "reason": "threshold exceeded"})
+            assert st == 201 and ev_created["event"]["revision"] == 1
+            assert server.request("/history/events/http-ev-1/confirm", "POST", {
+                "expectedRevision": 1, "confirmed": "wrong-type",
+                "requestId": "ev-req-bad", "actor": "tester", "reason": "bad bool"})[0] == 400
+            st, ev_conf, _ = server.request("/history/events/http-ev-1/confirm", "POST", {
+                "expectedRevision": 1, "confirmed": True, "note": "confirmed via API",
+                "requestId": "ev-req-2", "actor": "tester", "reason": "operator review"})
+            assert st == 200 and ev_conf["event"]["confirmed"] is True
+            st, ev_rev, _ = server.request("/history/events/http-ev-1/revise", "POST", {
+                "expectedRevision": 2, "sensorId": "sensor-1", "dataType": "temp",
+                "startUs": w_start - 60000000, "endUs": w_end + 60000000,
+                "assessment": "abnormal", "severity": "critical",
+                "eventType": "temp.critical", "description": "escalated severity",
+                "source": "http-test", "requestId": "ev-req-3", "actor": "tester",
+                "reason": "re-evaluated"})
+            assert st == 200 and ev_rev["event"]["revision"] == 3 and ev_rev["event"]["confirmed"] is False
+            st, ev_list, _ = server.request(
+                f"/history/events?sensorId=sensor-1&startUs={w_start - 60000000}&endUs={w_end + 60000000}")
+            assert st == 200 and ev_list["summary"]["active"] == 1 and ev_list["summary"]["unconfirmed"] == 1
+            st, ev_evidence, _ = server.request("/history/events/http-ev-1/evidence?limit=1")
+            assert st == 200 and "nextCursor" in ev_evidence
+
+            assert server.request("/history/slices", "POST", {
+                "fileName": "../escape.db", "startUs": w_start - 60000000, "endUs": w_end + 60000000})[0] == 400
+            st, slice_doc, _ = server.request("/history/slices", "POST", {
+                "fileName": "sensor1-case.db", "sensorId": "sensor-1",
+                "startUs": w_start - 60000000, "endUs": w_end + 60000000})
+            assert st == 201 and slice_doc["recordsExported"] >= 3
+            if hist_status["backupSupported"]:
+                st, bkp_doc, _ = server.request("/history/backups", "POST", {"name": "online-bkp-1"})
+                assert st == 201 and bkp_doc["verified"] is True
+            assert server.request("/history/maintain", "POST", {})[0] == 200
+        finally:
+            server.close()
 
 
 if __name__ == "__main__":

@@ -1,6 +1,31 @@
 # 采集架构重构
 
-初稿日期为 2026-11-09。当前接口以工作区内的 mems_driver 源码为依据。
+初稿日期为 2026-11-09。当前接口以工作区内的 mems_driver 与 EdgeSense Replay 源码为依据。
+
+## 2026-11-25 传感器目录功能化分类与 EdgeSense Replay 存储层接入
+
+在不改动前端与 `EdgeSense Replay` 库源码的前提下，完成了两项架构演进：
+
+1. **`sensor/` 按职责拆分为五个功能子目录**：
+   - 顶层 `sensor/` 仅保留公共门面 `sensor.hpp` 与 `sensor.cpp`。
+   - `sensor/catalog/`：静态型号规格、属性表、特征通道定义与波形路由表（仅依赖 `common/`、`domain/`）。
+   - `sensor/iio/`：底层 sysfs/字符设备访问、协作锁、属性缓存、`IioSession` 与二进制扫描流解码。
+   - `sensor/feature/`、`sensor/waveform/`、`sensor/settings/`：分别为特征观察/手动单次刷新、单批/连续自动波形流、19 项驱动配置管理，三者平级互不引用。
+
+2. **新建独立 `storage/` 目录接入 `EdgeSense Replay`**：
+   - 依赖方向保持严格单向无环：`common` → `domain` → (`sensor` ∥ `storage`) → `collector` → `api` → `main.cpp`；`sensor/` 与 `storage/` 互不感知。
+   - `storage/mapper.{hpp,cpp}`：将已确认单位的特征测量映射为 Replay 标量记录，将三轴振动（`s16le` + `cal.{x,y,z}` 工程标定）和单声道声音（`s32le`）映射为兼容 `SignalView` 的紧凑波形块，并写入 `SignalClockInfo` 时钟溯源。
+   - `storage/ingestor.{hpp,cpp}` 与 `storage/storage.{hpp,cpp}`：遵循 Replay 读写分离规范，独立持有写入连接（`open_or_create`）、维护连接（`existing`）与只读查询连接（`read_only`）；提供有界异步队列、未变特征缓存帧去重、`append_batch` 回执对账重试、定期保留清理与预聚合刷新，并通过 `api/history_routes.{hpp,cpp}` 暴露 `/api/v1/history/*` 查询、分桶绘图、诊断事件、v3 切片导出与在线备份接口。
+
+## 2026-11-25 五种采集模式、三种单次采集与全量驱动配置
+
+基于 `mems_driver` 完整 ABI，后端在不触碰前端代码且保持单向无环分层的前提下补齐了驱动全部可配置与采集能力（OTA 固件升级按计划留白）：
+
+- **严格单向分层与平级隔离**：依赖方向固定为 `common` → `domain` → `sensor` → `collector` → `api` → `main.cpp`。`sensor/` 内部 `feature`、`settings`、`waveform` 三个业务子模块平级独立、互不引用；`collector/` 仅通过 `sensor/sensor.hpp`（Pimpl 封装 `WaveformStreamController`）与 `sensor/catalog.hpp` 访问传感器层，`api/` 仅引用 `sensor/catalog.hpp` 查询静态硬件目录。
+- **五种采集模式与连续自动波形流**：完整支持 `feature`、`raw`、`sound`（仅 XYZS）、`alternating`、`off`。特征路线采用 sysfs 缓存观察 + `sensor_feature_capture` 同步单次刷新，无需长期占用特征字符设备；当调度选中自动波形（`raw`、`sound` 或开启对应开关的 `alternating`）时，`Collector` 自动拉起 `RouteStreamSlot` 后台线程，通过 `IioSession::consume_stream` 与 `WaveformStreamBridge` 持续维持 `buffer/enable=1`（XYZS `raw` 分配 `65536` 样本深度以容纳双 `32768` 批次），按扫描记录 `batch_id` 与 `source` 实时组装发布 `automatic` 批次，同时解析 `{raw,sound}_manual_capture_status` 与 `{raw,sound}_capture_history`。
+- **三种手动单次采集随时可触发**：开放 `feature/sensor_feature_capture`、`feature/sensor_raw_capture`、`feature/sensor_sound_capture`。当同路线自动流已由本进程持有时，手动波形任务直接复用该活跃流并精确认领 `source=2` 完成批次，互不丢包且无需中断自动模式；空闲或 `off` 模式下则按单批会话独立开关 Buffer。
+- **全量 19 项驱动配置与顺序约束**：`sensor/settings.cpp` 支持单项 `(key, value)` 与原子组合 `settings` 映射，覆盖调度模式、交替三路线开关、三路线窗口时长、默认振动点数、固定/自适应轮询模式与周期、17 档串口波特率（`2400..1000000`）、10 档采样率索引（`0..9`）、6 档特征采样长度索引（`0..5`）、XYZS 高低频特征使能掩码（`0..63`）以及三端点 `current_timestamp_clock`。写入器自动先开 `"1"` 后关 `"0"` 避免触发交替末路线保护、动态调整自适应 `min`/`max` 写入先后顺序、在修改 `raw`/`sound` 时钟前后自动暂停与恢复连续收流，并在修改波特率后等待驱动重启重连（`sensor_online=1`）再下发后续串口寄存器且立即回读控制属性。
+- **OTA 留白守卫**：`feature/sensor_firmware_update` 在实机验证前显式归类为 `501 firmware_update_disabled`，`serviceCapabilities.firmwareUpdate` 固定为 `false`，架构测试禁止任何代码向 `sensor_firmware_update` 写入。
 
 ## 2026-11-24 振动与声音单批
 

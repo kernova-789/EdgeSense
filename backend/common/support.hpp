@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -85,5 +86,25 @@ std::string format_utc_time(std::chrono::system_clock::time_point time);
 // 取得当前系统时间并格式化为 UTC 字符串。
 // 返回当前 UTC 文本，例 "2026-11-16T03:20:10Z"；无需调用方填写，也不用于计算超时。
 std::string utc_now();
+// 将系统时钟时间点转换为 Unix UTC 微秒。
+std::int64_t to_utc_microseconds(std::chrono::system_clock::time_point time);
+// 取得当前系统时钟对应的 Unix UTC 微秒。
+std::int64_t utc_now_us();
+// 解析形如 "YYYY-MM-DDTHH:MM:SSZ" 的秒级 UTC 字符串为 Unix UTC 微秒。
+std::optional<std::int64_t> parse_utc_microseconds(const std::string &iso_utc);
+// 生成进程运行期 64 位十六进制随机标识，避免跨重启批次/任务键碰撞。
+std::string generate_run_id();
+
+enum class LogLevel { info = 0, warn = 1, error = 2, off = 3 };
+void log_event(LogLevel level, std::string_view component, std::string_view message) noexcept;
+inline void log_info(std::string_view component, std::string_view message) noexcept {
+  log_event(LogLevel::info, component, message);
+}
+inline void log_warn(std::string_view component, std::string_view message) noexcept {
+  log_event(LogLevel::warn, component, message);
+}
+inline void log_error(std::string_view component, std::string_view message) noexcept {
+  log_event(LogLevel::error, component, message);
+}
 
 } // namespace edgesense

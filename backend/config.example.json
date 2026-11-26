@@ -5,8 +5,16 @@
   "port": 8080,
   "pollIntervalMs": 1000,
   "staleAfterMs": 15000,
+  "enableFeatureCapture": false,
   "enableRawCapture": false,
   "enableSoundCapture": false,
+  "enableConfiguration": false,
+  "storage": {
+    "enabled": false,
+    "directory": "/var/lib/edgesense/history",
+    "exportDirectory": "/var/lib/edgesense/exports",
+    "retentionSeconds": 604800
+  },
   "corsOrigins": ["http://localhost:5173"],
   "sensors": [
     {

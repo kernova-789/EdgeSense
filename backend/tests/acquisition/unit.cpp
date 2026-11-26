@@ -1,8 +1,8 @@
 #include "sensor/sensor.hpp"
-#include "sensor/detail.hpp"
-#include "sensor/waveform.hpp"
-#include "sensor/iio.hpp"
-#include "sensor/iio_session.hpp"
+#include "sensor/feature/feature.hpp"
+#include "sensor/waveform/waveform.hpp"
+#include "sensor/iio/iio.hpp"
+#include "sensor/iio/iio_session.hpp"
 #include <fstream>
 #include <iostream>
 #include <stdexcept>

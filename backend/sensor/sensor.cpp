@@ -1,11 +1,15 @@
 #include "common/support.hpp"
 #include "sensor/sensor.hpp"
-#include "sensor/detail.hpp"
-#include "sensor/iio.hpp"
-#include "sensor/waveform.hpp"
-#include "sensor/catalog.hpp"
+#include "sensor/catalog/catalog.hpp"
+#include "sensor/iio/device_io.hpp"
+#include "sensor/iio/iio.hpp"
+#include "sensor/feature/feature.hpp"
+#include "sensor/settings/settings.hpp"
+#include "sensor/waveform/waveform.hpp"
 #include <algorithm>
+
 namespace edgesense {
+
 // 扫描支持的 IIO 实例，解析符号链接后按实际父路径配对各角色。
 Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path &iio_root) {
   std::error_code filesystem_error;
@@ -13,7 +17,7 @@ Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path 
   if (filesystem_error)
     return failure<std::vector<DeviceMapping>>(
         "discovery_failed", filesystem_error.message(), filesystem_error.value());
-  std::map<std::string, DeviceMapping> devices_by_parent; // 键为 canonical 物理父路径，示意 "/sys/devices/platform/serial0/serial0-0"；同父设备的各 IIO 角色放入同一映射。
+  std::map<std::string, DeviceMapping> devices_by_parent;
   std::size_t entry_count = 0;
   for (auto entry_iterator = directory_entries;
        entry_iterator != std::filesystem::directory_iterator{};
@@ -22,7 +26,6 @@ Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path 
     if (++entry_count > 1024) return failure<std::vector<DeviceMapping>>("too_many_devices", "IIO 目录项超过上限");
     const auto device_link = entry_iterator->path();
     const auto entry_name = device_link.filename().string();
-    // 只处理 iio:device 后紧跟数字的目录项，避免误认其他文件。
     if (entry_name.rfind("iio:device", 0) != 0) continue;
     const auto device_number = entry_name.substr(10);
     if (device_number.empty() || device_number.find_first_not_of("0123456789") != std::string::npos) continue;
@@ -35,13 +38,13 @@ Result<std::vector<DeviceMapping>> discover_devices(const std::filesystem::path 
     if (filesystem_error == std::errc::no_such_file_or_directory ||
         filesystem_error == std::errc::not_a_directory) {
       filesystem_error.clear();
-      continue; // 端点可能在枚举过程中注销，继续观察其他传感器。
+      continue;
     }
     if (filesystem_error)
       return failure<std::vector<DeviceMapping>>(
           "discovery_failed", filesystem_error.message(), filesystem_error.value());
     const auto parent_path = actual_device_path.parent_path().string();
-    auto &device_mapping = devices_by_parent[parent_path]; // 键不存在时创建；引用直接修改 map 中的对象。
+    auto &device_mapping = devices_by_parent[parent_path];
     if (!device_mapping.model.empty() && device_mapping.model != model_name)
       device_mapping.error = Error{"ambiguous_device", "同一父设备出现不同型号"};
     device_mapping.parent = parent_path;
@@ -65,7 +68,6 @@ Result<DeviceMapping> select_device(const std::vector<DeviceMapping> &discovered
   const std::filesystem::path configured_parent(sensor_config.parent);
   for (const auto &device_mapping : discovered_devices) {
     const std::filesystem::path actual_parent(device_mapping.parent);
-    // 绝对路径比较完整父路径；简称比较末级名称。lexically_normal 不解析链接。
     const bool parent_matches = configured_parent.is_absolute()
         ? actual_parent.lexically_normal() == configured_parent.lexically_normal()
         : actual_parent.filename() == configured_parent;
@@ -84,6 +86,9 @@ Result<DeviceMapping> select_device(const std::vector<DeviceMapping> &discovered
 DeviceObservation observe_sensor(const std::filesystem::path &iio_root,
     const SensorConfig &config, int stale_after_ms, AttributeCache *cache) {
   DeviceObservation result;
+  result.firmware_update.supported = model_supports_ota(config.model);
+  if (!result.firmware_update.supported)
+    result.firmware_update.unavailable = Error{"model_not_supported", "当前型号不支持 OTA 固件升级"};
   const auto &specs = attributes_for_model(config.model);
   result.received_at = utc_now();
   const auto discovered = discover_devices(iio_root);
@@ -104,15 +109,17 @@ DeviceObservation observe_sensor(const std::filesystem::path &iio_root,
   result.feature = observe_features(reader, feature_channels_for_model(config.model), result.online, stale_after_ms, state);
   if (result.feature.report.after_state) result.acquisition = result.feature.report.after_state;
   for (const auto role : waveform_roles)
-    if (model_supports_role(config.model, role)) result.waveform(role).status = observe_waveform_status(reader, role);
+    if (model_supports_role(config.model, role)) observe_waveform_telemetry(reader, role, result.waveform(role));
   reader.read_remaining(AttributeScope::telemetry);
   const auto identity = reader.verified_device_identity();
   if (identity) {
     result.verified_device_identity = *identity.data;
   } else {
     if (cache) *cache = {};
-    // 端点在观察中改变时，整轮读回都无法归属到同一实例。
     result = {};
+    result.firmware_update.supported = model_supports_ota(config.model);
+    if (!result.firmware_update.supported)
+      result.firmware_update.unavailable = Error{"model_not_supported", "当前型号不支持 OTA 固件升级"};
     result.error = identity.error;
     result.feature.report.error = identity.error;
     result.feature.report.phase = OperationPhase::failed;
@@ -120,6 +127,7 @@ DeviceObservation observe_sensor(const std::filesystem::path &iio_root,
   result.received_at = utc_now();
   return result;
 }
+
 Result<AttributeObservations> read_control_attributes(const DeviceMapping &mapping,
                                                       const std::string &expected_identity) {
   AttributeObservations attributes;
@@ -172,8 +180,97 @@ Result<DeviceRole> validate_waveform_request(const OperationRequest &request) {
   return failure<DeviceRole>("operation_not_implemented", "当前开放振动和声音单批采集");
 }
 
+OperationTargetKind classify_operation_target(const OperationRequest &request) {
+  if (!request.settings.empty()) {
+    for (const auto &[key, _] : request.settings) {
+      const auto kind = classify_setting_key(key);
+      if (kind == SettingKeyClassification::firmware_update) return OperationTargetKind::firmware_update;
+      if (kind != SettingKeyClassification::configurable) return OperationTargetKind::unsupported;
+    }
+    return OperationTargetKind::configuration;
+  }
+  if (request.attribute_key == "feature/sensor_feature_capture") return OperationTargetKind::feature_capture;
+  if (request.attribute_key == "feature/sensor_raw_capture") return OperationTargetKind::raw_capture;
+  if (request.attribute_key == "feature/sensor_sound_capture") return OperationTargetKind::sound_capture;
+  const auto setting_kind = classify_setting_key(request.attribute_key);
+  if (setting_kind == SettingKeyClassification::firmware_update) return OperationTargetKind::firmware_update;
+  if (setting_kind == SettingKeyClassification::configurable) return OperationTargetKind::configuration;
+  return OperationTargetKind::unsupported;
+}
+
+Result<ValidatedOperation> validate_operation_request(const OperationRequest &request) {
+  if (!request.settings.empty()) {
+    if ((!request.attribute_key.empty() && request.attribute_key != "configuration") ||
+        !request.requested_value.empty())
+      return failure<ValidatedOperation>("invalid_request", "组合配置请求不能同时混用单项 key/value");
+    auto plan = validate_configuration_settings(request.settings);
+    if (!plan) return failure<ValidatedOperation>(*plan.error);
+    return {ValidatedOperation{OperationKind::configuration, plan.data->primary_role,
+                               std::move(plan.data->settings), plan.data->uses_serial,
+                               plan.data->pauses_waveform_stream, plan.data->touched_roles},
+            std::nullopt};
+  }
+
+  if (request.attribute_key == "feature/sensor_feature_capture") {
+    if (request.requested_value != "1")
+      return failure<ValidatedOperation>("invalid_request", "特征单次采集触发值必须为 1");
+    return {ValidatedOperation{OperationKind::feature_capture, DeviceRole::feature, {}, false, {}, {true, false, false}}, std::nullopt};
+  }
+
+  if (request.attribute_key == "feature/sensor_raw_capture" ||
+      request.attribute_key == "feature/sensor_sound_capture") {
+    const auto route = validate_waveform_request(request);
+    if (!route) return failure<ValidatedOperation>(*route.error);
+    return {ValidatedOperation{OperationKind::batch_capture, *route.data, {}, false, {},
+                               {true, *route.data == DeviceRole::raw, *route.data == DeviceRole::sound}}, std::nullopt};
+  }
+
+  if (request.attribute_key == "feature/sensor_firmware_update")
+    return failure<ValidatedOperation>("firmware_update_disabled", "OTA 固件升级尚未开放");
+
+  if (classify_setting_key(request.attribute_key) == SettingKeyClassification::configurable) {
+    auto plan = validate_configuration_settings({{request.attribute_key, request.requested_value}});
+    if (!plan) return failure<ValidatedOperation>(*plan.error);
+    return {ValidatedOperation{OperationKind::configuration, plan.data->primary_role,
+                               std::move(plan.data->settings), plan.data->uses_serial,
+                               plan.data->pauses_waveform_stream, plan.data->touched_roles},
+            std::nullopt};
+  }
+
+  return failure<ValidatedOperation>("operation_not_implemented", "不支持所请求的设备操作");
+}
+
+bool device_selects_automatic_waveform(const DeviceObservation &device, DeviceRole role) {
+  if (role == DeviceRole::feature || !device.mapping || !device.online || !device.acquisition) return false;
+  if (device.waveform(role).cleanup_required || role_path(*device.mapping, role).empty()) return false;
+  const auto &state = device.acquisition->state;
+  if (state.connection != "ready" || state.idle_reason == "firmware_blocked") return false;
+  std::optional<std::string> alternating;
+  const auto key = attribute_key(DeviceRole::feature, waveform_route(role).alternating_enable);
+  const auto found = device.properties.find(key);
+  if (found != device.properties.end() && !found->second.error) alternating = found->second.text;
+  return schedule_selects_waveform_automatic(state, role, alternating);
+}
+
+bool device_retaining_waveform_stream(const DeviceObservation &device, DeviceRole role) {
+  if (device_selects_automatic_waveform(device, role)) return true;
+  if (role == DeviceRole::feature || !device.online || !device.acquisition) return false;
+  const auto &state = device.acquisition->state;
+  if (state.route == device_role_name(role) && state.busy) return true;
+  const auto &status = device.waveform(role).status;
+  return status && status->active_id != 0;
+}
+
+std::optional<Error> feature_readiness_error(const DeviceObservation &device, const CollectionConfig &config) {
+  if (!config.enable_feature_capture)
+    return Error{"feature_capture_disabled", "配置尚未启用特征单次采集"};
+  if (!device.mapping || device.mapping->feature_path.empty())
+    return Error{"device_missing", "尚未发现特征 IIO 设备"};
+  return feature_capture_precondition(device);
+}
+
 std::optional<Error> waveform_readiness_error(const DeviceObservation &device, DeviceRole role,
-    const SensorConfig &sensor, const CollectionConfig &config, bool in_progress) {
+    const SensorConfig &sensor, const CollectionConfig &config, bool in_progress, bool stream_owned) {
   if (!model_supports_role(sensor.model, role))
     return Error{"model_not_supported", "当前型号不支持该波形采集"};
   if (!config.capture_enabled(role))
@@ -181,7 +278,38 @@ std::optional<Error> waveform_readiness_error(const DeviceObservation &device, D
   if (device.waveform(role).cleanup_required) return Error{"cleanup_required", "该路线 Buffer 清理未确认"};
   if (!device.mapping || role_path(*device.mapping, role).empty())
     return Error{"device_missing", "尚未发现该路线 IIO 设备"};
-  return waveform_capture_precondition(device, role, in_progress);
+  return waveform_capture_precondition(device, role, in_progress, stream_owned);
+}
+
+std::optional<Error> configuration_readiness_error(const DeviceObservation &device,
+    const SensorConfig &sensor, const CollectionConfig &config,
+    const std::optional<ValidatedOperation> &plan, std::array<bool, 2> stream_owned) {
+  if (!config.enable_configuration)
+    return Error{"configuration_disabled", "配置尚未启用驱动参数修改"};
+  if (!plan) {
+    if (!device.mapping || device.mapping->feature_path.empty())
+      return Error{"device_missing", "尚未发现特征控制设备"};
+    if (!device.acquisition) {
+      const auto status = device.properties.find("feature/sensor_acquisition_status");
+      if (status != device.properties.end() && status->second.error &&
+          status->second.error->code == "invalid_acquisition_status")
+        return status->second.error;
+      return Error{"acquisition_status_unavailable", "驱动调度状态不可用"};
+    }
+    if (device.acquisition->state.idle_reason == "firmware_blocked")
+      return Error{"device_busy", "驱动处于固件升级阻塞状态"};
+    return std::nullopt;
+  }
+  ConfigurationPlan cfg_plan{plan->route, plan->settings, plan->uses_serial,
+                             plan->pauses_waveform_stream, plan->touched_roles};
+  return configuration_precondition(device, sensor, cfg_plan, stream_owned);
+}
+
+FeatureCaptureOutcome capture_feature(const DeviceMapping &mapping, const SensorConfig &sensor,
+    int stale_after_ms, const DeviceOperation &task, const std::atomic<bool> &stopping,
+    const std::string &expected_identity, const CaptureDeadlineObserver &on_deadline) {
+  auto io = make_native_iio_io(DeviceRole::feature);
+  return capture_feature(*io, mapping, sensor, stale_after_ms, task, stopping, expected_identity, on_deadline);
 }
 
 WaveformCaptureOutcome capture_waveform(const DeviceMapping &mapping, const DeviceOperation &task,
@@ -189,6 +317,50 @@ WaveformCaptureOutcome capture_waveform(const DeviceMapping &mapping, const Devi
     const CaptureDeadlineObserver &on_deadline) {
   auto io = make_native_iio_io(task.report.route);
   return capture_waveform(*io, mapping, task, stopping, expected_identity, on_deadline);
+}
+
+ConfigurationResult execute_configuration(const DeviceMapping &mapping, const SensorConfig &sensor,
+    const ValidatedOperation &plan, const std::atomic<bool> &stopping,
+    const std::string &expected_identity, const CaptureDeadlineObserver &on_deadline) {
+  auto io = make_native_iio_io(plan.route, plan.touched_roles);
+  ConfigurationPlan cfg_plan{plan.route, plan.settings, plan.uses_serial,
+                             plan.pauses_waveform_stream, plan.touched_roles};
+  const auto outcome = apply_configuration(*io, mapping, sensor, cfg_plan, stopping, expected_identity, on_deadline);
+  return {outcome.report, outcome.modified_serial_settings};
+}
+
+struct WaveformStreamController::Impl {
+  WaveformStreamBridge bridge;
+};
+
+WaveformStreamController::WaveformStreamController() : impl_(std::make_unique<Impl>()) {}
+WaveformStreamController::~WaveformStreamController() = default;
+
+OperationReport WaveformStreamController::run(const DeviceMapping &mapping, DeviceRole role,
+    const std::string &revision, const std::string &device_generation, const std::string &batch_prefix,
+    const std::string &expected_identity, const std::atomic<bool> &stopping,
+    const std::function<bool()> &keep_running,
+    const std::function<void(std::shared_ptr<const WaveformBatch>)> &on_automatic_batch,
+    const std::function<void(bool, const std::optional<Error> &)> &on_state_change) {
+  auto io = make_native_iio_io(role);
+  return impl_->bridge.run(*io, mapping, role, revision, device_generation, batch_prefix,
+                           expected_identity, stopping, keep_running, on_automatic_batch, on_state_change);
+}
+
+bool WaveformStreamController::is_streaming() const {
+  return impl_->bridge.is_streaming();
+}
+
+std::optional<Error> WaveformStreamController::wait_until_streaming(
+    std::chrono::steady_clock::time_point deadline, const std::atomic<bool> &stopping) {
+  return impl_->bridge.wait_until_streaming(deadline, stopping);
+}
+
+WaveformCaptureOutcome WaveformStreamController::capture_manual(const DeviceOperation &task,
+    const std::atomic<bool> &stopping, const CaptureDeadlineObserver &on_deadline) {
+  ManualWaveformTicket ticket{task.id, task.request.requested_value, task.request.expected_revision,
+                              task.request.expected_device_generation, on_deadline, std::nullopt};
+  return impl_->bridge.capture_manual(ticket, stopping);
 }
 
 } // namespace edgesense

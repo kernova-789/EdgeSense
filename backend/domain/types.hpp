@@ -31,13 +31,35 @@ struct CollectionConfig {
   std::filesystem::path iio_root = "/sys/bus/iio/devices"; // IIO 属性根目录。
   int poll_interval_ms = 1000;            // 每轮读取后的等待时间，不是采样率。
   int stale_after_ms = 15000;             // 输入过期门限，ms。
+  bool enable_feature_capture = false;
   bool enable_raw_capture = false;
   bool enable_sound_capture = false;
+  bool enable_configuration = false;
   bool capture_enabled(DeviceRole role) const {
+    if (role == DeviceRole::feature) return enable_feature_capture;
     return (role == DeviceRole::raw && enable_raw_capture) || (role == DeviceRole::sound && enable_sound_capture);
   }
   bool waveform_capture_enabled() const { return enable_raw_capture || enable_sound_capture; }
+  bool writable() const {
+    return enable_feature_capture || enable_raw_capture || enable_sound_capture || enable_configuration;
+  }
   std::vector<SensorConfig> sensors;      // 需要管理的传感器配置列表。
+};
+
+// 历史存储（EdgeSense Replay）运行配置；默认关闭以保持纯实时内存模式。
+struct StorageConfig {
+  bool enabled = false;
+  std::filesystem::path directory;        // Replay 工作库目录（内含 replay.db）。
+  std::filesystem::path export_directory; // 可选切片与在线备份输出根目录（限定 HTTP 导出边界）。
+  std::uint64_t max_database_bytes = 1024ULL * 1024 * 1024;
+  std::uint64_t min_free_bytes = 16ULL * 1024 * 1024;
+  std::size_t max_block_bytes = 4u * 1024u * 1024u;
+  std::size_t max_batch_bytes = 32u * 1024u * 1024u;
+  std::optional<std::int64_t> retention_seconds;
+  std::optional<std::int64_t> receipt_retention_seconds;
+  int maintenance_interval_seconds = 300;
+  std::size_t max_queue_batches = 256;
+  std::size_t max_queue_bytes = 64u * 1024u * 1024u;
 };
 
 
@@ -89,7 +111,7 @@ decltype(auto) role_path(Mapping &mapping, DeviceRole role) {
   return (mapping.feature_path);
 }
 
-// 单位标识；实际换算由 units.cpp 完成。
+// 单位标识；实际物理量换算由 sensor/feature 模块完成。
 enum class Unit {
   milli_celsius,          // 毫摄氏度。
   celsius,                // 摄氏度。

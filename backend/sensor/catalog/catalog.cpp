@@ -1,11 +1,13 @@
-#include "sensor/catalog.hpp"
-#include "sensor/detail.hpp"
-#include "sensor/device_io.hpp"
+#include "sensor/catalog/catalog.hpp"
 
 #include <algorithm>
 #include <stdexcept>
 
 namespace edgesense {
+
+std::string iio_device_name(const std::string &model, DeviceRole role) {
+  return "ssf_mems_" + model + (role == DeviceRole::feature ? "" : "_" + std::string(device_role_name(role)));
+}
 
 const WaveformRoute &waveform_route(DeviceRole role) {
   static const WaveformRoute raw{DeviceRole::raw, "sensor_raw_capture", "sensor_alternating_raw_en",
@@ -248,6 +250,71 @@ bool model_supports_role(const std::string &model, DeviceRole role) {
   return std::any_of(profile.begin(), profile.end(), [role](const auto &entry) {
     return entry.second.device_role == role;
   });
+}
+
+bool model_supports_mode(const std::string &model, const std::string &mode) {
+  if (!model_supports_role(model, DeviceRole::feature)) return false;
+  if (mode == "sound") return model_supports_role(model, DeviceRole::sound);
+  const auto &modes = acquisition_modes();
+  return std::find(modes.begin(), modes.end(), mode) != modes.end();
+}
+
+bool model_supports_feature_enable(const std::string &model) { return model == "xyzs"; }
+
+bool model_supports_ota(const std::string &model) { return model == "xyzs"; }
+
+std::size_t model_max_raw_samples(const std::string &model) {
+  return model == "xyzs" ? 32768u : (model == "xyz" ? 1024u : 0u);
+}
+
+bool raw_sample_count_valid(std::int64_t count) {
+  return count >= 1024 && count <= 32768 && (count & (count - 1)) == 0;
+}
+
+const std::array<const char *, 5> &acquisition_modes() {
+  static constexpr std::array<const char *, 5> modes{"feature", "raw", "sound", "alternating", "off"};
+  return modes;
+}
+
+const std::array<const char *, 2> &poll_modes() {
+  static constexpr std::array<const char *, 2> modes{"fixed", "adaptive"};
+  return modes;
+}
+
+const std::array<double, 10> &sampling_frequencies_hz() {
+  static constexpr std::array<double, 10> frequencies{
+      533.34, 888.9, 1066.68, 1333.35, 2666.7, 2963.0, 5333.4, 8889.0, 13333.5, 26667.0};
+  return frequencies;
+}
+
+const std::array<std::uint32_t, 6> &sampling_lengths_samples() {
+  static constexpr std::array<std::uint32_t, 6> lengths{1024, 2048, 4096, 8192, 16384, 32768};
+  return lengths;
+}
+
+const std::array<std::uint32_t, 17> &supported_baudrates() {
+  static constexpr std::array<std::uint32_t, 17> baudrates{
+      2400, 4800, 9600, 19200, 38400, 57600, 115200, 128000,
+      230400, 256000, 460800, 500000, 512000, 600000, 750000, 921600, 1000000};
+  return baudrates;
+}
+
+const std::array<const char *, 5> &supported_timestamp_clocks() {
+  static constexpr std::array<const char *, 5> clocks{
+      "realtime", "monotonic", "monotonic_raw", "boottime", "tai"};
+  return clocks;
+}
+
+const std::array<FeatureEnableBitSpec, 6> &feature_enable_bits() {
+  static constexpr std::array<FeatureEnableBitSpec, 6> bits{{
+      {"accelXHighFreqRms", 32},
+      {"accelYHighFreqRms", 16},
+      {"accelZHighFreqRms", 8},
+      {"velocityXLowFreqRms", 4},
+      {"velocityYLowFreqRms", 2},
+      {"velocityZLowFreqRms", 1},
+  }};
+  return bits;
 }
 
 std::optional<std::pair<std::string, DeviceRole>> match_iio_device(const std::string &name) {

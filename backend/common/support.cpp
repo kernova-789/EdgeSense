@@ -4,9 +4,13 @@
 #include <cerrno>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <ctime>
 #include <fcntl.h>
 #include <iomanip>
+#include <iostream>
+#include <mutex>
+#include <random>
 #include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -121,5 +125,90 @@ std::string format_utc_time(std::chrono::system_clock::time_point system_time) {
 // 取得当前系统时间，仅用于可读 UTC 标记，不用于计算超时。
 // 返回本机当前系统时钟的 UTC 文本，例如 "2026-11-16T03:20:10Z"，不是超时计时值。
 std::string utc_now() { return format_utc_time(std::chrono::system_clock::now()); }
+
+std::int64_t to_utc_microseconds(std::chrono::system_clock::time_point time) {
+  return std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count();
+}
+
+std::int64_t utc_now_us() {
+  return to_utc_microseconds(std::chrono::system_clock::now());
+}
+
+std::optional<std::int64_t> parse_utc_microseconds(const std::string &iso_utc) {
+  if (iso_utc.size() != 20 || iso_utc[4] != '-' || iso_utc[7] != '-' ||
+      iso_utc[10] != 'T' || iso_utc[13] != ':' || iso_utc[16] != ':' || iso_utc[19] != 'Z')
+    return std::nullopt;
+  const auto part = [&](std::size_t pos, std::size_t len, int &out) {
+    const auto res = std::from_chars(iso_utc.data() + pos, iso_utc.data() + pos + len, out);
+    return res.ec == std::errc{} && res.ptr == iso_utc.data() + pos + len;
+  };
+  int year = 0, month = 0, mday = 0, hour = 0, minute = 0, sec = 0;
+  if (!part(0, 4, year) || !part(5, 2, month) || !part(8, 2, mday) ||
+      !part(11, 2, hour) || !part(14, 2, minute) || !part(17, 2, sec))
+    return std::nullopt;
+  if (year < 1970 || year > 9999 || month < 1 || month > 12 || mday < 1 || mday > 31 ||
+      hour < 0 || hour > 23 || minute < 0 || minute > 59 || sec < 0 || sec > 60)
+    return std::nullopt;
+  std::tm utc_tm{};
+  utc_tm.tm_year = year - 1900;
+  utc_tm.tm_mon = month - 1;
+  utc_tm.tm_mday = mday;
+  utc_tm.tm_hour = hour;
+  utc_tm.tm_min = minute;
+  utc_tm.tm_sec = sec;
+  const time_t epoch_sec = ::timegm(&utc_tm);
+  if (epoch_sec < 0 || utc_tm.tm_year != year - 1900 ||
+      utc_tm.tm_mon != month - 1 || utc_tm.tm_mday != mday)
+    return std::nullopt;
+  return static_cast<std::int64_t>(epoch_sec) * 1000000LL;
+}
+
+std::string generate_run_id() {
+  std::random_device rd;
+  const std::uint64_t high = static_cast<std::uint64_t>(rd());
+  const std::uint64_t low = static_cast<std::uint64_t>(rd());
+  const std::uint64_t combined = (high << 32) ^ low ^ static_cast<std::uint64_t>(utc_now_us());
+  std::ostringstream out;
+  out << std::hex << std::setw(16) << std::setfill('0') << combined;
+  return out.str();
+}
+
+namespace {
+LogLevel configured_log_level() noexcept {
+  static const LogLevel min_level = []() noexcept {
+    const char *env = std::getenv("EDGESENSE_LOG_LEVEL");
+    if (!env) return LogLevel::warn;
+    const std::string_view val(env);
+    if (val == "info" || val == "INFO" || val == "debug" || val == "DEBUG") return LogLevel::info;
+    if (val == "error" || val == "ERROR") return LogLevel::error;
+    if (val == "off" || val == "OFF" || val == "none" || val == "NONE") return LogLevel::off;
+    return LogLevel::warn;
+  }();
+  return min_level;
+}
+
+const char *log_level_tag(LogLevel level) noexcept {
+  switch (level) {
+  case LogLevel::info: return "INFO";
+  case LogLevel::warn: return "WARN";
+  case LogLevel::error: return "ERROR";
+  case LogLevel::off: break;
+  }
+  return "WARN";
+}
+} // namespace
+
+void log_event(LogLevel level, std::string_view component, std::string_view message) noexcept {
+  if (level == LogLevel::off || static_cast<int>(level) < static_cast<int>(configured_log_level()))
+    return;
+  try {
+    static std::mutex log_mutex;
+    const auto ts = utc_now();
+    std::lock_guard<std::mutex> lock(log_mutex);
+    std::cerr << '[' << ts << "] [" << log_level_tag(level) << "] [" << component << "] "
+              << message << '\n';
+  } catch (...) {
+  }
+}
 
 } // namespace edgesense

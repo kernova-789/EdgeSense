@@ -2,6 +2,7 @@
 #include "api/server.hpp"
 #include "collector/collector.hpp"
 #include "sensor/sensor.hpp"
+#include "storage/storage.hpp"
 
 #include <csignal>
 #include <iostream>
@@ -22,7 +23,8 @@ void usage() {
                "  edgesense_server --config FILE\n"
                "  --discover: list canonical parent/feature/raw/sound mappings\n"
                "  --once: read once, print snapshot and telemetry, then exit\n"
-               "  --config: run cached HTTP service; waveform writes require enableRawCapture or enableSoundCapture\n"
+               "  --config: run cached HTTP service; device writes require enableFeatureCapture, enableRawCapture, enableSoundCapture or enableConfiguration\n"
+               "            optional storage section enables EdgeSense Replay persistence and /api/v1/history/* endpoints\n"
                "            SIGINT/SIGTERM waits for in-flight trigger, drain and restore\n";
 }
 } // namespace
@@ -61,17 +63,30 @@ int main(int argc, char **argv) {
     // 服务模式的 IIO 路径统一从配置读取，避免两个配置来源相互覆盖。
     if (config_path.empty() || custom_root) throw std::runtime_error("需要 --config FILE；--iio-root 仅用于 --discover");
     auto config = edgesense::load_config(config_path);
+    std::unique_ptr<edgesense::StorageService> storage;
+    if (config.storage.enabled) {
+      storage = std::make_unique<edgesense::StorageService>(config.storage);
+    }
     edgesense::Collector collector(std::move(config.collection)); // 交给采集器持有；构造时尚未启动线程。
+    if (storage) collector.attach_storage(storage.get());
     if (once) {
-      // 同步读一轮，不启动后台线程或 HTTP；仍输出每只设备的局部错误。
+      // 同步读一轮，不启动后台采集线程或 HTTP；启用存储时排空本轮入库后退出。
+      if (storage) storage->start();
       collector.collect_once();
+      if (storage) {
+        storage->flush(std::chrono::seconds{5});
+        storage->stop();
+      }
       const auto observations = collector.observations();
-      nlohmann::json once_document{{"snapshot", edgesense::snapshot_json(collector.config(), observations)},
-                             {"telemetry", nlohmann::json::array()}};
+      const bool has_storage = storage != nullptr;
+      nlohmann::json once_document{
+          {"snapshot", edgesense::snapshot_json(collector.config(), observations, has_storage)},
+          {"telemetry", nlohmann::json::array()}};
       bool all_devices_observed = true;
       for (std::size_t sensor_index = 0; sensor_index < observations.size(); ++sensor_index) {
         const auto &observation = observations[sensor_index];
-        once_document["telemetry"].push_back(edgesense::telemetry_json(collector.config(), sensor_index, observation));
+        once_document["telemetry"].push_back(
+            edgesense::telemetry_json(collector.config(), sensor_index, observation, has_storage));
         all_devices_observed = all_devices_observed && observation.mapping && observation.online &&
             !observation.verified_device_identity.empty() && !observation.error;
       }
@@ -85,12 +100,17 @@ int main(int argc, char **argv) {
     // sigaction 成功返回 0；|| 任一注册失败就退出启动流程。
     if (sigaction(SIGINT, &action, nullptr) || sigaction(SIGTERM, &action, nullptr))
       throw std::runtime_error("无法安装停止信号处理");
+    if (storage) storage->start();
     collector.start(); // 启动后采集在后台进行。
-    const bool success = edgesense::serve_http(collector, config.http, stopped); // 阻塞至 HTTP 结束。
+    const bool success = edgesense::serve_http(collector, config.http, stopped, storage.get()); // 阻塞至 HTTP 结束。
     collector.stop(); // HTTP 返回后唤醒并回收采集线程。
+    if (storage) {
+      storage->flush(std::chrono::seconds{5});
+      storage->stop();
+    }
     return success ? 0 : 1;
   } catch (const std::exception &error) {
-    // 局部 Collector 在异常展开时也会析构；错误走 stderr，退出状态为 1。
+    // 局部 Collector 与 StorageService 在异常展开时也会析构；错误走 stderr，退出状态为 1。
     std::cerr << "EdgeSense: " << error.what() << '\n';
     return 1;
   }

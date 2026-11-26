@@ -1,4 +1,4 @@
-#include "sensor/iio_session.hpp"
+#include "sensor/iio/iio_session.hpp"
 
 #include <algorithm>
 #include <thread>
@@ -155,29 +155,6 @@ std::optional<Error> IioSession::verify_stream_layout() {
   return std::nullopt;
 }
 
-namespace {
-class PendingTrigger {
-public:
-  explicit PendingTrigger(std::function<std::optional<Error>()> trigger)
-      : worker_([this, trigger = std::move(trigger)] {
-          try { error_ = trigger(); }
-          catch (const std::exception &error) { error_ = Error{"trigger_failed", error.what()}; }
-          catch (...) { error_ = Error{"trigger_failed", "IIO 触发出现未知异常"}; }
-          done_.store(true, std::memory_order_release);
-        }) {}
-  ~PendingTrigger() { if (worker_.joinable()) worker_.join(); }
-  PendingTrigger(const PendingTrigger &) = delete;
-  PendingTrigger &operator=(const PendingTrigger &) = delete;
-  bool done() const { return done_.load(std::memory_order_acquire); }
-  const std::optional<Error> &error() const { return error_; } // 只在 done 后访问。
-private:
-  std::optional<Error> error_;
-  std::atomic<bool> done_{false};
-  std::thread worker_;
-};
-} // namespace
-
-
 std::optional<Error> IioSession::capture_with_blocking_trigger(std::size_t count,
     const std::atomic<bool> &stopping, std::chrono::steady_clock::time_point deadline,
     std::function<std::optional<Error>()> trigger,
@@ -189,7 +166,7 @@ std::optional<Error> IioSession::capture_with_blocking_trigger(std::size_t count
   if (stopping.load()) return Error{"service_stopping", "服务停止，采集尚未触发"};
   if (std::chrono::steady_clock::now() >= deadline) return Error{"capture_timeout", "采集超时，尚未触发"};
   ScanStreamDecoder decoder(layout_, count);
-  PendingTrigger writer(std::move(trigger));
+  AsyncDeviceAction writer(std::move(trigger));
   constexpr auto poll_interval = std::chrono::milliseconds{25};
   std::optional<Error> error;
   bool read_failed = false;
@@ -253,6 +230,68 @@ std::optional<Error> IioSession::capture_with_blocking_trigger(std::size_t count
   if (const auto decode_error = decoder.finish()) fail(*decode_error);
   if (decoder.decoded_record_count() != count)
     fail({"incomplete_scan_batch", "IIO 扫描记录数与请求不符"});
+  if (error) return error;
+  operation_.phase(OperationPhase::validating);
+  return verify_stream_layout();
+}
+
+std::optional<Error> IioSession::consume_stream(const std::atomic<bool> &stopping,
+    const std::function<bool()> &keep_running,
+    const std::function<std::optional<Error>(const std::vector<ScanRecord> &, bool idle)> &on_records) {
+  if (phase_ != Phase::streaming) return Error{"invalid_session_state", "IIO 会话未准备好接收连续流"};
+  phase_ = Phase::consumed;
+  if (const auto validation = verify_stream_layout()) return validation;
+  operation_.phase(OperationPhase::reading);
+  ScanStreamDecoder decoder(layout_);
+  constexpr auto poll_interval = std::chrono::milliseconds{25};
+  const auto drain_once = [&](std::vector<ScanRecord> &out) -> std::optional<Error> {
+    for (unsigned attempt = 0; attempt < 32; ++attempt) {
+      const auto bytes = io_.read_stream(read_size_);
+      if (!bytes) return bytes.error;
+      if (bytes.data->empty()) break;
+      auto records = decoder.feed(bytes.data->data(), bytes.data->size());
+      if (!records) return records.error;
+      out.insert(out.end(), std::make_move_iterator(records.data->begin()),
+                 std::make_move_iterator(records.data->end()));
+    }
+    return std::nullopt;
+  };
+  std::optional<Error> error;
+  while (!stopping.load() && keep_running()) {
+    try {
+      if (const auto wait_error = io_.wait_stream(poll_interval)) {
+        error = wait_error;
+        break;
+      }
+      std::vector<ScanRecord> records;
+      if (const auto read_error = drain_once(records)) {
+        error = read_error;
+        break;
+      }
+      if (const auto callback_error = on_records(records, records.empty())) {
+        error = callback_error;
+        break;
+      }
+    } catch (const std::exception &failure) {
+      error = Error{"iio_stream_failed", failure.what()};
+      break;
+    } catch (...) {
+      error = Error{"iio_stream_failed", "消费连续 IIO 流时出现未知异常"};
+      break;
+    }
+  }
+  if (!error && !stopping.load()) {
+    try {
+      std::vector<ScanRecord> tail;
+      error = drain_once(tail);
+      if (!error && !tail.empty()) error = on_records(tail, false);
+    } catch (const std::exception &failure) {
+      error = Error{"iio_stream_failed", failure.what()};
+    } catch (...) {
+      error = Error{"iio_stream_failed", "收尾排空连续 IIO 流时出现未知异常"};
+    }
+  }
+  if (!error && !stopping.load()) error = decoder.finish();
   if (error) return error;
   operation_.phase(OperationPhase::validating);
   return verify_stream_layout();

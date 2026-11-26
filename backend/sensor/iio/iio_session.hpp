@@ -1,8 +1,8 @@
 #pragma once
 
 #include "domain/operation.hpp"
-#include "sensor/device_io.hpp"
-#include "sensor/scan.hpp"
+#include "sensor/iio/device_io.hpp"
+#include "sensor/iio/scan.hpp"
 
 #include <atomic>
 #include <functional>
@@ -26,6 +26,9 @@ public:
       const std::atomic<bool> &stopping, std::chrono::steady_clock::time_point deadline,
       std::function<std::optional<Error>()> trigger,
       const std::function<std::optional<Error>(const ScanRecord &)> &accept);
+  std::optional<Error> consume_stream(const std::atomic<bool> &stopping,
+      const std::function<bool()> &keep_running,
+      const std::function<std::optional<Error>(const std::vector<ScanRecord> &, bool idle)> &on_records);
 private:
   enum class Phase { idle, acquired, configured, streaming, consumed };
   Phase phase_ = Phase::idle;
