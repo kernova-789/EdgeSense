@@ -39,10 +39,6 @@ bool identifier(const std::string &id) {
   return !id.empty() && id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == std::string::npos;
 }
 
-bool known_sensor(const CollectionConfig &config, const std::string &id) {
-  return std::any_of(config.sensors.begin(), config.sensors.end(), [&](const auto &s) { return s.id == id; });
-}
-
 void trim(Json &values, std::size_t limit) {
   if (values.size() > limit) values.erase(values.begin(), values.begin() + (values.size() - limit));
 }
@@ -129,7 +125,7 @@ MonitoringConfig load_monitoring_config(const Json &value, const CollectionConfi
   const auto rules = value.value("sensors", Json::object());
   if (!rules.is_object()) throw std::invalid_argument("monitoring.sensors 必须为对象");
   for (const auto &[id, entry] : rules.items()) {
-    if (!known_sensor(collection, id) || !entry.is_object()) throw std::invalid_argument("未知监测传感器 " + id);
+    if (!collection.sensor_index(id) || !entry.is_object()) throw std::invalid_argument("未知监测传感器 " + id);
     auto &rule = config.sensors[id];
     if (entry.contains("temperatureC")) rule.temperature_c = number(entry, "temperatureC", -100, 250);
     const auto profiles = entry.value("vibrationProfiles", Json::array());
@@ -242,7 +238,7 @@ void Monitor::save_machine(const Json &value, const std::string &actor) {
 void Monitor::save_binding(const Json &value, const std::string &actor) {
   const auto sensor = field(value, "sensorId", 64);
   const auto machine = field(value, "machineId", 64, false);
-  if (!known_sensor(collector_.config(), sensor)) throw std::invalid_argument("未知传感器");
+  if (!collector_.config().sensor_index(sensor)) throw std::invalid_argument("未知传感器");
   const auto verification = field(value, "verification", 256, false);
   const std::lock_guard<std::mutex> lock(mutex_);
   auto next = state_;
@@ -457,11 +453,11 @@ void Monitor::tick() {
   }
   for (auto &entry : next["operations"]) {
     if (entry.value("state", "") != "pending") continue;
-    const auto sensor = std::find_if(collection.sensors.begin(), collection.sensors.end(),
-        [&](const auto &item) { return entry.at("sensorId") == item.id; });
-    if (sensor == collection.sensors.end()) { entry["state"] = "unknown"; continue; }
-    const auto index = static_cast<std::size_t>(sensor - collection.sensors.begin());
-    const auto operation = collector_.operation(index, entry.at("operationId").get<std::string>());
+    const auto &sensor_id = entry.at("sensorId");
+    const auto index = sensor_id.is_string() ?
+        collection.sensor_index(sensor_id.get_ref<const std::string &>()) : std::nullopt;
+    if (!index) { entry["state"] = "unknown"; continue; }
+    const auto operation = collector_.operation(*index, entry.at("operationId").get<std::string>());
     if (operation.error) { entry["state"] = "unknown"; continue; }
     const auto &task = *operation.operation;
     if (task.state != "succeeded" && task.state != "failed") continue;
@@ -477,12 +473,14 @@ void Monitor::tick() {
   evaluations_ = std::move(evaluations);
   if (next != state_) commit(std::move(next));
 
-  auto archived = state_;
-  for (auto &alarm : archived["alarms"]) {
+  const auto &alarms = state_.at("alarms");
+  for (std::size_t i = 0; i < alarms.size(); ++i) {
+    const auto &alarm = alarms[i];
     if (alarm.at("archivePending") != true) continue;
     try { sync_event(alarm); }
     catch (const std::exception &error) { log_warn("monitor", "事件归档待重试：" + std::string(error.what())); continue; }
-    alarm["archivePending"] = false;
+    auto archived = state_;
+    archived["alarms"][i]["archivePending"] = false;
     commit(std::move(archived));
     break;
   }

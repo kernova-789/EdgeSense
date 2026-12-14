@@ -3,8 +3,18 @@
 #include "common/support.hpp"
 #include "domain/types.hpp"
 #include <exception>
+#include <functional>
 
 namespace edgesense {
+
+// 描述某项设备能力（采集、配置、升级等）的支持与当前可用状态。
+struct CaptureAvailability {
+  bool supported = false; // 当前设备型号是否支持该能力。
+  std::optional<Error> unavailable = Error{"initializing", "等待设备就绪"}; // 当前不可用原因；nullopt 表示可用。
+};
+
+// 先发布准备阶段期限，准备好后更新为本批收流期限。
+using CaptureDeadlineObserver = std::function<void(std::chrono::steady_clock::time_point)>;
 
 // 驱动 sensor_acquisition_status 的一次原子状态读回。
 // 以下字符串由 sensor_acquisition_status 解析得到，不是待下发配置；默认空串表示尚未取得有效状态。
@@ -115,6 +125,21 @@ void run_operation(OperationReport &report, DeviceRole route, OperationKind kind
   catch (const std::exception &error) { context.fail({"operation_failed", error.what()}); }
   catch (...) { context.fail({"operation_failed", "设备操作出现未知异常"}); }
 }
+
+// 校验通过后直接交给队列和执行入口，采集任务只指定 kind 和 route。
+struct ValidatedOperation {
+  OperationKind kind = OperationKind::configuration;
+  DeviceRole route = DeviceRole::feature;
+  std::map<std::string, std::string> settings; // 配置类操作的键值表：键为完整属性键（例 "feature/sensor_baudrate"），值为待写文本（例 "115200"）；采集类操作为空。
+  bool uses_serial = false;
+  std::array<bool, waveform_roles.size()> pauses_waveform_stream{}; // 依次对应 raw、sound。
+  std::array<bool, device_roles.size()> touched_roles{true};    // 依次对应 feature、raw、sound。
+};
+
+struct ConfigurationOutcome {
+  OperationReport report;
+  bool modified_serial_settings = false;
+};
 
 // 同一设备内，同一请求标识与参数返回同一任务。
 struct OperationRequest {

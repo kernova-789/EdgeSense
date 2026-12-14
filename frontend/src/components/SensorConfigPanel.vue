@@ -18,6 +18,9 @@ import StatusBadge from "./StatusBadge.vue";
 import ModalDialog from "./ModalDialog.vue";
 import {
   buildSettingsMap,
+  clockRoutes,
+  scheduleRoutes,
+  adaptiveIntervals,
   diffConfiguration,
   draftFromConfiguration,
   validateConfigDraft,
@@ -30,6 +33,7 @@ import {
   FEATURE_ENABLE_BITS,
   MODE_LABELS,
   POLL_MODE_LABELS,
+  ROUTE_LABELS,
   formatTime,
 } from "../utils/format";
 import { openOperatorAuth, isWriteProtected } from "../store/appStore";
@@ -240,7 +244,7 @@ function submitRawWrite(def: IioDefinition) {
               采集调度模式与多路线分配
             </h3>
             <p class="card-subtitle">
-              所有改动将在点击底部「审核并下发配置」时通过单次原子复合操作下发并逐项读回校验
+              点击「审核并下发配置」可预览改动。确认后，后端将按顺序写入并逐项读回校验。
             </p>
           </div>
           <StatusBadge v-if="telemetry.acquisition?.configPending" tone="warn" dot pulse>
@@ -272,74 +276,29 @@ function submitRawWrite(def: IioDefinition) {
               多路线交替开关与窗口时长（允许范围 {{ config.schedule.durationRangeMs.min }}–{{ config.schedule.durationRangeMs.max }} ms）
             </div>
             <div class="route-grid">
-              <div class="route-row">
+              <div
+                v-for="route in scheduleRoutes(config, telemetry.model)"
+                :key="route.key"
+                class="route-row"
+              >
                 <label class="toggle-label">
                   <input
-                    v-model="draft.altFeature"
+                    v-model="draft[route.enabled]"
                     type="checkbox"
                     :disabled="!canConfigure"
                     @change="markDirty"
                   />
-                  <span><strong>特征采集路线</strong> (feature)</span>
+                  <span><strong>{{ ROUTE_LABELS[route.key] }}采集路线</strong> ({{ route.key }})</span>
                 </label>
                 <div class="inline-input">
                   <input
-                    v-model.number="draft.featureDurationMs"
+                    v-model.number="draft[route.duration]"
                     type="number"
                     class="input mono"
+                    :aria-label="`${ROUTE_LABELS[route.key]}窗口时长`"
                     :min="config.schedule.durationRangeMs.min"
                     :max="config.schedule.durationRangeMs.max"
-                    step="500"
-                    :disabled="!canConfigure"
-                    @input="markDirty"
-                  />
-                  <span>ms</span>
-                </div>
-              </div>
-
-              <div class="route-row">
-                <label class="toggle-label">
-                  <input
-                    v-model="draft.altRaw"
-                    type="checkbox"
-                    :disabled="!canConfigure"
-                    @change="markDirty"
-                  />
-                  <span><strong>原始振动路线</strong> (raw)</span>
-                </label>
-                <div class="inline-input">
-                  <input
-                    v-model.number="draft.rawDurationMs"
-                    type="number"
-                    class="input mono"
-                    :min="config.schedule.durationRangeMs.min"
-                    :max="config.schedule.durationRangeMs.max"
-                    step="500"
-                    :disabled="!canConfigure"
-                    @input="markDirty"
-                  />
-                  <span>ms</span>
-                </div>
-              </div>
-
-              <div v-if="telemetry.model === 'xyzs' && config.schedule.routes.sound.supported" class="route-row">
-                <label class="toggle-label">
-                  <input
-                    v-model="draft.altSound"
-                    type="checkbox"
-                    :disabled="!canConfigure"
-                    @change="markDirty"
-                  />
-                  <span><strong>声音采集路线</strong> (sound)</span>
-                </label>
-                <div class="inline-input">
-                  <input
-                    v-model.number="draft.soundDurationMs"
-                    type="number"
-                    class="input mono"
-                    :min="config.schedule.durationRangeMs.min"
-                    :max="config.schedule.durationRangeMs.max"
-                    step="500"
+                    step="1"
                     :disabled="!canConfigure"
                     @input="markDirty"
                   />
@@ -410,23 +369,11 @@ function submitRawWrite(def: IioDefinition) {
               />
             </div>
             <div class="form-row-2">
-              <div class="field">
-                <label>自适应最短周期 (ms)</label>
+              <div v-for="interval in adaptiveIntervals" :key="interval.kind" class="field">
+                <label :for="interval.field">{{ interval.label }} (ms)</label>
                 <input
-                  v-model.number="draft.pollMinMs"
-                  type="number"
-                  class="input mono"
-                  :min="config.poll.intervalRangeMs.min"
-                  :max="config.poll.intervalRangeMs.max"
-                  step="100"
-                  :disabled="!canConfigure"
-                  @input="markDirty"
-                />
-              </div>
-              <div class="field">
-                <label>自适应最长周期 (ms)</label>
-                <input
-                  v-model.number="draft.pollMaxMs"
+                  :id="interval.field"
+                  v-model.number="draft[interval.field]"
                   type="number"
                   class="input mono"
                   :min="config.poll.intervalRangeMs.min"
@@ -554,36 +501,17 @@ function submitRawWrite(def: IioDefinition) {
             </div>
           </div>
           <div class="card-body form-stack">
-            <div class="field">
-              <label>特征设备时钟 (<code>feature/current_timestamp_clock</code>)</label>
+            <div
+              v-for="route in clockRoutes(config, telemetry.model)"
+              :key="route.key"
+              class="field"
+            >
+              <label :for="`clock-${route.key}`">
+                {{ ROUTE_LABELS[route.key] }}设备时钟 (<code>{{ route.clockKey }}</code>)
+              </label>
               <select
-                v-model="draft.clockFeature"
-                class="select"
-                :disabled="!canConfigure"
-                @change="markDirty"
-              >
-                <option v-for="c in config.clocks.availableClocks" :key="c" :value="c">
-                  {{ CLOCK_LABELS[c] || c }}
-                </option>
-              </select>
-            </div>
-            <div class="field">
-              <label>原始振动设备时钟 (<code>raw/current_timestamp_clock</code>)</label>
-              <select
-                v-model="draft.clockRaw"
-                class="select"
-                :disabled="!canConfigure"
-                @change="markDirty"
-              >
-                <option v-for="c in config.clocks.availableClocks" :key="c" :value="c">
-                  {{ CLOCK_LABELS[c] || c }}
-                </option>
-              </select>
-            </div>
-            <div v-if="telemetry.model === 'xyzs' && config.clocks.sound !== null" class="field">
-              <label>声音设备时钟 (<code>sound/current_timestamp_clock</code>)</label>
-              <select
-                v-model="draft.clockSound"
+                :id="`clock-${route.key}`"
+                v-model="draft[route.clock]"
                 class="select"
                 :disabled="!canConfigure"
                 @change="markDirty"
@@ -742,7 +670,7 @@ function submitRawWrite(def: IioDefinition) {
     <ModalDialog
       :open="reviewOpen"
       title="确认下发复合配置变更"
-      subtitle="后端将以单次原子 settings 操作顺序下发以下参数并完成读回校验"
+      subtitle="后端将按顺序写入并逐项读回。若中途失败，已写入的参数可能仍然生效。"
       max-width="620px"
       @close="reviewOpen = false"
     >

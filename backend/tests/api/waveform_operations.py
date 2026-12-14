@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Waveform API contracts using a test-only executor and temporary sysfs inputs."""
+import base64
 import json
 import re
 import select
@@ -375,7 +376,9 @@ def run_full_capabilities_contract(binary):
             assert cfg_meta["schedule"]["availableModes"] == ["raw", "feature", "sound", "alternating", "off"]
             assert 1000000 in cfg_meta["sensor"]["availableBaudrates"]
             assert len(cfg_meta["sensor"]["availableSamplingRates"]) == 10
-            assert len(cfg_meta["sensor"]["availableSamplingLengths"]) == 6
+            assert cfg_meta["schedule"]["durationRangeMs"] == {"min": 100, "max": 60000}
+            assert cfg_meta["sensor"]["availableSamplingLengths"] == [
+                {"index": i, "samples": 1024 << i} for i in range(6)]
             assert cfg_meta["sensor"]["featureEnable"]["supported"] is True
             assert cfg_meta["sensor"]["featureEnable"]["mask"] == 63
             assert len(cfg_meta["sensor"]["featureEnable"]["flags"]) == 6
@@ -390,6 +393,16 @@ def run_full_capabilities_contract(binary):
                 **base_meta, "clientRequestId": "ota-denied",
                 "key": "feature/sensor_firmware_update", "value": "1"})
             assert status == 501 and ota_err["code"] == "firmware_update_disabled"
+
+            # 全量关闭在请求校验时拒绝，只关闭最后一条则需结合当前设备状态。
+            for roles, expected_status, expected_code in [
+                (("feature", "raw", "sound"), 400, "invalid_request"),
+                (("feature",), 409, "invalid_alternating_routes"),
+            ]:
+                status, err, _ = server.request(op_path, "POST", {
+                    **base_meta, "clientRequestId": f"disable-{len(roles)}-routes",
+                    "settings": {f"feature/sensor_alternating_{role}_en": "0" for role in roles}})
+                assert status == expected_status and err["code"] == expected_code, (status, err)
 
             # 1. 组合配置切换至 alternating（开启 raw + sound，设置窗口时长、轮询、串口参数与时钟）。
             status, cfg_op, _ = server.request(op_path, "POST", {
@@ -478,11 +491,36 @@ def run_full_capabilities_contract(binary):
             hist_status = server.until("/history/status", lambda s, v:
                                        s == 200 and v["ledger"]["committedBatches"] >= 4 and v["ledger"]["queuedBatches"] == 0)
             assert hist_status["enabled"] is True and hist_status["batchState"]["storedReceipts"] >= 4
+            for path in (
+                "/history/series?limit=0",
+                "/history/series?limit=abc",
+                "/history/series?cursor=not-base64!",
+                "/history/records?startUs=0&endUs=1&order=invalid",
+                "/history/events?startUs=0&endUs=1&order=invalid",
+                "/history/events/example/evidence?cursor=not-base64!",
+                "/history/records?startUs=0&endUs=1&limit=5001",
+                "/history/records?startUs=1&endUs=1",
+                "/history/overview?startUs=-1&endUs=1",
+                "/history/plot?sensorId=sensor-1&dataType=temp&unit=C&startUs=0&endUs=1&buckets=4097",
+                "/history/events?startUs=0&endUs=1&limit=1001",
+                "/history/events/example/evidence?limit=2001",
+            ):
+                status, error, _ = server.request(path)
+                assert status == 400 and error["code"] == "invalid_request", (path, status, error)
+            assert server.request("/history/series?limit=1000")[0] == 200
             _, series_doc, _ = server.request("/history/series")
             series_types = {(item["sensorId"], item["dataType"]) for item in series_doc["items"]}
             assert ("sensor-1", "temp") in series_types
             assert ("sensor-1", "vibration_waveform") in series_types
             assert ("sensor-1", "sound_waveform") in series_types
+            st, series1, _ = server.request("/history/series?limit=1")
+            assert st == 200 and series1["hasMore"]
+            token = series1["nextCursor"]
+            st, series2, _ = server.request(f"/history/series?limit=1&cursor={token}")
+            assert st == 200 and series2["snapshot"] == series1["snapshot"]
+            assert series2["items"][0] != series1["items"][0]
+            assert server.request(f"/history/series?cursor={token}=extra")[0] == 400
+            assert server.request(f"/history/records?startUs=0&endUs=1&cursor={token}")[0] == 400
 
             vib_entry = next(i for i in series_doc["items"]
                              if i["sensorId"] == "sensor-1" and i["dataType"] == "vibration_waveform")
@@ -503,25 +541,36 @@ def run_full_capabilities_contract(binary):
             assert all(ch["unit"] == "m/s²" and ch["scale"] > 0 for ch in block_payload["items"][0]["channels"])
             assert len(block_payload["items"][0]["samples"]) >= 1024
 
-            st, rec_doc, _ = server.request(
-                f"/history/records?sensorId=sensor-1&startUs={w_start - 60000000}&endUs={w_end + 60000000}&limit=2&includePayload=false")
+            records_url = (f"/history/records?sensorId=sensor-1&startUs={w_start - 60000000}"
+                           f"&endUs={w_end + 60000000}&limit=2&includePayload=false")
+            st, rec_doc, _ = server.request(records_url)
             assert st == 200 and len(rec_doc["items"]) == 2
             assert rec_doc["hasMore"] is True and rec_doc["nextCursor"]
             st, rec_page2, _ = server.request(
-                f"/history/records?sensorId=sensor-1&startUs={w_start - 60000000}&endUs={w_end + 60000000}&limit=2&includePayload=false&cursor={rec_doc['nextCursor']}")
+                f"{records_url}&cursor={rec_doc['nextCursor']}")
             assert st == 200 and len(rec_page2["items"]) >= 1
             assert rec_page2["items"][0]["id"] != rec_doc["items"][0]["id"]
+            assert rec_doc["snapshot"] == rec_page2["snapshot"]
+            cursor = json.loads(base64.urlsafe_b64decode(rec_doc["nextCursor"] + "==="))
+            cursor["d"] += 2**32
+            oversized = base64.urlsafe_b64encode(json.dumps(cursor).encode()).decode().rstrip("=")
+            assert server.request(f"{records_url}&cursor={oversized}")[0] == 400
             assert server.request(
                 f"/history/records?sensorId=sensor-1&startUs={w_start - 60000000}&endUs={w_end + 60000000}&cursor=not-base64!")[0] == 400
 
-            st, ev_created, _ = server.request("/history/events", "POST", {
+            event = {
                 "id": "http-ev-1", "sensorId": "sensor-1", "dataType": "temp",
                 "startUs": w_start - 60000000, "endUs": w_end + 60000000,
                 "assessment": "warning", "severity": "warning",
                 "eventType": "temp.high", "description": "HTTP event test",
                 "source": "http-test", "requestId": "ev-req-1", "actor": "tester",
-                "reason": "threshold exceeded"})
+                "reason": "threshold exceeded"}
+            for field in ("assessment", "severity"):
+                status, err, _ = server.request("/history/events", "POST", {**event, field: "unknown"})
+                assert status == 400 and err["code"] == "invalid_request"
+            st, ev_created, _ = server.request("/history/events", "POST", event)
             assert st == 201 and ev_created["event"]["revision"] == 1
+            assert ev_created["event"]["assessment"] == ev_created["event"]["severity"] == "warning"
             assert server.request("/history/events/http-ev-1/confirm", "POST", {
                 "expectedRevision": 1, "confirmed": "wrong-type",
                 "requestId": "ev-req-bad", "actor": "tester", "reason": "bad bool"})[0] == 400
@@ -537,11 +586,20 @@ def run_full_capabilities_contract(binary):
                 "source": "http-test", "requestId": "ev-req-3", "actor": "tester",
                 "reason": "re-evaluated"})
             assert st == 200 and ev_rev["event"]["revision"] == 3 and ev_rev["event"]["confirmed"] is False
+            assert ev_rev["event"]["assessment"] == "abnormal" and ev_rev["event"]["severity"] == "critical"
             st, ev_list, _ = server.request(
                 f"/history/events?sensorId=sensor-1&startUs={w_start - 60000000}&endUs={w_end + 60000000}")
             assert st == 200 and ev_list["summary"]["active"] == 1 and ev_list["summary"]["unconfirmed"] == 1
             st, ev_evidence, _ = server.request("/history/events/http-ev-1/evidence?limit=1")
             assert st == 200 and "nextCursor" in ev_evidence
+            update = {"expectedRevision": 3, "requestId": "ev-req-4", "actor": "tester",
+                      "reason": "follow-up", "note": "checked"}
+            st, noted, _ = server.request("/history/events/http-ev-1/note", "POST", update)
+            assert st == 200 and noted["event"]["action"] == "note"
+            assert noted["event"]["previousRevision"] == 3 and noted["event"]["note"] == "checked"
+            st, revoked, _ = server.request("/history/events/http-ev-1/revoke", "POST", {
+                **update, "expectedRevision": 4, "requestId": "ev-req-5"})
+            assert st == 200 and revoked["event"]["revoked"] is True
 
             assert server.request("/history/slices", "POST", {
                 "fileName": "../escape.db", "startUs": w_start - 60000000, "endUs": w_end + 60000000})[0] == 400

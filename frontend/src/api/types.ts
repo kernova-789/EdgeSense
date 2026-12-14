@@ -240,6 +240,11 @@ export interface HistoryPage<T> {
   items: T[];
 }
 
+// Replay 游标只能与第一页完全相同的查询条件一起使用。
+export function nextQuery<Q extends RecordQuery | EventQuery>(query: Q, page: HistoryPage<unknown>) {
+  return page.hasMore && page.nextCursor ? { ...query, cursor: page.nextCursor } : null;
+}
+
 export interface HistoryPlot {
   recordsScanned: number;
   samplesVisited: number;
@@ -316,9 +321,7 @@ export interface ReplayEvent {
   };
 }
 
-export interface ReplayEventsPage {
-  hasMore: boolean;
-  nextCursor: string | null;
+export interface ReplayEventsPage extends HistoryPage<ReplayEvent> {
   summary: {
     total: number;
     active: number;
@@ -328,7 +331,6 @@ export interface ReplayEventsPage {
     activeRiskCount: number;
     activeRiskDurationUs: number;
   };
-  items: ReplayEvent[];
 }
 
 export interface CreateReplayEventPayload {
@@ -379,7 +381,35 @@ export interface BackupResult {
   elapsedMs: number;
 }
 
-export interface EdgeClient {
+export interface HistoryWindow {
+  startUs: number;
+  endUs: number;
+  sensorId?: string;
+}
+
+export interface RecordQuery extends HistoryWindow {
+  dataType?: string;
+  unit?: string;
+  batchId?: string;
+  order?: "asc" | "desc";
+  includePayload?: boolean;
+  limit?: number;
+  cursor?: string | null;
+}
+
+export interface EventQuery extends HistoryWindow {
+  lifecycle?: "active" | "revoked" | "all";
+  limit?: number;
+  cursor?: string | null;
+}
+
+export type EventUpdate = Pick<CreateReplayEventPayload, "requestId" | "actor" | "reason"> & {
+  expectedRevision: number;
+};
+
+type EventResult = { duplicate: boolean; event: ReplayEvent };
+
+export interface EdgeClient extends HistoryClient {
   readonly isMock: boolean;
   snapshot(signal?: AbortSignal): Promise<AppSnapshot>;
   telemetry(sensorId: string, signal?: AbortSignal): Promise<SensorTelemetry>;
@@ -406,6 +436,9 @@ export interface EdgeClient {
     note?: string;
   }): Promise<AppSnapshot>;
   acknowledgeAlarm(alarmId: string, note: string): Promise<AppSnapshot>;
+}
+
+export interface HistoryClient {
   historyStatus(signal?: AbortSignal): Promise<HistoryStatus>;
   historySeries(sensorId?: string, signal?: AbortSignal): Promise<HistorySeries[]>;
   historyPlot(
@@ -414,54 +447,27 @@ export interface EdgeClient {
     buckets?: number,
     signal?: AbortSignal,
   ): Promise<HistoryPlot>;
-  historyRecords(
-    query: {
-      sensorId?: string;
-      dataType?: string;
-      unit?: string;
-      startUs: number;
-      endUs: number;
-      batchId?: string;
-      order?: "asc" | "desc";
-      includePayload?: boolean;
-      limit?: number;
-      cursor?: string | null;
-    },
-    signal?: AbortSignal,
-  ): Promise<HistoryPage<HistoryRecord>>;
+  historyRecords(query: RecordQuery, signal?: AbortSignal): Promise<HistoryPage<HistoryRecord>>;
   historyBatch(row: HistoryRecord, signal?: AbortSignal): Promise<HistoryRecord>;
-  historyOverview(
-    query: { startUs: number; endUs: number; sensorId?: string },
-    signal?: AbortSignal,
-  ): Promise<HistoryOverview>;
-  historyEvents(
-    query: {
-      startUs: number;
-      endUs: number;
-      sensorId?: string;
-      lifecycle?: "active" | "revoked" | "all";
-      limit?: number;
-      cursor?: string | null;
-    },
-    signal?: AbortSignal,
-  ): Promise<ReplayEventsPage>;
-  createHistoryEvent(payload: CreateReplayEventPayload): Promise<{ duplicate: boolean; event: ReplayEvent }>;
+  historyOverview(query: HistoryWindow, signal?: AbortSignal): Promise<HistoryOverview>;
+  historyEvents(query: EventQuery, signal?: AbortSignal): Promise<ReplayEventsPage>;
+  createHistoryEvent(payload: CreateReplayEventPayload): Promise<EventResult>;
   reviseHistoryEvent(
     eventId: string,
     payload: ReviseReplayEventPayload,
-  ): Promise<{ duplicate: boolean; event: ReplayEvent }>;
+  ): Promise<EventResult>;
   confirmHistoryEvent(
     eventId: string,
-    payload: { expectedRevision: number; requestId: string; actor: string; reason: string; confirmed: boolean; note?: string },
-  ): Promise<{ duplicate: boolean; event: ReplayEvent }>;
+    payload: EventUpdate & { confirmed: boolean; note?: string },
+  ): Promise<EventResult>;
   noteHistoryEvent(
     eventId: string,
-    payload: { expectedRevision: number; requestId: string; actor: string; reason: string; note: string },
-  ): Promise<{ duplicate: boolean; event: ReplayEvent }>;
+    payload: EventUpdate & { note: string },
+  ): Promise<EventResult>;
   revokeHistoryEvent(
     eventId: string,
-    payload: { expectedRevision: number; requestId: string; actor: string; reason: string },
-  ): Promise<{ duplicate: boolean; event: ReplayEvent }>;
+    payload: EventUpdate,
+  ): Promise<EventResult>;
   historyEventEvidence(eventId: string, limit?: number, signal?: AbortSignal): Promise<HistoryPage<HistoryRecord>>;
   maintainHistory(): Promise<MaintainResult>;
   exportHistorySlice(payload: {

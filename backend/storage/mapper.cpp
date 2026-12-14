@@ -20,15 +20,20 @@ void append_le32(edgesense::replay::Bytes &out, std::int32_t value) {
   out.push_back(static_cast<std::uint8_t>((raw >> 24) & 0xffu));
 }
 
-std::size_t estimate_record_bytes(const edgesense::replay::Record &record) {
-  std::size_t total = 128 + record.id.size() + record.sensor_id.size() +
-      record.data_type.size() + record.unit.size() + record.encoding.size() +
-      record.source.size() + record.batch_id.size();
-  if (const auto *bytes = std::get_if<edgesense::replay::Bytes>(&record.value))
-    total += bytes->size();
-  for (const auto &[k, v] : record.metadata)
-    total += k.size() + v.size() + 8;
-  return total;
+bool storable(const Measurement &measurement) {
+  return measurement.quantity && std::isfinite(measurement.quantity->output_value) &&
+      measurement.quantity->output_unit != Unit::device_defined;
+}
+
+// 入队估算与后台编码共用校验，零字节表示该批次不能入库。
+std::size_t waveform_payload_bytes(const SensorConfig &sensor, const WaveformBatch &waveform) {
+  if (sensor.id.empty() || waveform.id.empty() || !waveform.quality.sampling_rate_millihz) return 0;
+  if (const auto *vib = std::get_if<VibrationSamples>(&waveform.samples)) {
+    for (double scale : vib->scales)
+      if (!std::isfinite(scale) || scale <= 0.0) return 0;
+    return vib->counts.size() * 6u;
+  }
+  return std::get<SoundSamples>(waveform.samples).size() * 4u;
 }
 
 } // namespace
@@ -43,15 +48,11 @@ std::optional<std::size_t> estimate_feature_batch_bytes(
   const std::size_t base_meta = 220 + sensor.id.size() * 3 + batch_token.size() * 2 +
       sensor.model.size() + sensor.port.size() + sensor.revision.size() + device_generation.size();
   std::size_t total = 0;
-  std::size_t count = 0;
   for (const auto &[channel, measurement] : feature.measurements) {
-    if (!measurement.quantity || !std::isfinite(measurement.quantity->output_value) ||
-        measurement.quantity->output_unit == Unit::device_defined)
-      continue;
-    ++count;
+    if (!storable(measurement)) continue;
     total += base_meta + channel.size() * 2;
   }
-  if (count == 0) return std::nullopt;
+  if (total == 0) return std::nullopt;
   return total;
 }
 
@@ -59,21 +60,8 @@ std::optional<std::size_t> estimate_waveform_batch_bytes(
     const SensorConfig &sensor,
     DeviceRole role,
     const WaveformBatch &waveform) {
-  if (sensor.id.empty() || waveform.id.empty() ||
-      !std::isfinite(waveform.sample_rate_hz) || waveform.sample_rate_hz <= 0.0)
-    return std::nullopt;
-
-  std::size_t payload_bytes = 0;
-  if (const auto *vib = std::get_if<VibrationSamples>(&waveform.samples)) {
-    if (vib->counts.empty()) return std::nullopt;
-    for (double scale : vib->scales)
-      if (!std::isfinite(scale) || scale <= 0.0) return std::nullopt;
-    payload_bytes = vib->counts.size() * 6u;
-  } else {
-    const auto &snd = std::get<SoundSamples>(waveform.samples);
-    if (snd.empty()) return std::nullopt;
-    payload_bytes = snd.size() * 4u;
-  }
+  const auto payload_bytes = waveform_payload_bytes(sensor, waveform);
+  if (!payload_bytes) return std::nullopt;
 
   const std::size_t overhead = 512 + sensor.id.size() * 2 + waveform.id.size() * 2 +
       sensor.model.size() + sensor.port.size() + waveform.revision.size() +
@@ -115,9 +103,7 @@ std::optional<PreparedStorageBatch> map_feature_observation(
       std::to_string(feature.report.after_state->state.config_version) : "0";
 
   for (const auto &[channel, measurement] : feature.measurements) {
-    if (!measurement.quantity || !std::isfinite(measurement.quantity->output_value) ||
-        measurement.quantity->output_unit == Unit::device_defined)
-      continue;
+    if (!storable(measurement)) continue;
 
     edgesense::replay::Record record;
     record.id = sensor.id + "/feature/" + batch_token + "/" + channel;
@@ -140,7 +126,6 @@ std::optional<PreparedStorageBatch> map_feature_observation(
       record.metadata["device_generation"] = device_generation;
     edgesense::replay::apply_signal_metadata(record, clock);
 
-    batch.estimated_bytes += estimate_record_bytes(record);
     batch.records.push_back(std::move(record));
   }
 
@@ -153,17 +138,17 @@ std::optional<PreparedStorageBatch> map_waveform_batch(
     DeviceRole role,
     const WaveformBatch &waveform,
     std::int64_t created_at_us) {
-  if (sensor.id.empty() || waveform.id.empty() ||
-      !std::isfinite(waveform.sample_rate_hz) || waveform.sample_rate_hz <= 0.0)
-    return std::nullopt;
+  const auto payload_bytes = waveform_payload_bytes(sensor, waveform);
+  if (!payload_bytes) return std::nullopt;
+  const auto sample_rate_hz = waveform.sample_rate_hz();
 
   edgesense::replay::Record record;
   record.id = sensor.id + "/" + device_role_name(role) + "/" + waveform.id;
   record.sensor_id = sensor.id;
   record.unit = "count";
   record.quality = edgesense::replay::Quality::good;
-  record.sample_rate_hz = waveform.sample_rate_hz;
-  record.source = waveform_source_name(waveform.source);
+  record.sample_rate_hz = sample_rate_hz;
+  record.source = waveform_source_name(waveform.source());
   record.batch_id = waveform.id;
   record.metadata = {
       {"model", sensor.model},
@@ -182,17 +167,11 @@ std::optional<PreparedStorageBatch> map_waveform_batch(
 
   std::size_t sample_count = 0;
   edgesense::replay::Bytes payload;
+  payload.reserve(payload_bytes);
   if (const auto *vib = std::get_if<VibrationSamples>(&waveform.samples)) {
-    if (vib->counts.empty()) return std::nullopt;
-    for (double scale : vib->scales)
-      if (!std::isfinite(scale) || scale <= 0.0) return std::nullopt;
     sample_count = vib->counts.size();
-    payload.reserve(sample_count * 6u);
-    for (const auto &frame : vib->counts) {
-      append_le16(payload, frame[0]);
-      append_le16(payload, frame[1]);
-      append_le16(payload, frame[2]);
-    }
+    for (const auto &frame : vib->counts)
+      for (const auto axis : frame) append_le16(payload, axis);
     record.data_type = "vibration_waveform";
     record.encoding = "s16le";
     record.metadata["channels"] = "3";
@@ -202,9 +181,7 @@ std::optional<PreparedStorageBatch> map_waveform_batch(
     edgesense::replay::apply_channel_calibration(record, "z", {vib->scales[2], 0.0, "m/s²"});
   } else {
     const auto &snd = std::get<SoundSamples>(waveform.samples);
-    if (snd.empty()) return std::nullopt;
     sample_count = snd.size();
-    payload.reserve(sample_count * 4u);
     for (std::int32_t s : snd) append_le32(payload, s);
     record.data_type = "sound_waveform";
     record.encoding = "s32le";
@@ -213,7 +190,7 @@ std::optional<PreparedStorageBatch> map_waveform_batch(
   }
 
   const long double span_us = static_cast<long double>(sample_count) * 1000000.0L /
-      static_cast<long double>(waveform.sample_rate_hz);
+      static_cast<long double>(sample_rate_hz);
   const auto duration_us = std::max<edgesense::replay::Timestamp>(
       1, static_cast<edgesense::replay::Timestamp>(std::ceil(span_us)));
   record.duration_us = duration_us;
@@ -224,8 +201,8 @@ std::optional<PreparedStorageBatch> map_waveform_batch(
   clock.anchor = edgesense::replay::SignalTimeAnchor::host_receive;
   clock.domain = edgesense::replay::SignalClockDomain::host_receive;
   clock.rate_source = edgesense::replay::SignalRateSource::nominal;
-  clock.nominal_rate_hz = waveform.sample_rate_hz;
-  clock.effective_rate_hz = waveform.sample_rate_hz;
+  clock.nominal_rate_hz = sample_rate_hz;
+  clock.effective_rate_hz = sample_rate_hz;
   clock.synchronized = false;
 
   std::int64_t receive_utc_us = created_at_us;
@@ -244,7 +221,6 @@ std::optional<PreparedStorageBatch> map_waveform_batch(
 
   PreparedStorageBatch out;
   out.key = {sensor.id + "/waveform-batch/" + waveform.id, std::max<std::int64_t>(0, created_at_us)};
-  out.estimated_bytes = estimate_record_bytes(record);
   out.records.push_back(std::move(record));
   return out;
 }

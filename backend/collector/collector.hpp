@@ -8,7 +8,6 @@
 
 namespace edgesense {
 
-struct ValidatedOperation;
 class StorageService;
 
 enum class OperationDisposition {
@@ -62,7 +61,6 @@ public:
   void stop();
   void collect_once();
   void attach_storage(StorageService *storage) { storage_ = storage; }
-  StorageService *storage() const { return storage_; }
   std::vector<DeviceObservation> observations() const;
   DeviceObservation observation(std::size_t sensor_index) const;
   ServiceReadiness readiness() const;
@@ -75,7 +73,6 @@ private:
   struct Device;
   struct PreparedExecution;
   struct OperationExecutionResult;
-  struct PendingStorageHandoff;
 
   void observe_periodically(Device &device);
   void run_operations(Device &device);
@@ -86,24 +83,15 @@ private:
   void execute_operation(Device &device, const DeviceOperation &operation, const ValidatedOperation &plan);
   PreparedExecution prepare_operation_execution(Device &device, const DeviceOperation &operation,
                                                 const ValidatedOperation &plan);
-  // 以下各内部执行方法的 identity 均为 sysfs_identity 多行指纹；operation_id 例 "raw-9a3f01c8-0-1"。
   OperationExecutionResult dispatch_operation_execution(Device &device, const DeviceOperation &operation,
-      const ValidatedOperation &plan, const DeviceMapping &mapping, const std::string &identity,
-      const CaptureDeadlineObserver &on_deadline);
-  OperationExecutionResult execute_feature_operation(Device &device, const DeviceOperation &operation,
-      const DeviceMapping &mapping, const std::string &identity, const CaptureDeadlineObserver &on_deadline);
-  OperationExecutionResult execute_waveform_operation(Device &device, const DeviceOperation &operation,
-      DeviceRole route, const DeviceMapping &mapping, const std::string &identity,
-      const CaptureDeadlineObserver &on_deadline);
-  OperationExecutionResult execute_configuration_operation(Device &device, const DeviceOperation &operation,
-      const ValidatedOperation &plan, const DeviceMapping &mapping, const std::string &identity,
-      const CaptureDeadlineObserver &on_deadline);
-  PendingStorageHandoff commit_operation_outcome(Device &device, const std::string &operation_id,
-      const ValidatedOperation &plan, OperationExecutionResult &&executed);
-  void persist_operation_outcome(std::size_t sensor_index, DeviceRole route,
-      const std::string &operation_id, const PendingStorageHandoff &handoff);
+      const ValidatedOperation &plan, const PreparedExecution &prepared, const CaptureDeadlineObserver &on_deadline);
+  WaveformCaptureOutcome execute_waveform_operation(Device &device, const DeviceOperation &operation,
+      const PreparedExecution &prepared, const CaptureDeadlineObserver &on_deadline);
+  ConfigurationOutcome execute_configuration_operation(Device &device, const DeviceOperation &operation,
+      const ValidatedOperation &plan, const PreparedExecution &prepared, const CaptureDeadlineObserver &on_deadline);
+  void commit_operation_outcome(Device &device, const DeviceOperation &operation, OperationExecutionResult result);
 
-  std::array<bool, 2> stream_owned_flags(const Device &device) const;
+  bool stream_owned(const Device &device, std::size_t index) const;
   std::optional<Error> request_binding_error(const Device &device, const OperationRequest &request) const;
   std::optional<Error> waveform_route_error(const Device &device, DeviceRole route, bool check_submission) const;
   std::optional<Error> operation_readiness_error(const Device &device, const ValidatedOperation &plan,

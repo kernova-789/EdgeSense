@@ -1,4 +1,4 @@
-import { computed, onUnmounted, ref, watch, type Ref } from "vue";
+import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { apiClient } from "../api/client";
 import { handleWriteError, notify, refreshSnapshot } from "../store/appStore";
 import { reuseTelemetrySignals } from "./reuseSignals";
@@ -13,7 +13,6 @@ import {
 import {
   validSoundBatch,
   type DeviceOperation,
-  type IioOperationRequest,
   type SensorTelemetry,
   type SoundBatch,
 } from "./types";
@@ -105,35 +104,44 @@ export function useSensorTelemetry(sensorId: Ref<string>) {
     }, 1000);
   }
 
-  async function pollOperationUntilDone(
-    id: string,
-    op: DeviceOperation,
-    signal: AbortSignal,
-  ): Promise<DeviceOperation> {
-    let current = op;
-    for (let attempt = 0; attempt < 90; attempt += 1) {
-      if (current.state === "succeeded" || current.state === "failed") {
-        return current;
-      }
+  function beginOperation() {
+    opAbort?.abort();
+    opAbort = new AbortController();
+    operationBusy.value = true;
+    operationError.value = "";
+    return opAbort.signal;
+  }
+
+  function endOperation(signal: AbortSignal) {
+    if (opAbort?.signal !== signal) return;
+    opAbort = undefined;
+    operationBusy.value = false;
+  }
+
+  async function pollOperationUntilDone(id: string, op: DeviceOperation, signal: AbortSignal) {
+    for (let polls = 0; ; polls++) {
+      signal.throwIfAborted();
+      lastOperation.value = op;
+      if (op.state === "succeeded" || op.state === "failed") return op;
+      if (polls === 90) throw new Error("等待设备任务结果超时，请刷新设备状态确认。");
       await new Promise<void>((resolve, reject) => {
-        const t = setTimeout(resolve, 450);
-        signal.addEventListener(
-          "abort",
-          () => {
-            clearTimeout(t);
-            reject(new DOMException("已取消", "AbortError"));
-          },
-          { once: true },
-        );
+        const timer = setTimeout(() => {
+          signal.removeEventListener("abort", cancel);
+          resolve();
+        }, 450);
+        function cancel() {
+          clearTimeout(timer);
+          reject(signal.reason);
+        }
+        signal.addEventListener("abort", cancel, { once: true });
       });
-      current = await apiClient.getIioOperation(id, current.id, signal);
-      lastOperation.value = current;
+      signal.throwIfAborted();
+      op = await apiClient.getIioOperation(id, op.id, signal);
     }
-    throw new Error("等待设备任务结果超时，请刷新设备状态确认。");
   }
 
   async function runOperation(
-    buildPayload: (current: SensorTelemetry) => IioOperationRequest,
+    command: { key: string; value: string } | { settings: Record<string, string> },
     successToast?: string,
   ): Promise<DeviceOperation | null> {
     const current = telemetry.value;
@@ -141,26 +149,22 @@ export function useSensorTelemetry(sensorId: Ref<string>) {
       notify("尚未获取传感器当前遥测状态，请稍后再试。", "warn");
       return null;
     }
-    opAbort?.abort();
-    const controller = new AbortController();
-    opAbort = controller;
-    operationBusy.value = true;
-    operationError.value = "";
+    const signal = beginOperation();
     try {
-      const payload = buildPayload(current);
-      const submitted = await apiClient.submitIioOperation(
-        current.sensorId,
-        payload,
-        controller.signal,
-      );
-      lastOperation.value = submitted;
-      const done = await pollOperationUntilDone(current.sensorId, submitted, controller.signal);
-      lastOperation.value = done;
+      const submitted = await apiClient.submitIioOperation(current.sensorId, {
+        ...command,
+        expectedRevision: current.revision,
+        expectedDeviceGeneration: current.deviceGeneration || "",
+        clientRequestId: requestId("settings" in command ? "cfg" : "iio"),
+      }, signal);
+      const done = await pollOperationUntilDone(current.sensorId, submitted, signal);
+      signal.throwIfAborted();
       if (done.result) {
         applyTelemetry(done.result);
       } else {
         await fetchOnce(true);
       }
+      signal.throwIfAborted();
       void refreshSnapshot(true);
       if (done.state === "failed") {
         const msg = done.report?.error?.message || done.message || "设备操作执行失败";
@@ -171,42 +175,22 @@ export function useSensorTelemetry(sensorId: Ref<string>) {
       }
       return done;
     } catch (err) {
-      if (!controller.signal.aborted) {
+      if (!signal.aborted) {
         const msg = handleWriteError(err, "设备操作提交失败");
         operationError.value = msg;
       }
       return null;
     } finally {
-      if (opAbort === controller) {
-        opAbort = undefined;
-        operationBusy.value = false;
-      }
+      endOperation(signal);
     }
   }
 
-  async function submitSingle(key: string, value: string, successToast?: string) {
-    return runOperation(
-      (current) => ({
-        key,
-        value,
-        expectedRevision: current.revision,
-        expectedDeviceGeneration: current.deviceGeneration || "",
-        clientRequestId: requestId("iio"),
-      }),
-      successToast,
-    );
+  function submitSingle(key: string, value: string, successToast?: string) {
+    return runOperation({ key, value }, successToast);
   }
 
-  async function submitComposite(settings: Record<string, string>, successToast?: string) {
-    return runOperation(
-      (current) => ({
-        settings,
-        expectedRevision: current.revision,
-        expectedDeviceGeneration: current.deviceGeneration || "",
-        clientRequestId: requestId("cfg"),
-      }),
-      successToast,
-    );
+  function submitComposite(settings: Record<string, string>, successToast?: string) {
+    return runOperation({ settings }, successToast);
   }
 
   async function captureFeature() {
@@ -243,16 +227,11 @@ export function useSensorTelemetry(sensorId: Ref<string>) {
     soundCaptureState.value = "running";
     soundCaptureMessage.value = "正在通过 RS485 采集 4096 点声音波形…";
 
-    opAbort?.abort();
-    const controller = new AbortController();
-    opAbort = controller;
-    operationBusy.value = true;
-    operationError.value = "";
-
+    const signal = beginOperation();
     try {
       let op: DeviceOperation;
       if (record.operationId) {
-        op = await apiClient.getIioOperation(current.sensorId, record.operationId, controller.signal);
+        op = await apiClient.getIioOperation(current.sensorId, record.operationId, signal);
       } else {
         op = await apiClient.submitIioOperation(
           current.sensorId,
@@ -263,19 +242,20 @@ export function useSensorTelemetry(sensorId: Ref<string>) {
             expectedDeviceGeneration: record.deviceGeneration,
             clientRequestId: record.clientRequestId,
           },
-          controller.signal,
+          signal,
         );
+        signal.throwIfAborted();
         const updated: PendingSoundCapture = { ...record, operationId: op.id };
         savePendingSoundCapture(updated);
         pendingSound.value = updated;
       }
-      lastOperation.value = op;
-      const done = await pollOperationUntilDone(current.sensorId, op, controller.signal);
-      lastOperation.value = done;
+      const done = await pollOperationUntilDone(current.sensorId, op, signal);
+      signal.throwIfAborted();
 
       if (done.state === "succeeded") {
         if (done.result) applyTelemetry(done.result);
         else await fetchOnce(true);
+        signal.throwIfAborted();
         const matched =
           (done.result?.soundBatch && validSoundBatch(done.result.soundBatch)
             ? done.result.soundBatch
@@ -284,24 +264,22 @@ export function useSensorTelemetry(sensorId: Ref<string>) {
         if (matched) {
           capturedSoundBatch.value = matched;
         }
-        clearPendingSoundCapture(current.sensorId);
-        pendingSound.value = null;
         soundCaptureState.value = "succeeded";
         soundCaptureMessage.value = done.message || "声音批次采集完成（4096 点 @ 16 kHz）";
         notify(soundCaptureMessage.value, "ok");
       } else {
-        clearPendingSoundCapture(current.sensorId);
-        pendingSound.value = null;
         soundCaptureState.value = "failed";
         const msg = done.report?.error?.message || done.message || "声音采集失败";
         soundCaptureMessage.value = msg;
         operationError.value = msg;
         notify(msg, "danger", 6000);
       }
+      clearPendingSoundCapture(current.sensorId);
+      pendingSound.value = null;
       void refreshSnapshot(true);
       return done;
     } catch (err) {
-      if (!controller.signal.aborted) {
+      if (!signal.aborted) {
         const msg = handleWriteError(err, "声音采集请求失败");
         soundCaptureState.value = "failed";
         soundCaptureMessage.value = msg;
@@ -309,10 +287,7 @@ export function useSensorTelemetry(sensorId: Ref<string>) {
       }
       return null;
     } finally {
-      if (opAbort === controller) {
-        opAbort = undefined;
-        operationBusy.value = false;
-      }
+      endOperation(signal);
     }
   }
 
@@ -359,7 +334,7 @@ export function useSensorTelemetry(sensorId: Ref<string>) {
     document.addEventListener("visibilitychange", onVisibility);
   }
 
-  onUnmounted(() => {
+  onScopeDispose(() => {
     stopped = true;
     clearTimeout(timer);
     pendingFetch?.abort();

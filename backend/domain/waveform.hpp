@@ -1,6 +1,5 @@
 #pragma once
 #include "domain/operation.hpp"
-#include <functional>
 #include <variant>
 namespace edgesense {
 
@@ -47,17 +46,6 @@ struct WaveformHistory {
   std::vector<WaveformHistoryEntry> entries; // 按序号连续排列的历史记录列表。
 };
 
-// 支持波形采集的端点角色集合。
-inline constexpr std::array waveform_roles{DeviceRole::raw, DeviceRole::sound};
-
-// 返回波形角色在 waveform_roles 中的顺序下标（raw → 0，sound → 1）；非波形角色（如 feature）返回 nullopt。
-inline constexpr std::optional<std::size_t> waveform_role_ordinal(DeviceRole role) noexcept {
-  for (std::size_t idx = 0; idx < waveform_roles.size(); ++idx) {
-    if (waveform_roles[idx] == role) return idx;
-  }
-  return std::nullopt;
-}
-
 // 原始三轴振动波形采样负载。
 struct VibrationSamples {
   std::vector<std::array<std::int16_t, 3>> counts; // 依次保存 X、Y、Z，三轴属于同一个 IIO 记录。
@@ -77,24 +65,20 @@ struct WaveformBatch {
   std::string completed_at;                    // 批次完成时的主机 UTC ISO 字符串，例 "2026-11-16T03:20:10Z"。
   std::optional<std::int64_t> completed_utc_us;// 批次完成时的主机 Unix UTC 微秒时间戳。
   std::string source_clock;                    // IIO 样本时间戳时钟源名称，例 "realtime"、"monotonic"、"boottime" 或 "unknown"。
-  WaveformSource source = WaveformSource::manual; // 批次采集来源（自动流或手动采集）。
-  double sample_rate_hz = 0;                   // 换算后的实际采样率，单位 Hz。
   std::int64_t first_iio_timestamp_ns = 0;     // 首个样本的 IIO 源时间戳，单位 ns。
   std::int64_t last_iio_timestamp_ns = 0;      // 末个样本的 IIO 源时间戳，单位 ns。
   WaveformStatus quality;                      // 驱动侧本批完成后的质量与计数统计。
   WaveformSamples samples;                     // 实际的振动或声音样本数组。
+
+  // 以已验收的驱动完成记录为准，避免批次元数据与质量报告不一致。
+  WaveformSource source() const { return static_cast<WaveformSource>(quality.source); }
+  double sample_rate_hz() const { return quality.sampling_rate_millihz / 1000.0; }
 };
 
 // 单次波形采集操作的返回结果。
 struct WaveformCaptureOutcome {
   std::shared_ptr<const WaveformBatch> batch; // 采集成功时发布的批次数据；失败为空。
   OperationReport report;                     // 操作执行过程、状态快照与错误报告。
-};
-
-// 描述某项设备能力（采集、配置、升级等）的支持与当前可用状态。
-struct CaptureAvailability {
-  bool supported = false; // 当前设备型号是否支持该能力。
-  std::optional<Error> unavailable = Error{"initializing", "等待设备就绪"}; // 当前不可用原因；nullopt 表示可用。
 };
 
 // 单个波形端点（raw 或 sound）聚合的实时观测快照。
@@ -112,8 +96,5 @@ struct WaveformObservation {
   std::optional<Error> stream_error;               // 自动连续波形流最近一次错误。
   CaptureAvailability capture;                     // 该波形路线的支持情况与可用性。
 };
-
-// 先发布准备阶段期限，准备好后更新为本批收流期限。
-using CaptureDeadlineObserver = std::function<void(std::chrono::steady_clock::time_point)>;
 
 } // namespace edgesense

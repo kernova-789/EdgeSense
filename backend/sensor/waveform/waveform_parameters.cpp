@@ -40,19 +40,23 @@ Result<std::uint32_t> read_raw_rate(IioDeviceIo &io, const DeviceMapping &mappin
   return {static_cast<std::uint32_t>(std::llround(*value.data * 1000)), std::nullopt};
 }
 
-Result<std::size_t> read_max_supported_raw_count(IioDeviceIo &io, const DeviceMapping &mapping) {
+// 指定点数时检查是否受支持；连续流未指定点数时取最大值。两种情况都校验完整列表。
+Result<std::size_t> read_supported_raw_count(IioDeviceIo &io, const DeviceMapping &mapping,
+    std::optional<std::size_t> requested = {}) {
   const auto available = io.read_text(mapping.feature_path / "sensor_raw_batch_samples_available");
   if (!available) return failure<std::size_t>(*available.error);
   std::istringstream options(*available.data);
-  std::size_t maximum = 0;
+  std::size_t selected = 0;
   for (std::string token; options >> token;) {
     const auto option = parse_integer(token);
     if (!option || !raw_sample_count_valid(*option.data))
       return failure<std::size_t>("invalid_raw_available", "驱动振动点数列表无效");
-    maximum = std::max(maximum, static_cast<std::size_t>(*option.data));
+    const auto count = static_cast<std::size_t>(*option.data);
+    if (!requested || count == *requested) selected = std::max(selected, count);
   }
-  if (maximum == 0) return failure<std::size_t>("invalid_raw_available", "驱动振动点数列表为空");
-  return {maximum, std::nullopt};
+  if (selected) return {selected, std::nullopt};
+  if (requested) return failure<std::size_t>("unsupported_raw_parameters", "设备不支持所请求的振动点数");
+  return failure<std::size_t>("invalid_raw_available", "驱动振动点数列表为空");
 }
 
 // value 填 "default"（沿用驱动当前 sensor_raw_batch_samples）或 1024～32768 的二次幂文本，例 "4096"。
@@ -65,19 +69,7 @@ Result<std::size_t> read_raw_count(IioDeviceIo &io, const DeviceMapping &mapping
   const auto count = parse_integer(value);
   if (!count || !raw_sample_count_valid(*count.data))
     return failure<std::size_t>("unsupported_raw_parameters", "驱动振动批次点数无效");
-
-  const auto available = io.read_text(mapping.feature_path / "sensor_raw_batch_samples_available");
-  if (!available) return failure<std::size_t>(*available.error);
-  std::istringstream options(*available.data);
-  bool supported = false;
-  for (std::string token; options >> token;) {
-    const auto option = parse_integer(token);
-    if (!option || !raw_sample_count_valid(*option.data))
-      return failure<std::size_t>("invalid_raw_available", "驱动振动点数列表无效");
-    supported |= *option.data == *count.data;
-  }
-  if (!supported) return failure<std::size_t>("unsupported_raw_parameters", "设备不支持所请求的振动点数");
-  return {static_cast<std::size_t>(*count.data), std::nullopt};
+  return read_supported_raw_count(io, mapping, static_cast<std::size_t>(*count.data));
 }
 
 // 覆盖最慢 2400 baud 串口下的完整采样、数据包线速传输（8N1 每字节 10 位）及驱动启动/恢复余量。
@@ -111,7 +103,7 @@ Result<std::size_t> read_waveform_stream_buffer_length(IioDeviceIo &io, const De
     if (const auto error = verify_sound_parameters(io, mapping)) return failure<std::size_t>(*error);
     return {std::size_t{8192}, std::nullopt};
   }
-  const auto max_samples = read_max_supported_raw_count(io, mapping);
+  const auto max_samples = read_supported_raw_count(io, mapping);
   if (!max_samples) return max_samples;
   if (const auto scales = read_raw_acceleration_scales(io, mapping); !scales)
     return failure<std::size_t>(*scales.error);
@@ -150,8 +142,7 @@ std::optional<Error> verify_waveform_parameters(IioDeviceIo &io, const DeviceMap
       return Error{"invalid_sound_quality", "驱动完成状态的声音采样率与本次任务不符"};
     return verify_sound_parameters(io, mapping);
   }
-  if (completed.sampling_rate_millihz < minimum_raw_rate_millihz ||
-      completed.sampling_rate_millihz > maximum_raw_rate_millihz)
+  if (!valid_waveform_sampling_rate_millihz(role, completed.sampling_rate_millihz))
     return Error{"invalid_raw_quality", "驱动完成状态未确认有效振动采样率"};
   if (completed.sampling_rate_millihz != parameters.rate_millihz)
     return Error{"capture_context_changed", "驱动以不同于准备阶段的采样率完成振动采集"};

@@ -38,6 +38,14 @@ export const SAMPLE_RATES: readonly number[] = [
   533.34, 888.9, 1066.68, 1333.35, 2666.7, 2963, 5333.4, 8889, 13333.5, 26667,
 ];
 
+/** 内部采样长度按索引写入，原始批次则直接写点数，且受型号限制。 */
+export const SAMPLE_COUNTS: readonly number[] = [1024, 2048, 4096, 8192, 16384, 32768];
+export const INTERVAL_RANGE_MS = { min: 100, max: 60_000 } as const;
+
+export function rawBatchSamples(model: SensorModel) {
+  return model === "xyzs" ? SAMPLE_COUNTS : [1024];
+}
+
 const axes = ["x", "y", "z"] as const;
 
 function axisFeatures(
@@ -197,9 +205,7 @@ function modeOptions(model: SensorModel) {
   ];
 }
 function rawBatchSampleOptions(model: SensorModel) {
-  const counts =
-    model === "xyzs" ? [1024, 2048, 4096, 8192, 16384, 32768] : [1024];
-  return counts.map((count) => ({
+  return rawBatchSamples(model).map((count) => ({
     value: String(count),
     label: `${count} 点`,
   }));
@@ -214,7 +220,7 @@ const binaryOptions = [
 ];
 
 function acquisitionDefinitions(model: SensorModel): IioDefinition[] {
-  const windowBounds = { min: 100, max: 60000, step: 1 };
+  const windowBounds = { ...INTERVAL_RANGE_MS, step: 1 };
   const result = [
     featureSetting(
       "sensor_acquisition_mode",
@@ -444,14 +450,12 @@ function acquisitionDefinitions(model: SensorModel): IioDefinition[] {
       "传感器参数",
       "readwrite",
       "enum",
-      "普通采样长度编码；不改变原始定长批次固定的 1024 组 XYZ。",
+      "普通采样长度编码，与原始振动批次点数独立设置。",
       {
-        options: [1024, 2048, 4096, 8192, 16384, 32768].map(
-          (length, index) => ({
-            value: String(index),
-            label: `${length} 点 · 索引 ${index}`,
-          }),
-        ),
+        options: SAMPLE_COUNTS.map((length, index) => ({
+          value: String(index),
+          label: `${length} 点 · 索引 ${index}`,
+        })),
         effect: "写后读回确认；不额外发送保存重启，掉电保持由传感器固件决定。",
       },
     ),
@@ -567,12 +571,12 @@ const rawStatuses = [
   [
     "raw_batch_packets",
     "当前或最近批次有效包数",
-    "包含排空阶段有效包，正常完成为 16。",
+    "包含排空阶段有效包，完整批次每 64 组 XYZ 对应一包。",
   ],
   [
     "raw_batch_samples",
     "定长批次 XYZ 组数",
-    "当前固定为 1024，与普通采样长度设置无关。",
+    "当前批次的 XYZ 组数，与普通采样长度设置无关。",
   ],
   [
     "raw_ignored_bytes",

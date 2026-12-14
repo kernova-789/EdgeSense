@@ -24,6 +24,7 @@ import HistoryReplayPanel from "../components/HistoryReplayPanel.vue";
 import SensorConfigPanel from "../components/SensorConfigPanel.vue";
 import { useSensorTelemetry } from "../telemetry/useSensorTelemetry";
 import { computeSpectrum } from "../telemetry/fft";
+import { rawBatchSamples } from "../telemetry/iio";
 import { validRawBatch, type RawBatch } from "../telemetry/types";
 import { snapshot } from "../store/appStore";
 import {
@@ -169,9 +170,9 @@ const canManualFeature = computed(
 );
 
 const availableRawChoices = computed(() => {
-  const list = telemetry.value?.configuration?.schedule.availableRawBatchSamples ?? [
-    1024, 2048, 4096, 8192, 16384, 32768,
-  ];
+  const current = telemetry.value;
+  const list = current?.configuration?.schedule.availableRawBatchSamples ??
+    (current ? rawBatchSamples(current.model) : []);
   return [
     { value: "default", label: `默认点数 (${telemetry.value?.configuration?.schedule.rawBatchSamples ?? 1024})` },
     ...list.map((n) => ({ value: String(n), label: `${n} 点` })),

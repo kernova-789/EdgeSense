@@ -43,7 +43,6 @@ public:
                              const std::string &device_generation, const std::string &operation_id);
   bool record_waveform(const SensorConfig &sensor, DeviceRole role,
                        std::shared_ptr<const WaveformBatch> batch);
-  bool record_waveform(const SensorConfig &sensor, DeviceRole role, const WaveformBatch &batch);
 
   Result<StorageStatus> status() const;
   Result<edgesense::replay::SeriesSummaryPage> list_series_summaries(
@@ -131,6 +130,9 @@ public:
 #endif
 
 private:
+  template <typename Fn> auto read_replay(Fn fn) const;
+  template <typename Fn> auto write_replay(Fn fn);
+
   struct ReaderSlot {
     mutable std::mutex mutex;
     std::unique_ptr<edgesense::replay::Store> store;

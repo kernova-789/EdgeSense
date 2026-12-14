@@ -200,12 +200,6 @@ bool serve_http(Collector &collector, const HttpConfig &http, const std::atomic<
     return httplib::Server::HandlerResponse::Unhandled;
   });
 
-  const auto sensor_index_for = [&](const std::string &id) -> std::optional<std::size_t> {
-    for (std::size_t index = 0; index < config.sensors.size(); ++index)
-      if (config.sensors.at(index).id == id) return index;
-    return std::nullopt;
-  };
-
   const auto operation_response = [&](httplib::Response &response, std::size_t index, const OperationReply &reply) {
     if (reply.error) {
       error_response(response, http_status_for(reply.disposition), reply.error->code, reply.error->message);
@@ -213,16 +207,15 @@ bool serve_http(Collector &collector, const HttpConfig &http, const std::atomic<
     }
     auto document = operation_json(*reply.operation);
     if (reply.operation->state == "succeeded") {
-      const auto observation = collector.observation(index);
+      auto observation = collector.observation(index);
       const auto kind = reply.operation->report.kind;
       if (kind == OperationKind::batch_capture) {
-        auto result_obs = observation;
-        auto &wf = result_obs.waveform(reply.operation->report.route);
+        auto &wf = observation.waveform(reply.operation->report.route);
         const auto matched = (wf.batch && wf.batch->operation_id == reply.operation->id) ? wf.batch :
             ((wf.manual_batch && wf.manual_batch->operation_id == reply.operation->id) ? wf.manual_batch : nullptr);
         if (matched) {
           wf.batch = matched;
-          document["result"] = telemetry_json(config, index, result_obs, has_storage);
+          document["result"] = telemetry_json(config, index, observation, has_storage);
         }
       } else if (observation.device_generation == reply.operation->request.expected_device_generation) {
         document["result"] = telemetry_json(config, index, observation, has_storage);
@@ -233,7 +226,7 @@ bool serve_http(Collector &collector, const HttpConfig &http, const std::atomic<
 
   server.Post(R"(/api/v1/sensors/([A-Za-z0-9_-]+)/iio/operations)",
       [&](const httplib::Request &request, httplib::Response &response) {
-    const auto index = sensor_index_for(request.matches[1].str());
+    const auto index = config.sensor_index(request.matches[1].str());
     if (!index) { error_response(response, 404, "sensor_not_found", "传感器不存在"); return; }
     OperationRequest operation;
     if (!parse_operation_body(request.body, operation)) {
@@ -248,7 +241,7 @@ bool serve_http(Collector &collector, const HttpConfig &http, const std::atomic<
 
   server.Get(R"(/api/v1/sensors/([A-Za-z0-9_-]+)/iio/operations/([A-Za-z0-9_-]+))",
       [&](const httplib::Request &request, httplib::Response &response) {
-    const auto index = sensor_index_for(request.matches[1].str());
+    const auto index = config.sensor_index(request.matches[1].str());
     if (!index) { error_response(response, 404, "sensor_not_found", "传感器不存在"); return; }
     operation_response(response, *index, collector.operation(*index, request.matches[2].str()));
   });
@@ -292,7 +285,7 @@ bool serve_http(Collector &collector, const HttpConfig &http, const std::atomic<
 
   server.Get(R"(/api/v1/sensors/([A-Za-z0-9_-]+)/telemetry)",
              [&](const httplib::Request &request, httplib::Response &response) {
-    const auto index = sensor_index_for(request.matches[1].str());
+    const auto index = config.sensor_index(request.matches[1].str());
     if (!index) { error_response(response, 404, "sensor_not_found", "传感器不存在"); return; }
     json_response(response, telemetry_json(config, *index, collector.observation(*index), has_storage));
   });

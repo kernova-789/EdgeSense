@@ -196,6 +196,9 @@ export function toShanghaiDateTimeInput(ms: number): string {
   return new Date(ms + 8 * 3600_000).toISOString().slice(0, 19);
 }
 
-export function parseShanghaiDateTimeInputUs(text: string): number {
-  return Date.parse(`${text}+08:00`) * 1000;
+export function parseShanghaiDateTimeInputUs(text: string, originalUs?: number): number {
+  const us = Date.parse(`${text}+08:00`) * 1000;
+  // 表单只显示到秒。未更改的事件边界保留 Replay 的微秒精度。
+  if (originalUs != null && us === Math.floor(originalUs / 1_000_000) * 1_000_000) return originalUs;
+  return us;
 }

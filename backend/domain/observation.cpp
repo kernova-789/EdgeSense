@@ -5,6 +5,14 @@
 
 namespace edgesense {
 
+std::optional<Error> DeviceObservation::acquisition_error() const {
+  if (acquisition) return std::nullopt;
+  const auto it = properties.find("feature/sensor_acquisition_status");
+  if (it != properties.end() && it->second.error && it->second.error->code == "invalid_acquisition_status")
+    return it->second.error;
+  return Error{"acquisition_status_unavailable", "驱动调度状态不可用"};
+}
+
 bool DeviceObservation::has_fresh_features(int stale_after_ms) const {
   if (!online || !feature.report.succeeded() || !feature.sample_age_ms || !acquisition || !acquisition->state.feature_valid ||
       !feature.report.after_state) return false;

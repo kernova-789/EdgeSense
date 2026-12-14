@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import {
   Search,
   RefreshCw,
@@ -13,10 +13,13 @@ import SignalChart from "./SignalChart.vue";
 import StatusBadge from "./StatusBadge.vue";
 import ModalDialog from "./ModalDialog.vue";
 import { apiClient } from "../api/client";
+import { useLatestRequest } from "../api/useLatestRequest";
 import {
   extractWaveformChannels,
+  nextQuery,
   type HistoryPlot,
   type HistoryRecord,
+  type RecordQuery,
   type HistorySeries,
   type SliceResult,
 } from "../api/types";
@@ -55,17 +58,18 @@ const activePreset = ref<string>("1h");
 const startInput = ref(toShanghaiDateTimeInput(Date.now() - 3600_000));
 const endInput = ref(toShanghaiDateTimeInput(Date.now()));
 
-const loadingCatalog = ref(false);
-const loadingData = ref(false);
+const catalog = useLatestRequest();
+const history = useLatestRequest();
+const batch = useLatestRequest();
+const loadingCatalog = catalog.loading;
+const loadingBatch = batch.loading;
+const loadingData = history.loading;
 const errorText = ref("");
 
-const plot = ref<HistoryPlot | null>(null);
-const records = ref<HistoryRecord[]>([]);
-const recordsHasMore = ref(false);
-const recordsNextCursor = ref<string | null>(null);
-const loadingMoreRecords = ref(false);
-
-const inspectedBatch = ref<HistoryRecord | null>(null);
+const plot = shallowRef<HistoryPlot | null>(null);
+const records = shallowRef<HistoryRecord[]>([]);
+const nextRecords = shallowRef<RecordQuery | null>(null);
+const inspectedBatch = shallowRef<HistoryRecord | null>(null);
 const inspectingId = ref<string | null>(null);
 
 // Slice export modal
@@ -75,8 +79,6 @@ const sliceIncludeEvents = ref(true);
 const sliceBuildAggregates = ref(true);
 const sliceBusy = ref(false);
 const lastSliceResult = ref<SliceResult | null>(null);
-
-let abortCtrl: AbortController | undefined;
 
 const selectedSeries = computed(
   () =>
@@ -106,139 +108,108 @@ function applyPreset(key: string) {
   void queryHistory();
 }
 
-async function loadCatalog() {
-  if (!props.historyEnabled || !props.sensorId) return;
-  loadingCatalog.value = true;
+function clearResults() {
+  history.cancel();
+  batch.cancel();
+  plot.value = null;
+  records.value = [];
+  nextRecords.value = null;
+  inspectedBatch.value = null;
+  inspectingId.value = null;
   errorText.value = "";
-  try {
-    const list = await apiClient.historySeries(props.sensorId);
-    seriesList.value = list;
-    if (list.length === 0) {
-      selectedSeriesKey.value = "";
-      plot.value = null;
-      records.value = [];
-      return;
-    }
-    const preferred =
-      (props.initialDataType && list.find((s) => s.dataType === props.initialDataType)) ||
-      list.find((s) => `${s.dataType}|${s.unit}` === selectedSeriesKey.value) ||
-      list.find((s) => s.dataType === "temp") ||
-      list[0]!;
-    selectedSeriesKey.value = `${preferred.dataType}|${preferred.unit}`;
-
-    if (props.initialStartUs && props.initialEndUs && props.initialEndUs > props.initialStartUs) {
-      activePreset.value = "custom";
-      startInput.value = toShanghaiDateTimeInput(Math.floor(props.initialStartUs / 1000));
-      endInput.value = toShanghaiDateTimeInput(Math.ceil(props.initialEndUs / 1000));
-    } else {
-      const endMs = Math.ceil(preferred.endUs / 1000) + 1000;
-      const startMs = Math.max(Math.floor(preferred.startUs / 1000), endMs - 3600_000);
-      startInput.value = toShanghaiDateTimeInput(startMs);
-      endInput.value = toShanghaiDateTimeInput(endMs);
-    }
-    await queryHistory();
-  } catch (err) {
-    errorText.value = err instanceof Error ? err.message : "加载历史指标目录失败";
-  } finally {
-    loadingCatalog.value = false;
-  }
 }
 
-async function queryHistory() {
+function loadCatalog() {
+  catalog.cancel();
+  clearResults();
+  seriesList.value = [];
+  if (!props.historyEnabled || !props.sensorId) return;
+  return catalog.run(
+    (signal) => apiClient.historySeries(props.sensorId, signal),
+    selectSeries,
+    (err) => { errorText.value = err instanceof Error ? err.message : "加载历史指标目录失败"; },
+  );
+}
+
+function selectSeries(list: HistorySeries[]) {
+  seriesList.value = list;
+  if (!list.length) return;
+  const preferred =
+    (props.initialDataType && list.find((s) => s.dataType === props.initialDataType)) ||
+    list.find((s) => `${s.dataType}|${s.unit}` === selectedSeriesKey.value) ||
+    list.find((s) => s.dataType === "temp") ||
+    list[0]!;
+  selectedSeriesKey.value = `${preferred.dataType}|${preferred.unit}`;
+
+  if (props.initialStartUs != null && props.initialEndUs != null && props.initialEndUs > props.initialStartUs) {
+    activePreset.value = "custom";
+    startInput.value = toShanghaiDateTimeInput(Math.floor(props.initialStartUs / 1000));
+    endInput.value = toShanghaiDateTimeInput(Math.floor(props.initialEndUs / 1000));
+  } else {
+    activePreset.value = "1h";
+    const endMs = Math.ceil(preferred.endUs / 1000) + 1000;
+    const startMs = Math.max(Math.floor(preferred.startUs / 1000), endMs - 3600_000);
+    startInput.value = toShanghaiDateTimeInput(startMs);
+    endInput.value = toShanghaiDateTimeInput(endMs);
+  }
+  void queryHistory();
+}
+
+const selectedRange = computed(() => {
+  const custom = activePreset.value === "custom";
+  const startUs = parseShanghaiDateTimeInputUs(startInput.value, custom ? props.initialStartUs : undefined);
+  const endUs = parseShanghaiDateTimeInputUs(endInput.value, custom ? props.initialEndUs : undefined);
+  return Number.isFinite(startUs) && Number.isFinite(endUs) && startUs < endUs ? { startUs, endUs } : null;
+});
+
+function queryHistory() {
+  clearResults();
   const s = selectedSeries.value;
   if (!s) return;
-  const startUs = parseShanghaiDateTimeInputUs(startInput.value);
-  const endUs = parseShanghaiDateTimeInputUs(endInput.value);
-  if (!Number.isFinite(startUs) || !Number.isFinite(endUs) || endUs <= startUs) {
+  const range = selectedRange.value;
+  if (!range) {
     errorText.value = "请设置合法的起止时间（结束时间须晚于开始时间）。";
     return;
   }
 
-  abortCtrl?.abort();
-  const ctrl = new AbortController();
-  abortCtrl = ctrl;
-  loadingData.value = true;
-  errorText.value = "";
-  inspectedBatch.value = null;
-
-  try {
-    const [plotRes, recRes] = await Promise.all([
-      apiClient.historyPlot(
-        { sensorId: s.sensorId, dataType: s.dataType, unit: s.unit, startUs, endUs },
-        0,
-        360,
-        ctrl.signal,
-      ),
-      apiClient.historyRecords(
-        {
-          sensorId: s.sensorId,
-          dataType: s.dataType,
-          unit: s.unit,
-          startUs,
-          endUs,
-          order: "desc",
-          includePayload: false,
-          limit: 60,
-        },
-        ctrl.signal,
-      ),
-    ]);
-    if (!ctrl.signal.aborted) {
-      plot.value = plotRes;
-      records.value = recRes.items;
-      recordsHasMore.value = recRes.hasMore;
-      recordsNextCursor.value = recRes.nextCursor;
-    }
-  } catch (err) {
-    if (!ctrl.signal.aborted) {
-      errorText.value = err instanceof Error ? err.message : "查询历史回放数据失败";
-    }
-  } finally {
-    if (abortCtrl === ctrl) {
-      abortCtrl = undefined;
-      loadingData.value = false;
-    }
-  }
+  const series = { sensorId: s.sensorId, dataType: s.dataType, unit: s.unit, ...range };
+  const query: RecordQuery = { ...series, order: "desc", includePayload: false, limit: 60 };
+  return history.run(
+    (signal) => Promise.all([
+      apiClient.historyPlot(series, 0, 360, signal),
+      apiClient.historyRecords(query, signal),
+    ]),
+    ([chart, page]) => {
+      plot.value = chart;
+      records.value = page.items;
+      nextRecords.value = nextQuery(query, page);
+    },
+    (err) => { errorText.value = err instanceof Error ? err.message : "查询历史回放数据失败"; },
+  );
 }
 
-async function loadMoreRecords() {
-  const s = selectedSeries.value;
-  if (!s || !recordsNextCursor.value || loadingMoreRecords.value) return;
-  const startUs = parseShanghaiDateTimeInputUs(startInput.value);
-  const endUs = parseShanghaiDateTimeInputUs(endInput.value);
-  loadingMoreRecords.value = true;
-  try {
-    const next = await apiClient.historyRecords({
-      sensorId: s.sensorId,
-      dataType: s.dataType,
-      unit: s.unit,
-      startUs,
-      endUs,
-      order: "desc",
-      includePayload: false,
-      limit: 60,
-      cursor: recordsNextCursor.value,
-    });
-    records.value = [...records.value, ...next.items];
-    recordsHasMore.value = next.hasMore;
-    recordsNextCursor.value = next.nextCursor;
-  } catch (err) {
-    notify(err instanceof Error ? err.message : "加载更多历史记录失败", "danger");
-  } finally {
-    loadingMoreRecords.value = false;
-  }
+function loadMoreRecords() {
+  const query = nextRecords.value;
+  if (!query || loadingData.value) return;
+  return history.run(
+    (signal) => apiClient.historyRecords(query, signal),
+    (page) => {
+      records.value = records.value.concat(page.items);
+      nextRecords.value = nextQuery(query, page);
+    },
+    (err) => notify(err instanceof Error ? err.message : "加载更多历史记录失败", "danger"),
+  );
 }
 
-async function inspectBatch(row: HistoryRecord) {
+function inspectBatch(row: HistoryRecord) {
   if (row.kind !== "block") return;
   inspectingId.value = row.id;
-  try {
-    inspectedBatch.value = await apiClient.historyBatch(row);
-  } catch (err) {
-    notify(err instanceof Error ? err.message : "加载波形批次失败", "danger");
-  } finally {
-    inspectingId.value = null;
-  }
+  inspectedBatch.value = null;
+  return batch.run(
+    (signal) => apiClient.historyBatch(row, signal),
+    (result) => { inspectedBatch.value = result; },
+    (err) => notify(err instanceof Error ? err.message : "加载波形批次失败", "danger"),
+  );
 }
 
 const plotChart = computed(() => {
@@ -348,8 +319,11 @@ function openSliceModal() {
 }
 
 async function submitSliceExport() {
-  const startUs = parseShanghaiDateTimeInputUs(startInput.value);
-  const endUs = parseShanghaiDateTimeInputUs(endInput.value);
+  const range = selectedRange.value;
+  if (!range) {
+    notify("请设置合法的起止时间（结束时间须晚于开始时间）。", "warn");
+    return;
+  }
   if (!sliceFileName.value.trim()) {
     notify("请填写合法的导出文件名", "warn");
     return;
@@ -358,8 +332,7 @@ async function submitSliceExport() {
   try {
     const res = await apiClient.exportHistorySlice({
       fileName: sliceFileName.value.trim(),
-      startUs,
-      endUs,
+      ...range,
       sensorId: props.sensorId,
       includeEvents: sliceIncludeEvents.value,
       buildAggregates: sliceBuildAggregates.value,
@@ -374,10 +347,8 @@ async function submitSliceExport() {
 }
 
 watch(
-  () => [props.sensorId, props.initialDataType, props.historyEnabled] as const,
-  () => {
-    if (props.historyEnabled) void loadCatalog();
-  },
+  () => [props.sensorId, props.initialDataType, props.initialStartUs, props.initialEndUs, props.historyEnabled],
+  loadCatalog,
   { immediate: true },
 );
 </script>
@@ -595,7 +566,7 @@ watch(
             <h3 class="card-title">明细记录列表（最新在前，共显示 {{ records.length }} 条）</h3>
             <p class="card-subtitle">
               {{ isBlockSeries ? "点击任意波形批次行的「查看波形与频谱」可展开完整时域与 FFT 分析" : "按时间倒序展示入库标量记录" }}
-              {{ recordsHasMore ? "（当前窗口记录更多，可缩小时间段精准检索）" : "" }}
+              {{ nextRecords ? "（当前窗口记录更多，可缩小时间段精准检索）" : "" }}
             </p>
           </div>
         </div>
@@ -637,25 +608,25 @@ watch(
                     v-if="row.kind === 'block'"
                     type="button"
                     class="btn btn-secondary btn-sm"
-                    :disabled="inspectingId === row.id"
+                    :disabled="loadingBatch && inspectingId === row.id"
                     @click="inspectBatch(row)"
                   >
                     <Eye :size="14" />
-                    {{ inspectingId === row.id ? "加载中…" : "查看波形与频谱" }}
+                    {{ loadingBatch && inspectingId === row.id ? "加载中…" : "查看波形与频谱" }}
                   </button>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div v-if="recordsHasMore" class="load-more-bar">
+        <div v-if="nextRecords" class="load-more-bar">
           <button
             type="button"
             class="btn btn-secondary btn-sm"
-            :disabled="loadingMoreRecords"
+            :disabled="loadingData"
             @click="loadMoreRecords"
           >
-            {{ loadingMoreRecords ? "正在加载下一页…" : "加载更多历史记录（游标分页）" }}
+            {{ loadingData ? "正在加载下一页…" : "加载更多历史记录（游标分页）" }}
           </button>
         </div>
       </div>

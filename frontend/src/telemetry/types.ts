@@ -1,4 +1,4 @@
-import type { SensorModel } from "./iio";
+import { SAMPLE_COUNTS, type SensorModel } from "./iio";
 
 export interface ApiErrorInfo {
   code: string;
@@ -377,7 +377,7 @@ export function validRawBatch(batch: RawBatch | null): batch is RawBatch {
   if (
     !batch ||
     !batch.complete ||
-    ![1024, 2048, 4096, 8192, 16384, 32768].includes(batch.expectedSamples) ||
+    !SAMPLE_COUNTS.includes(batch.expectedSamples) ||
     batch.unit !== "m/s²" ||
     !Number.isFinite(batch.sampleRate) ||
     batch.sampleRate <= 0

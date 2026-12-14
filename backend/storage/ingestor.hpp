@@ -48,7 +48,6 @@ public:
   void stop();
   bool flush(std::chrono::milliseconds timeout = std::chrono::seconds{10});
 
-  bool enqueue(PreparedStorageBatch batch);
   // device_generation 为设备代次标识，例 "device-9a3f01c8-0-1"；operation_id 为手动采集任务 ID，例 "feature-9a3f01c8-0-1"。
   bool record_periodic_feature(const SensorConfig &sensor, const FeatureObservation &feature,
                                const std::string &device_generation);
@@ -56,7 +55,6 @@ public:
                              const std::string &device_generation, const std::string &operation_id);
   bool record_waveform(const SensorConfig &sensor, DeviceRole role,
                        std::shared_ptr<const WaveformBatch> batch);
-  bool record_waveform(const SensorConfig &sensor, DeviceRole role, const WaveformBatch &batch);
 
   StorageLedger ledger() const;
   Result<edgesense::replay::MaintenanceResult> maintain_now();
@@ -86,7 +84,7 @@ private:
 
   struct QueuedTask {
     std::size_t estimated_bytes = 0;
-    std::variant<PreparedStorageBatch, DeferredFeatureBatch, DeferredWaveformBatch> payload;
+    std::variant<DeferredFeatureBatch, DeferredWaveformBatch> payload{DeferredFeatureBatch{}};
   };
 
   struct FeatureDedupState {
@@ -100,7 +98,7 @@ private:
   bool can_enqueue_locked(std::size_t estimated_bytes) const noexcept;
   void reject_queue_full_locked();
   void push_task_locked(QueuedTask task);
-  static std::optional<PreparedStorageBatch> materialize_task(QueuedTask &task);
+  static std::optional<PreparedStorageBatch> materialize_task(const QueuedTask &task);
 
   void run_writer();
   void run_maintenance();

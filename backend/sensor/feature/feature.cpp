@@ -14,6 +14,48 @@ std::optional<Error> feature_schedule_error(const AcquisitionState &state) {
   return std::nullopt;
 }
 
+// 即使某一项读取失败，也保留该通道其他有效读数，供遥测诊断。
+Measurement read_measurement(AttributeReader &reader, const FeatureChannelSpec &channel, bool inputs_fresh) {
+  Measurement measurement;
+  const auto base = "in_" + channel.channel_name;
+  const auto raw = reader.read(DeviceRole::feature, base + "_raw");
+  if (!raw) measurement.error = raw.error;
+  else {
+    const auto parsed = parse_integer(*raw.data);
+    measurement.raw = parsed.data;
+    measurement.error = parsed.error;
+    const bool temperature = channel.channel_name == "temp";
+    const auto minimum = temperature ? -32768 : 0;
+    const auto maximum = temperature ? 32767 : channel.channel_name == "count6_startup_flags" ? 255 : 65535;
+    if (parsed && (*parsed.data < minimum || *parsed.data > maximum))
+      measurement.error = Error{"invalid_raw_range", "原始特征超出该通道的扫描位宽范围"};
+  }
+
+  const auto read_decimal = [&](const char *suffix, std::optional<double> missing = {}) -> std::optional<double> {
+    const auto attr = reader.read(DeviceRole::feature, base + suffix);
+    if (!attr) {
+      if (missing && attr.error->system_errno == ENOENT) return missing;
+      measurement.error = attr.error;
+      return std::nullopt;
+    }
+    const auto parsed = parse_decimal(*attr.data);
+    if (!parsed) measurement.error = parsed.error;
+    return parsed.data;
+  };
+  measurement.scale = channel.has_scale ? read_decimal("_scale") : 1.0;
+  measurement.offset = read_decimal("_offset", 0.0);
+  if (!inputs_fresh) measurement.error = Error{"input_unavailable", "设备离线、无有效样本年龄或输入已过期"};
+  if (channel.iio_unit == Unit::device_defined)
+    measurement.error = Error{"unit_unconfirmed", "该自定义通道的物理单位/比例尚未确认；保留 raw/scale，物理值待确认"};
+  if (!measurement.error && measurement.raw && measurement.scale && measurement.offset) {
+    const auto converted = convert_feature_value(static_cast<double>(*measurement.raw), *measurement.scale,
+                                                 *measurement.offset, channel.iio_unit, channel.output_unit);
+    measurement.quantity = converted.data;
+    measurement.error = converted.error;
+  }
+  return measurement;
+}
+
 } // namespace
 
 // 调用者提供真实 scale/offset 和通道单位，本函数只负责检查与计算。
@@ -54,8 +96,7 @@ FeatureObservation observe_features(AttributeReader &reader, const std::vector<F
     if (!initial_state) return initial_state.error;
     operation.before(*initial_state.data);
     operation.phase(OperationPhase::reading);
-    const auto read_feature_attribute = [&](const std::string &path) { return reader.read(DeviceRole::feature, path); };
-    const auto age = read_feature_attribute("sensor_sample_age_ms");
+    const auto age = reader.read(DeviceRole::feature, "sensor_sample_age_ms");
     result.age_observed_at = std::chrono::steady_clock::now();
     const auto wall_time = std::chrono::system_clock::now();
     std::optional<Error> age_error;
@@ -73,51 +114,8 @@ FeatureObservation observe_features(AttributeReader &reader, const std::vector<F
     }
     const bool inputs_fresh = online && initial_state.data->state.feature_valid && !age_error && result.sample_age_ms &&
         *result.sample_age_ms < static_cast<std::uint64_t>(stale_after_ms);
-    for (const auto &channel_spec : channels) {
-      Measurement measurement;
-      const auto attribute_base = "in_" + channel_spec.channel_name;
-      const auto raw_attribute = read_feature_attribute(attribute_base + "_raw");
-      if (!raw_attribute) measurement.error = raw_attribute.error;
-      else {
-        const auto parsed_raw = parse_integer(*raw_attribute.data);
-        measurement.raw = parsed_raw.data;
-        measurement.error = parsed_raw.error;
-        if (parsed_raw) {
-          const auto minimum_raw = channel_spec.channel_name == "temp" ? -32768 : 0;
-          const auto maximum_raw = channel_spec.channel_name == "temp" ? 32767 :
-              channel_spec.channel_name == "count6_startup_flags" ? 255 : 65535;
-          if (*parsed_raw.data < minimum_raw || *parsed_raw.data > maximum_raw)
-            measurement.error = Error{"invalid_raw_range", "原始特征超出该通道的扫描位宽范围"};
-        }
-      }
-      if (channel_spec.has_scale) {
-        const auto scale_attribute = read_feature_attribute(attribute_base + "_scale");
-        if (!scale_attribute) measurement.error = scale_attribute.error;
-        else {
-          const auto parsed_scale = parse_decimal(*scale_attribute.data);
-          measurement.scale = parsed_scale.data;
-          if (!parsed_scale) measurement.error = parsed_scale.error;
-        }
-      } else measurement.scale = 1.0;
-      const auto offset_attribute = read_feature_attribute(attribute_base + "_offset");
-      if (offset_attribute) {
-        const auto parsed_offset = parse_decimal(*offset_attribute.data);
-        measurement.offset = parsed_offset.data;
-        if (!parsed_offset) measurement.error = parsed_offset.error;
-      } else if (offset_attribute.error->system_errno == ENOENT) measurement.offset = 0.0;
-      else measurement.error = offset_attribute.error;
-      if (!inputs_fresh) measurement.error = Error{"input_unavailable", "设备离线、无有效样本年龄或输入已过期"};
-      if (channel_spec.iio_unit == Unit::device_defined)
-        measurement.error = Error{"unit_unconfirmed", "该自定义通道的物理单位/比例尚未确认；保留 raw/scale，物理值待确认"};
-      if (!measurement.error && measurement.raw && measurement.scale && measurement.offset) {
-        const auto conversion_result = convert_feature_value(static_cast<double>(*measurement.raw), *measurement.scale,
-                                                    *measurement.offset, channel_spec.iio_unit,
-                                                    channel_spec.output_unit);
-        measurement.quantity = conversion_result.data;
-        measurement.error = conversion_result.error;
-      }
-      result.measurements[channel_spec.channel_name] = std::move(measurement);
-    }
+    for (const auto &channel : channels)
+      result.measurements[channel.channel_name] = read_measurement(reader, channel, inputs_fresh);
 
     operation.phase(OperationPhase::validating);
     const auto final_state = reader.acquisition_snapshot();
@@ -138,12 +136,7 @@ FeatureObservation observe_features(AttributeReader &reader, const std::vector<F
 
 std::optional<Error> feature_capture_precondition(const DeviceObservation &device) {
   if (!device.online) return Error{"offline", "设备尚未上线"};
-  if (!device.acquisition) {
-    const auto status = device.properties.find("feature/sensor_acquisition_status");
-    if (status != device.properties.end() && status->second.error &&
-        status->second.error->code == "invalid_acquisition_status") return status->second.error;
-    return Error{"acquisition_status_unavailable", "驱动调度状态不可用"};
-  }
+  if (auto error = device.acquisition_error()) return error;
   return feature_schedule_error(device.acquisition->state);
 }
 
@@ -205,7 +198,6 @@ FeatureCaptureOutcome capture_feature(IioDeviceIo &io, const DeviceMapping &mapp
     if (observed.report.after_state) operation.after(*observed.report.after_state);
     if (!observed.report.succeeded())
       return observed.report.error.value_or(Error{"feature_capture_failed", "驱动未发布有效的新特征快照"});
-    observed.report.kind = OperationKind::feature_capture;
     captured = std::move(observed);
     return std::nullopt;
   });

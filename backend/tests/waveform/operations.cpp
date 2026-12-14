@@ -139,6 +139,7 @@ WaveformCaptureOutcome success(const DeviceOperation &task) {
   batch->id = "batch-" + id;
   batch->operation_id = id;
   batch->device_generation = task.request.expected_device_generation;
+  batch->quality.source = 2;
   if (task.report.route == DeviceRole::sound) batch->samples.emplace<SoundSamples>();
   WaveformCaptureOutcome outcome;
   outcome.batch = std::move(batch);
@@ -180,6 +181,19 @@ void request_boundaries() {
   check(operations.submit_operation(0, invalid).disposition == OperationDisposition::invalid_request, "unsafe request id accepted");
   check(operations.submit_operation(2, request(operations, "unknown")).disposition == OperationDisposition::not_found, "unknown sensor accepted");
   check(operations.operation(0, "missing").disposition == OperationDisposition::not_found, "missing operation guessed");
+  invalid = request(operations, "disabled");
+  invalid.attribute_key = "feature/sensor_raw_capture";
+  invalid.requested_value = "invalid";
+  const auto disabled = operations.submit_operation(0, invalid);
+  check(disabled.disposition == OperationDisposition::unsupported && disabled.error &&
+        disabled.error->code == "raw_capture_disabled", "disabled route must take precedence over value validation");
+  invalid.settings = {{"feature/sensor_acquisition_mode", "invalid"}};
+  const auto config_disabled = operations.submit_operation(0, invalid);
+  check(config_disabled.error && config_disabled.error->code == "configuration_disabled",
+        "disabled configuration must take precedence over mixed arguments");
+  invalid.settings = {{"feature/sensor_firmware_update", "1"}};
+  const auto ota = operations.submit_operation(0, invalid);
+  check(ota.error && ota.error->code == "firmware_update_disabled", "configuration masked OTA rejection");
   check(executed == 0, "rejected request reached executor");
 }
 
@@ -218,6 +232,10 @@ void independent_serial_queues_and_idempotency() {
         "same id with changed parameters not rejected");
   const auto waiting = operations.submit_operation(0, request(operations, "waiting"));
   check(waiting.operation.has_value(), "one waiting task not accepted");
+  const auto repeated = operations.submit_operation(0, request(operations, "waiting"));
+  check(repeated.disposition == OperationDisposition::accepted && repeated.operation &&
+        repeated.operation->id == waiting.operation->id && repeated.operation->state == "queued",
+        "retry must find the queued task even at capacity");
   check(operations.submit_operation(0, request(operations, "overflow")).disposition == OperationDisposition::conflict, "unbounded pending queue");
   const auto other = operations.submit_operation(1, request(operations, "once", 1));
   check(other.operation && other.operation->id != first.operation->id,
@@ -340,6 +358,26 @@ void replacement_during_cleanup() {
   check(!operations.observations().at(0).sound.cleanup_required, "replacement inherited old task cleanup flag");
 }
 
+void reject_incomplete_results() {
+  Fixture fixture;
+  Collector operations(fixture.config, [](auto, const DeviceOperation &task, const auto &, const auto &) {
+    WaveformCaptureOutcome result;
+    if (task.request.client_request_id == "wrong-route")
+      result.batch = std::make_shared<WaveformBatch>(); // 默认三轴负载，不能作为声音批次发布。
+    return result;
+  });
+  operations.collect_once();
+  operations.start();
+  for (const auto *id : {"missing", "wrong-route"}) {
+    const auto reply = operations.submit_operation(0, request(operations, id));
+    check(reply.operation.has_value(), "invalid-result fixture rejected the request");
+    const auto task = terminal(operations, 0, reply.operation->id);
+    const auto sound = operations.observation(0).sound;
+    check(task.state == "failed" && task.report.error && task.report.error->code == "incomplete_waveform_batch" &&
+          !sound.batch && !sound.manual_batch && !sound.busy, "invalid waveform escaped into the snapshot");
+  }
+}
+
 void exceptions_and_stopping() {
   Fixture fixture;
   Collector throwing(fixture.config, [](auto, const auto &, const auto &, const auto &) -> WaveformCaptureOutcome {
@@ -449,6 +487,10 @@ void bounded_retention_preserves_first_request() {
   check(recent.disposition == OperationDisposition::found &&
         recent.operation && recent.operation->id == latest_id,
         "latest request lost idempotency record");
+  const auto reused = operations.submit_operation(0, request(operations, "bounded-0"));
+  check(reused.disposition == OperationDisposition::accepted && reused.operation &&
+        reused.operation->id != first_id && terminal(operations, 0, reused.operation->id).state == "succeeded",
+        "request index retained an evicted task");
 }
 
 void multi_mode_stream_feature_and_configuration_operations() {
@@ -465,11 +507,7 @@ void multi_mode_stream_feature_and_configuration_operations() {
 
   Collector::Executors executors;
   executors.waveform = [](auto, const DeviceOperation &task, const auto &, const auto &) {
-    auto out = success(task);
-    out.batch = std::make_shared<WaveformBatch>(*out.batch);
-    auto mutable_batch = std::const_pointer_cast<WaveformBatch>(out.batch);
-    mutable_batch->source = WaveformSource::manual;
-    return out;
+    return success(task);
   };
   executors.feature = [&](std::size_t, const DeviceOperation &, const auto &, const auto &) {
     const auto f = fixture.first_feature();
@@ -551,7 +589,6 @@ void multi_mode_stream_feature_and_configuration_operations() {
       batch->id = prefix + "-" + std::to_string(++seq);
       batch->revision = rev;
       batch->device_generation = gen;
-      batch->source = WaveformSource::automatic;
       batch->source_clock = "realtime";
       batch->completed_at = utc_now();
       batch->quality.id = seq;
@@ -620,8 +657,8 @@ void multi_mode_stream_feature_and_configuration_operations() {
   until([&] {
     const auto obs = collector.observation(0);
     return obs.raw.streaming && obs.sound.streaming &&
-           obs.raw.batch && obs.raw.batch->source == WaveformSource::automatic &&
-           obs.sound.batch && obs.sound.batch->source == WaveformSource::automatic;
+           obs.raw.batch && obs.raw.batch->source() == WaveformSource::automatic &&
+           obs.sound.batch && obs.sound.batch->source() == WaveformSource::automatic;
   }, "automatic raw/sound streams did not publish batches in alternating mode");
 
   // 3. 自动收流期间执行手动单次声音与振动采集。
@@ -667,6 +704,7 @@ int main() {
     recovery_blocks_waiting_and_new_work();
     mixed_route_serialization_and_cleanup();
     replacement_during_cleanup();
+    reject_incomplete_results();
     exceptions_and_stopping();
     control_readback_survives_failure_and_retries_on_online_edge();
     bounded_retention_preserves_first_request();

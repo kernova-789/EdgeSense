@@ -51,6 +51,7 @@ struct DeviceObservation {
   WaveformObservation &waveform(DeviceRole role);
   const WaveformObservation &waveform(DeviceRole role) const;
 
+  std::optional<Error> acquisition_error() const;
   bool has_fresh_features(int stale_after_ms) const;
   bool has_ready_features(int stale_after_ms) const;
   bool has_fresh_waveform(DeviceRole role, int stale_after_ms) const;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   Bell,
@@ -18,12 +18,13 @@ import {
 import StatusBadge from "../components/StatusBadge.vue";
 import ModalDialog from "../components/ModalDialog.vue";
 import { apiClient } from "../api/client";
+import { useLatestRequest } from "../api/useLatestRequest";
+import { nextQuery } from "../api/types";
 import type {
+  EventQuery,
   HistoryRecord,
-  ReplayAssessment,
   ReplayEvent,
   ReplayEventsPage,
-  ReplaySeverity,
 } from "../api/types";
 import { applySnapshot, handleWriteError, notify, snapshot } from "../store/appStore";
 import {
@@ -48,20 +49,10 @@ function parseTab(raw: unknown): EventsTab {
   return "alarms";
 }
 
-const activeTab = ref<EventsTab>(parseTab(route.query.tab));
-watch(
-  () => route.query.tab,
-  (val) => {
-    activeTab.value = parseTab(val);
-  },
-);
+const activeTab = computed(() => parseTab(route.query.tab));
 
 function setTab(tab: EventsTab) {
-  activeTab.value = tab;
   void router.replace({ path: "/events", query: { tab } });
-  if (tab === "replay" && !eventsPage.value) {
-    void loadReplayEvents();
-  }
 }
 
 // --- TAB 1: Real-time Monitor Alarms ---
@@ -107,29 +98,34 @@ const historyEnabled = computed(() => Boolean(snapshot.value?.serviceCapabilitie
 const replayLifecycle = ref<"active" | "revoked" | "all">("active");
 const replaySensorFilter = ref("");
 const replayRangeHours = ref(24);
-const eventsPage = ref<ReplayEventsPage | null>(null);
-const loadingEvents = ref(false);
-const loadingMoreEvents = ref(false);
+const eventsPage = shallowRef<ReplayEventsPage | null>(null);
+let nextEvents: EventQuery | null = null;
+const events = useLatestRequest();
+const loadingEvents = events.loading;
 
 const evidenceModalOpen = ref(false);
 const evidenceEvent = ref<ReplayEvent | null>(null);
 const evidenceRecords = ref<HistoryRecord[]>([]);
-const loadingEvidence = ref(false);
+const evidence = useLatestRequest();
+const loadingEvidence = evidence.loading;
 
 const createEventOpen = ref(false);
 const reviseTarget = ref<ReplayEvent | null>(null);
-const createEventForm = reactive({
-  sensorId: "",
-  dataType: "velocity_x_rms",
-  startInput: toShanghaiDateTimeInput(Date.now() - 1800_000),
-  endInput: toShanghaiDateTimeInput(Date.now()),
-  assessment: "warning" as ReplayAssessment,
-  severity: "warning" as ReplaySeverity,
-  eventType: "manual.inspection",
-  description: "",
-  actor: "operator",
-  reason: "人工复核标定事件",
-});
+function eventForm(event?: ReplayEvent) {
+  const now = Date.now();
+  return {
+    sensorId: event?.sensorId ?? snapshot.value?.sensors[0]?.id ?? "",
+    dataType: event?.dataType ?? "velocity_x_rms",
+    startInput: toShanghaiDateTimeInput(event ? Math.floor(event.startUs / 1000) : now - 1800_000),
+    endInput: toShanghaiDateTimeInput(event ? Math.floor(event.endUs / 1000) : now),
+    assessment: event?.assessment ?? "warning",
+    severity: event?.severity ?? "warning",
+    eventType: event?.eventType ?? "manual.inspection",
+    description: event?.description ?? "",
+    reason: event ? "修订事件评估结论或区间" : "人工复核标定事件",
+  };
+}
+const createEventForm = reactive({ ...eventForm(), actor: "operator" });
 
 const noteModalOpen = ref(false);
 const noteTarget = ref<ReplayEvent | null>(null);
@@ -139,141 +135,112 @@ function makeReqId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
 }
 
-async function loadReplayEvents(append = false) {
-  if (!historyEnabled.value) return;
-  if (append) {
-    if (!eventsPage.value?.nextCursor || loadingMoreEvents.value) return;
-    loadingMoreEvents.value = true;
-  } else {
-    loadingEvents.value = true;
+function eventQuery(): EventQuery {
+  const endUs = Date.now() * 1000 + 60_000_000;
+  return {
+    startUs: Math.max(0, endUs - replayRangeHours.value * 3_600_000_000),
+    endUs,
+    sensorId: replaySensorFilter.value || undefined,
+    lifecycle: replayLifecycle.value,
+    limit: 100,
+  };
+}
+
+function loadReplayEvents(append = false) {
+  if (!historyEnabled.value || activeTab.value !== "replay") return;
+  const query = append ? nextEvents : eventQuery();
+  if (!query || (append && loadingEvents.value)) return;
+  if (!append) {
+    eventsPage.value = null;
+    nextEvents = null;
   }
+  return events.run(
+    (signal) => apiClient.historyEvents(query, signal),
+    (page) => {
+      nextEvents = nextQuery(query, page);
+      eventsPage.value = append && eventsPage.value
+        ? { ...page, items: eventsPage.value.items.concat(page.items) }
+        : page;
+    },
+    (err) => notify(err instanceof Error ? err.message : "加载 Replay 事件失败", "danger"),
+  );
+}
+
+watch([activeTab, historyEnabled, replayLifecycle, replaySensorFilter, replayRangeHours], () => {
+  if (activeTab.value === "replay" && historyEnabled.value) void loadReplayEvents();
+  else events.cancel();
+}, { immediate: true });
+
+async function writeEvent(failure: string, action: () => Promise<void>) {
+  if (busy.value) return;
+  busy.value = true;
   try {
-    const endUs = Date.now() * 1000 + 60_000_000;
-    const startUs = Math.max(0, endUs - replayRangeHours.value * 3600 * 1_000_000);
-    const page = await apiClient.historyEvents({
-      startUs,
-      endUs,
-      sensorId: replaySensorFilter.value || undefined,
-      lifecycle: replayLifecycle.value,
-      limit: 100,
-      cursor: append ? eventsPage.value?.nextCursor ?? null : null,
-    });
-    if (append && eventsPage.value) {
-      eventsPage.value = {
-        ...page,
-        items: [...eventsPage.value.items, ...page.items],
-      };
-    } else {
-      eventsPage.value = page;
-    }
+    await action();
+    await loadReplayEvents();
   } catch (err) {
-    notify(err instanceof Error ? err.message : "加载 Replay 事件失败", "danger");
+    handleWriteError(err, failure);
   } finally {
-    loadingEvents.value = false;
-    loadingMoreEvents.value = false;
+    busy.value = false;
   }
 }
 
-function openCreateEvent() {
-  reviseTarget.value = null;
-  createEventForm.sensorId = snapshot.value?.sensors[0]?.id ?? "";
-  createEventForm.dataType = "velocity_x_rms";
-  createEventForm.startInput = toShanghaiDateTimeInput(Date.now() - 1800_000);
-  createEventForm.endInput = toShanghaiDateTimeInput(Date.now());
-  createEventForm.assessment = "warning";
-  createEventForm.severity = "warning";
-  createEventForm.eventType = "manual.inspection";
-  createEventForm.description = "";
-  createEventForm.reason = "人工复核标定事件";
+function eventUpdate(event: ReplayEvent, prefix: string, reason: string) {
+  return { expectedRevision: event.revision, requestId: makeReqId(prefix), actor: "operator", reason };
+}
+
+function openEventForm(event?: ReplayEvent) {
+  reviseTarget.value = event ?? null;
+  Object.assign(createEventForm, eventForm(event));
   createEventOpen.value = true;
 }
 
-function openReviseEvent(ev: ReplayEvent) {
-  reviseTarget.value = ev;
-  createEventForm.sensorId = ev.sensorId;
-  createEventForm.dataType = ev.dataType || "";
-  createEventForm.startInput = toShanghaiDateTimeInput(Math.floor(ev.startUs / 1000));
-  createEventForm.endInput = toShanghaiDateTimeInput(Math.ceil(ev.endUs / 1000));
-  createEventForm.assessment = ev.assessment;
-  createEventForm.severity = ev.severity;
-  createEventForm.eventType = ev.eventType;
-  createEventForm.description = ev.description || "";
-  createEventForm.reason = "修订事件评估结论或区间";
-  createEventOpen.value = true;
-}
-
-async function submitCreateEvent() {
-  const startUs = parseShanghaiDateTimeInputUs(createEventForm.startInput);
-  const endUs = parseShanghaiDateTimeInputUs(createEventForm.endInput);
+function submitCreateEvent() {
+  const target = reviseTarget.value;
+  const startUs = parseShanghaiDateTimeInputUs(createEventForm.startInput, target?.startUs);
+  const endUs = parseShanghaiDateTimeInputUs(createEventForm.endInput, target?.endUs);
   if (!createEventForm.sensorId || !Number.isFinite(startUs) || !Number.isFinite(endUs) || endUs <= startUs) {
     notify("请填写有效的传感器及起止时间", "warn");
     return;
   }
-  busy.value = true;
-  try {
-    if (reviseTarget.value) {
-      await apiClient.reviseHistoryEvent(reviseTarget.value.id, {
-        expectedRevision: reviseTarget.value.revision,
-        sensorId: createEventForm.sensorId,
-        dataType: createEventForm.dataType.trim(),
-        startUs,
-        endUs,
-        assessment: createEventForm.assessment,
-        severity: createEventForm.severity,
-        eventType: createEventForm.eventType.trim() || "manual.note",
-        description: createEventForm.description.trim(),
-        source: reviseTarget.value.source || "edgesense.ui",
-        requestId: makeReqId("rev"),
-        actor: createEventForm.actor.trim() || "operator",
-        reason: createEventForm.reason.trim() || "人工修订",
+  return writeEvent(target ? "修订 Replay 事件失败" : "创建 Replay 事件失败", async () => {
+    const payload = {
+      sensorId: target?.sensorId ?? createEventForm.sensorId,
+      dataType: target?.dataType ?? createEventForm.dataType.trim(),
+      startUs,
+      endUs,
+      assessment: createEventForm.assessment,
+      severity: createEventForm.severity,
+      eventType: createEventForm.eventType.trim() || "manual.note",
+      description: createEventForm.description.trim(),
+      source: target?.source || "edgesense.ui",
+      actor: createEventForm.actor.trim() || "operator",
+      reason: createEventForm.reason.trim() || (target ? "人工修订" : "人工登记"),
+    };
+    if (target) {
+      await apiClient.reviseHistoryEvent(target.id, {
+        ...payload, expectedRevision: target.revision, requestId: makeReqId("rev"),
       });
-      notify(`已生成事件 ${reviseTarget.value.id} 的新修订版本`, "ok");
+      notify(`已生成事件 ${target.id} 的新修订版本`, "ok");
     } else {
       await apiClient.createHistoryEvent({
-        id: makeReqId("ev"),
-        sensorId: createEventForm.sensorId,
-        dataType: createEventForm.dataType.trim(),
-        startUs,
-        endUs,
-        assessment: createEventForm.assessment,
-        severity: createEventForm.severity,
-        eventType: createEventForm.eventType.trim() || "manual.note",
-        description: createEventForm.description.trim(),
-        source: "edgesense.ui",
-        requestId: makeReqId("req"),
-        actor: createEventForm.actor.trim() || "operator",
-        reason: createEventForm.reason.trim() || "人工登记",
+        ...payload, id: makeReqId("ev"), requestId: makeReqId("req"),
       });
       notify("Replay 归档事件已创建", "ok");
     }
     createEventOpen.value = false;
     reviseTarget.value = null;
-    await loadReplayEvents(false);
-  } catch (err) {
-    handleWriteError(err, reviseTarget.value ? "修订 Replay 事件失败" : "创建 Replay 事件失败");
-  } finally {
-    busy.value = false;
-  }
+  });
 }
 
-async function confirmReplayEvent(ev: ReplayEvent, confirmed: boolean) {
-  busy.value = true;
-  try {
+function confirmReplayEvent(ev: ReplayEvent, confirmed: boolean) {
+  return writeEvent("更新事件确认状态失败", async () => {
     await apiClient.confirmHistoryEvent(ev.id, {
-      expectedRevision: ev.revision,
-      requestId: makeReqId("confirm"),
-      actor: "operator",
-      reason: confirmed ? "人工复核确认" : "取消确认",
+      ...eventUpdate(ev, "confirm", confirmed ? "人工复核确认" : "取消确认"),
       confirmed,
       note: ev.note || undefined,
     });
     notify(confirmed ? "事件已确认" : "已取消确认状态", "ok");
-    await loadReplayEvents();
-  } catch (err) {
-    handleWriteError(err, "更新事件确认状态失败");
-  } finally {
-    busy.value = false;
-  }
+  });
 }
 
 function openEventNote(ev: ReplayEvent) {
@@ -282,62 +249,43 @@ function openEventNote(ev: ReplayEvent) {
   noteModalOpen.value = true;
 }
 
-async function submitEventNote() {
-  if (!noteTarget.value || !noteText.value.trim()) {
+function submitEventNote() {
+  const target = noteTarget.value;
+  const note = noteText.value.trim();
+  if (!target || !note) {
     notify("请输入非空备注内容", "warn");
     return;
   }
-  busy.value = true;
-  try {
-    await apiClient.noteHistoryEvent(noteTarget.value.id, {
-      expectedRevision: noteTarget.value.revision,
-      requestId: makeReqId("note"),
-      actor: "operator",
-      reason: "补充人工备注",
-      note: noteText.value.trim(),
+  return writeEvent("写入事件备注失败", async () => {
+    await apiClient.noteHistoryEvent(target.id, {
+      ...eventUpdate(target, "note", "补充人工备注"), note,
     });
     noteModalOpen.value = false;
     notify("事件备注已更新", "ok");
-    await loadReplayEvents();
-  } catch (err) {
-    handleWriteError(err, "写入事件备注失败");
-  } finally {
-    busy.value = false;
-  }
+  });
 }
 
-async function revokeReplayEvent(ev: ReplayEvent) {
-  busy.value = true;
-  try {
-    await apiClient.revokeHistoryEvent(ev.id, {
-      expectedRevision: ev.revision,
-      requestId: makeReqId("revoke"),
-      actor: "operator",
-      reason: "误报或已人工撤销",
-    });
+function revokeReplayEvent(ev: ReplayEvent) {
+  return writeEvent("撤销事件失败", async () => {
+    await apiClient.revokeHistoryEvent(ev.id, eventUpdate(ev, "revoke", "误报或已人工撤销"));
     notify("事件已撤销（历史审计版本保留）", "info");
-    await loadReplayEvents();
-  } catch (err) {
-    handleWriteError(err, "撤销事件失败");
-  } finally {
-    busy.value = false;
-  }
+  });
 }
 
-async function openEvidence(ev: ReplayEvent) {
+function openEvidence(ev: ReplayEvent) {
   evidenceEvent.value = ev;
   evidenceRecords.value = [];
   evidenceModalOpen.value = true;
-  loadingEvidence.value = true;
-  try {
-    const page = await apiClient.historyEventEvidence(ev.id, 80);
-    evidenceRecords.value = page.items;
-  } catch (err) {
-    notify(err instanceof Error ? err.message : "加载事件证据记录失败", "danger");
-  } finally {
-    loadingEvidence.value = false;
-  }
+  return evidence.run(
+    (signal) => apiClient.historyEventEvidence(ev.id, 80, signal),
+    (page) => { evidenceRecords.value = page.items; },
+    (err) => notify(err instanceof Error ? err.message : "加载事件证据记录失败", "danger"),
+  );
 }
+
+watch(evidenceModalOpen, (open) => {
+  if (!open) evidence.cancel();
+});
 
 // --- TAB 3: Audit Operations ---
 const auditSearch = ref("");
@@ -351,10 +299,6 @@ const filteredOps = computed(() => {
       (op.sensorId?.toLowerCase().includes(q) ?? false) ||
       (op.actor?.toLowerCase().includes(q) ?? false),
   );
-});
-
-onMounted(() => {
-  if (activeTab.value === "replay") void loadReplayEvents();
 });
 </script>
 
@@ -515,7 +459,6 @@ onMounted(() => {
               <select
                 v-model="replaySensorFilter"
                 style="width: auto"
-                @change="loadReplayEvents(false)"
               >
                 <option value="">全部传感器</option>
                 <option v-for="s in snapshot?.sensors ?? []" :key="s.id" :value="s.id">
@@ -525,7 +468,6 @@ onMounted(() => {
               <select
                 v-model="replayLifecycle"
                 style="width: auto"
-                @change="loadReplayEvents(false)"
               >
                 <option value="active">有效事件 (active)</option>
                 <option value="revoked">已撤销事件 (revoked)</option>
@@ -534,7 +476,6 @@ onMounted(() => {
               <select
                 v-model.number="replayRangeHours"
                 style="width: auto"
-                @change="loadReplayEvents(false)"
               >
                 <option :value="6">近 6 小时</option>
                 <option :value="24">近 24 小时</option>
@@ -546,7 +487,7 @@ onMounted(() => {
                 刷新
               </button>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" @click="openCreateEvent">
+            <button type="button" class="btn btn-primary btn-sm" @click="openEventForm()">
               <Plus :size="15" />
               人工登记归档事件
             </button>
@@ -628,7 +569,7 @@ onMounted(() => {
                   </td>
                   <td>
                     <div class="row" style="gap: 6px">
-                      <button type="button" class="btn btn-secondary btn-sm" @click="openEvidence(ev)">
+                      <button v-if="!ev.revoked" type="button" class="btn btn-secondary btn-sm" @click="openEvidence(ev)">
                         <Eye :size="13" />
                         证据
                       </button>
@@ -636,7 +577,7 @@ onMounted(() => {
                         v-if="!ev.revoked"
                         type="button"
                         class="btn btn-secondary btn-sm"
-                        @click="openReviseEvent(ev)"
+                        @click="openEventForm(ev)"
                       >
                         <Pencil :size="13" />
                         修订
@@ -651,7 +592,6 @@ onMounted(() => {
                         {{ ev.confirmed ? "撤回确认" : "确认" }}
                       </button>
                       <button
-                        v-if="!ev.revoked"
                         type="button"
                         class="btn btn-secondary btn-sm"
                         @click="openEventNote(ev)"
@@ -675,14 +615,14 @@ onMounted(() => {
               </tbody>
             </table>
           </div>
-          <div v-if="eventsPage?.hasMore" style="display: flex; justify-content: center; padding: 12px">
+          <div v-if="eventsPage?.hasMore && eventsPage.nextCursor" style="display: flex; justify-content: center; padding: 12px">
             <button
               type="button"
               class="btn btn-secondary btn-sm"
-              :disabled="loadingMoreEvents"
+              :disabled="loadingEvents"
               @click="loadReplayEvents(true)"
             >
-              {{ loadingMoreEvents ? "加载中…" : "加载更多归档事件（游标分页）" }}
+              {{ loadingEvents ? "加载中…" : "加载更多归档事件（游标分页）" }}
             </button>
           </div>
         </div>
@@ -794,7 +734,7 @@ onMounted(() => {
         <div class="grid grid-2">
           <div class="field">
             <label>传感器 *</label>
-            <select v-model="createEventForm.sensorId">
+            <select v-model="createEventForm.sensorId" :disabled="!!reviseTarget">
               <option v-for="s in snapshot?.sensors ?? []" :key="s.id" :value="s.id">
                 {{ s.name }} ({{ s.id }})
               </option>
@@ -802,7 +742,7 @@ onMounted(() => {
           </div>
           <div class="field">
             <label>关联数据指标（可选）</label>
-            <input v-model="createEventForm.dataType" type="text" class="mono" placeholder="velocity_x_rms" />
+            <input v-model="createEventForm.dataType" :disabled="!!reviseTarget" type="text" class="mono" placeholder="velocity_x_rms" />
           </div>
         </div>
         <div class="grid grid-2">

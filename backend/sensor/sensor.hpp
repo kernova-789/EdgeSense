@@ -4,11 +4,11 @@
 #include <array>
 #include <atomic>
 #include <functional>
-#include <map>
 #include <memory>
 
 namespace edgesense {
 class AttributeCache;
+class WaveformStreamBridge;
 
 // 每台设备持有一份跨轮缓存。观察和缓存失效由调用方串行执行。
 class SensorObserver {
@@ -24,27 +24,8 @@ private:
 DeviceObservation observe_sensor(const std::filesystem::path &iio_root, const SensorConfig &config,
     int stale_after_ms, AttributeCache *cache = nullptr);
 
-struct ValidatedOperation {
-  OperationKind kind = OperationKind::batch_capture;
-  DeviceRole route = DeviceRole::feature;
-  std::map<std::string, std::string> settings; // 配置类操作的键值表：键为完整属性键（例 "feature/sensor_baudrate"），值为待写文本（例 "115200"）；采集类操作为空。
-  bool uses_serial = false;
-  std::array<bool, 2> pauses_waveform_stream{false, false}; // 依次对应 raw、sound。
-  std::array<bool, 3> touched_roles{true, false, false};    // 依次对应 feature、raw、sound。
-};
-
-enum class OperationTargetKind {
-  feature_capture,
-  raw_capture,
-  sound_capture,
-  configuration,
-  firmware_update,
-  unsupported
-};
-
-OperationTargetKind classify_operation_target(const OperationRequest &request);
-Result<ValidatedOperation> validate_operation_request(const OperationRequest &request);
-Result<DeviceRole> validate_waveform_request(const OperationRequest &request);
+// 先检查功能开放范围，再校验请求值，保持未启用的请求返回 501。
+Result<ValidatedOperation> validate_operation_request(const OperationRequest &request, const CollectionConfig &config);
 
 // expected_identity 填上轮观测得到的 sysfs_identity 多行指纹（含父路径、型号及各角色目录 dev:ino）。
 bool device_identity_matches(const DeviceMapping &mapping, const std::string &expected_identity);
@@ -59,8 +40,8 @@ std::optional<Error> waveform_readiness_error(const DeviceObservation &device, D
     const SensorConfig &sensor, const CollectionConfig &config, bool in_progress, bool stream_owned = false);
 std::optional<Error> configuration_readiness_error(const DeviceObservation &device,
     const SensorConfig &sensor, const CollectionConfig &config,
-    const std::optional<ValidatedOperation> &plan = std::nullopt,
-    std::array<bool, 2> stream_owned = {false, false});
+    const ValidatedOperation *plan = nullptr,
+    std::array<bool, waveform_roles.size()> stream_owned = {});
 
 // 以下各执行入口的 expected_identity 均填上轮观测得到的 sysfs_identity 多行指纹，用于进入会话前防重连串台。
 FeatureCaptureOutcome capture_feature(const DeviceMapping &mapping, const SensorConfig &sensor,
@@ -71,12 +52,7 @@ WaveformCaptureOutcome capture_waveform(const DeviceMapping &mapping, const Devi
     const std::atomic<bool> &stopping, const std::string &expected_identity,
     const CaptureDeadlineObserver &on_deadline = {});
 
-struct ConfigurationResult {
-  OperationReport report;
-  bool modified_serial_settings = false;
-};
-
-ConfigurationResult execute_configuration(const DeviceMapping &mapping, const SensorConfig &sensor,
+ConfigurationOutcome execute_configuration(const DeviceMapping &mapping, const SensorConfig &sensor,
     const ValidatedOperation &plan, const std::atomic<bool> &stopping,
     const std::string &expected_identity, const CaptureDeadlineObserver &on_deadline = {});
 
@@ -97,16 +73,11 @@ public:
       const std::function<void(std::shared_ptr<const WaveformBatch>)> &on_automatic_batch,
       const std::function<void(bool, const std::optional<Error> &)> &on_state_change = {});
 
-  bool is_streaming() const;
-  std::optional<Error> wait_until_streaming(std::chrono::steady_clock::time_point deadline,
-      const std::atomic<bool> &stopping);
-
   WaveformCaptureOutcome capture_manual(const DeviceOperation &task,
       const std::atomic<bool> &stopping, const CaptureDeadlineObserver &on_deadline = {});
 
 private:
-  struct Impl;
-  std::unique_ptr<Impl> impl_;
+  std::unique_ptr<WaveformStreamBridge> bridge_;
 };
 
 // 发现已知 IIO 角色，并按实际物理父路径配对。

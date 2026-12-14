@@ -36,7 +36,6 @@ Result<WaveformStatus> parse_waveform_status(const std::string &text, DeviceRole
 Result<WaveformHistory> parse_waveform_history(const std::string &text, DeviceRole role);
 
 class AttributeReader;
-std::optional<WaveformStatus> observe_waveform_status(AttributeReader &reader, DeviceRole role);
 void observe_waveform_telemetry(AttributeReader &reader, DeviceRole role, WaveformObservation &target);
 
 // alternating_enabled 为 feature/sensor_alternating_{raw,sound}_en 的节点原文，例 "1" 或 "0"，未读到时为 nullopt。
@@ -50,15 +49,6 @@ std::optional<Error> waveform_capture_precondition(const DeviceObservation &devi
 WaveformCaptureOutcome capture_waveform(IioDeviceIo &io, const DeviceMapping &mapping,
     const DeviceOperation &task, const std::atomic<bool> &stopping, const std::string &expected_identity = {},
     const CaptureDeadlineObserver &on_deadline = {}, std::optional<std::chrono::milliseconds> timeout_override = {});
-
-struct ManualWaveformTicket {
-  std::string operation_id;      // 本次手动采集任务 ID，例 "raw-9a3f01c8-0-1"。
-  std::string requested_value;   // 触发参数：声音填 "1"，振动填 "default" 或二次幂点数文本（例 "4096"）。
-  std::string revision;          // 期望配置指纹（SensorConfig::revision），例 "cfg-9ab7d2"。
-  std::string device_generation; // 期望设备代次标识，例 "device-9a3f01c8-0-1"。
-  CaptureDeadlineObserver on_deadline;
-  std::optional<std::chrono::milliseconds> timeout_override;
-};
 
 // 管理单条波形路线的连续自动收流，并支持在同一已启用流上无损穿插手动单批采集。
 class WaveformStreamBridge {
@@ -80,7 +70,8 @@ public:
   std::optional<Error> wait_until_streaming(std::chrono::steady_clock::time_point deadline,
       const std::atomic<bool> &stopping);
 
-  WaveformCaptureOutcome capture_manual(const ManualWaveformTicket &ticket, const std::atomic<bool> &stopping);
+  WaveformCaptureOutcome capture_manual(const DeviceOperation &task, const std::atomic<bool> &stopping,
+      const CaptureDeadlineObserver &on_deadline = {}, std::optional<std::chrono::milliseconds> timeout_override = {});
 
 private:
   // 手动采集线程与连续收流线程之间交接单次手动批次结果的同步信箱（由调用方在栈上创建）。
@@ -97,8 +88,6 @@ private:
   IioDeviceIo *io_ = nullptr;              // 借用当前活跃收流线程持有的 IIO 句柄（非拥有），供 capture_manual 复用；停流前清零。
   DeviceMapping mapping_;                  // 当前连续流绑定的设备物理路径映射快照。
   DeviceRole role_ = DeviceRole::raw;      // 当前连续流服务的波形角色（DeviceRole::raw 或 DeviceRole::sound）。
-  std::string initial_clock_;              // 启动连续流时读回的 current_timestamp_clock 名称，例 "realtime"、"monotonic" 或 "unknown"。
-  bool starting_ = false;                  // 连续流正在初始化/开启 Buffer 的过渡标志。
   bool streaming_ = false;                 // 连续流是否已就绪并处于正常收流中。
   std::optional<Error> last_error_;        // 最近一次收流启动失败或异常退出时的错误，供 wait_until_streaming 返回。
   ManualWaiter *active_manual_ = nullptr;  // 指向当前正在等流的手动任务信箱；等待一结束即在锁内清零，避免悬垂指针。

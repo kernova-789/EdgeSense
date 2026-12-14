@@ -45,7 +45,12 @@ struct CollectionConfig {
   }
   bool waveform_capture_enabled() const { return enable_raw_capture || enable_sound_capture; }
   bool writable() const {
-    return enable_feature_capture || enable_raw_capture || enable_sound_capture || enable_configuration;
+    return enable_feature_capture || waveform_capture_enabled() || enable_configuration;
+  }
+  std::optional<std::size_t> sensor_index(const std::string &id) const {
+    for (std::size_t i = 0; i < sensors.size(); ++i)
+      if (sensors[i].id == id) return i;
+    return std::nullopt;
   }
   std::vector<SensorConfig> sensors;      // 需要管理的传感器配置列表。
 };
@@ -104,7 +109,25 @@ struct Attribute {
 // 键是 role/相对属性路径，例 "feature/in_temp_raw" 或 "sound/buffer/enable"；值为 Attribute，不用完整 sysfs 路径作键。
 using AttributeObservations = std::map<std::string, Attribute>;
 
+// 仅供需要有效文本的调用方使用，原始读数和错误仍保留在属性表中。
+inline std::optional<std::string> attribute_text(const AttributeObservations &values, const std::string &key) {
+  const auto it = values.find(key);
+  if (it == values.end() || it->second.error) return std::nullopt;
+  return it->second.text;
+}
+
 inline constexpr std::array device_roles{DeviceRole::feature, DeviceRole::raw, DeviceRole::sound};
+
+// 支持波形采集的端点角色集合。
+inline constexpr std::array waveform_roles{DeviceRole::raw, DeviceRole::sound};
+
+// 返回波形角色在 waveform_roles 中的顺序下标（raw → 0，sound → 1）；非波形角色（如 feature）返回 nullopt。
+inline constexpr std::optional<std::size_t> waveform_role_ordinal(DeviceRole role) noexcept {
+  for (std::size_t idx = 0; idx < waveform_roles.size(); ++idx) {
+    if (waveform_roles[idx] == role) return idx;
+  }
+  return std::nullopt;
+}
 
 // 返回 DeviceRole 在 device_roles 中的顺序下标，确保多角色数组按固定顺序索引。
 inline constexpr std::size_t role_ordinal(DeviceRole role) noexcept {

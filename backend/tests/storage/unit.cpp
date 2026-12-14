@@ -88,9 +88,7 @@ void mapper_and_signal_view_tests() {
   vib.id = "auto-raw-1";
   vib.revision = "cfg-abc";
   vib.device_generation = "gen-1";
-  vib.source = WaveformSource::automatic;
   vib.source_clock = "realtime";
-  vib.sample_rate_hz = 1333.35;
   vib.first_iio_timestamp_ns = 1769644810000000000LL;
   vib.last_iio_timestamp_ns = 1769644810767000000LL;
   vib.quality.id = 7;
@@ -106,7 +104,8 @@ void mapper_and_signal_view_tests() {
   check(mapped_vib && mapped_vib->records.size() == 1, "vibration waveform mapping failed");
   const auto &vib_rec = mapped_vib->records.front();
   const replay::SignalView vib_view(vib_rec);
-  check(vib_view.kind() == replay::SignalKind::waveform &&
+  check(vib_rec.source == "automatic" && vib_rec.sample_rate_hz == 1333.35 &&
+        vib_view.kind() == replay::SignalKind::waveform &&
         vib_view.sample_count() == 1024 && vib_view.channel_count() == 3 &&
         vib_view.time_anchor() == replay::SignalTimeAnchor::host_receive &&
         vib_view.clock_info().domain == replay::SignalClockDomain::host_receive &&
@@ -123,10 +122,8 @@ void mapper_and_signal_view_tests() {
   snd.operation_id = "op-snd-2";
   snd.revision = "cfg-abc";
   snd.device_generation = "gen-1";
-  snd.source = WaveformSource::manual;
   snd.source_clock = "monotonic";
   snd.completed_utc_us = 1769644820000000LL;
-  snd.sample_rate_hz = 16000.0;
   snd.quality.id = 8;
   snd.quality.source = 2;
   snd.quality.packets = 64;
@@ -138,8 +135,10 @@ void mapper_and_signal_view_tests() {
 
   const auto mapped_snd = map_waveform_batch(sensor, DeviceRole::sound, snd, 1769644820000000LL);
   check(mapped_snd && mapped_snd->records.size() == 1, "sound waveform mapping failed");
-  const replay::SignalView snd_view(mapped_snd->records.front());
-  check(snd_view.sample_count() == 4096 && snd_view.channel_count() == 1 &&
+  const auto &snd_rec = mapped_snd->records.front();
+  const replay::SignalView snd_view(snd_rec);
+  check(snd_rec.source == "manual" && snd_rec.sample_rate_hz == 16000.0 &&
+        snd_view.sample_count() == 4096 && snd_view.channel_count() == 1 &&
         snd_view.time_anchor() == replay::SignalTimeAnchor::host_receive &&
         snd_view.clock_info().rate_source == replay::SignalRateSource::nominal &&
         !snd_view.clock_info().synchronized &&
@@ -182,9 +181,7 @@ void storage_service_end_to_end_tests() {
   vib.id = "raw-batch-1";
   vib.revision = "cfg-abc";
   vib.device_generation = "gen-1";
-  vib.source = WaveformSource::automatic;
   vib.source_clock = "realtime";
-  vib.sample_rate_hz = 1000.0;
   vib.first_iio_timestamp_ns = (base_us + 1000000LL) * 1000LL;
   vib.last_iio_timestamp_ns = vib.first_iio_timestamp_ns + 1023000000LL;
   vib.quality.id = 1;
@@ -195,12 +192,14 @@ void storage_service_end_to_end_tests() {
   auto &vp = vib.samples.emplace<VibrationSamples>();
   vp.scales = {0.01, 0.01, 0.01};
   vp.counts.assign(1024, {-200, 100, 300});
-  check(storage.record_waveform(sensor, DeviceRole::raw, vib), "vibration batch not enqueued");
-  check(!storage.record_waveform(sensor, DeviceRole::raw, vib), "duplicate waveform batch id was re-enqueued");
+  const auto batch = std::make_shared<const WaveformBatch>(std::move(vib));
+  check(storage.record_waveform(sensor, DeviceRole::raw, batch), "vibration batch not enqueued");
+  check(!storage.record_waveform(sensor, DeviceRole::raw, batch), "duplicate waveform batch id was re-enqueued");
 
   check(storage.flush(), "storage queue did not flush in time");
   const auto st = storage.status();
   check(st && st.data->ledger.committed_batches == 4 && st.data->ledger.inserted_records == 7 &&
+        st.data->ledger.queued_batches == 0 && st.data->ledger.queued_bytes == 0 &&
         st.data->batch_state.stored_receipts == 4,
         "storage ledger or batch receipt count mismatch");
 
@@ -282,9 +281,7 @@ void storage_service_end_to_end_tests() {
   huge_vib->id = "oversized-vib-32k";
   huge_vib->revision = "cfg-abc";
   huge_vib->device_generation = "gen-1";
-  huge_vib->source = WaveformSource::automatic;
   huge_vib->source_clock = "monotonic";
-  huge_vib->sample_rate_hz = 26667.0;
   huge_vib->quality.id = 99;
   huge_vib->quality.source = 1;
   huge_vib->quality.packets = 512;

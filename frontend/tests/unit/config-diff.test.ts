@@ -5,6 +5,7 @@ import {
   draftFromConfiguration,
   validateConfigDraft,
 } from "../../src/telemetry/configDiff";
+import { mockClient } from "../../src/api/mock";
 import type { StructuredConfiguration } from "../../src/telemetry/types";
 
 function sampleConfig(): StructuredConfiguration {
@@ -112,6 +113,82 @@ describe("结构化配置 Diff 与复合 settings 生成", () => {
     draft.pollMinMs = 8000;
     draft.pollMaxMs = 5000;
     expect(validateConfigDraft(draft, cfg, "xyzs")).toContain("自适应最短周期不能大于最长周期");
+  });
+
+  it("19 项设置按原有顺序生成，且只标记 4 个串口参数和 2 个波形时钟", async () => {
+    const cfg = sampleConfig();
+    const draft = {
+      mode: "raw", altFeature: false, altRaw: false, altSound: true,
+      featureDurationMs: 1000, rawDurationMs: 2000, soundDurationMs: 3000,
+      rawBatchSamples: 4096, pollMode: "adaptive", pollFixedMs: 1200,
+      pollMinMs: 300, pollMaxMs: 6000, baudrate: 256000, samplingRateIndex: 5,
+      samplingLengthIndex: 1, featureEnableMask: 21,
+      clockFeature: "monotonic", clockRaw: "boottime", clockSound: "monotonic",
+    };
+    const changes = diffConfiguration(draft, cfg, "xyzs");
+    const expected = {
+      "feature/sensor_acquisition_mode": "raw",
+      "feature/sensor_alternating_feature_en": "0",
+      "feature/sensor_alternating_raw_en": "0",
+      "feature/sensor_alternating_sound_en": "1",
+      "feature/sensor_feature_duration_ms": "1000",
+      "feature/sensor_raw_duration_ms": "2000",
+      "feature/sensor_sound_duration_ms": "3000",
+      "feature/sensor_raw_batch_samples": "4096",
+      "feature/sensor_poll_mode": "adaptive",
+      "feature/sensor_poll_fixed_interval_ms": "1200",
+      "feature/sensor_poll_min_interval_ms": "300",
+      "feature/sensor_poll_max_interval_ms": "6000",
+      "feature/sensor_baudrate": "256000",
+      "feature/sensor_sampling_rate_index": "5",
+      "feature/sensor_sampling_length_index": "1",
+      "feature/sensor_feature_enable": "21",
+      "feature/current_timestamp_clock": "monotonic",
+      "raw/current_timestamp_clock": "boottime",
+      "sound/current_timestamp_clock": "monotonic",
+    };
+    const settings = buildSettingsMap(changes);
+    expect(settings).toEqual(expected);
+    expect(changes.map((c) => c.key)).toEqual(Object.keys(expected));
+    expect(changes.filter((c) => c.affectsSerial).map((c) => c.key)).toEqual([
+      "feature/sensor_baudrate", "feature/sensor_sampling_rate_index",
+      "feature/sensor_sampling_length_index", "feature/sensor_feature_enable",
+    ]);
+    expect(changes.filter((c) => c.pausesStream).map((c) => c.key)).toEqual([
+      "raw/current_timestamp_clock", "sound/current_timestamp_clock",
+    ]);
+
+    const sensor = await mockClient.telemetry("sensor-1");
+    const { result } = await mockClient.submitIioOperation(sensor.sensorId, {
+      settings, clientRequestId: "apply-all", expectedRevision: sensor.revision,
+      expectedDeviceGeneration: sensor.deviceGeneration!,
+    });
+    expect(draftFromConfiguration(result!.configuration!)).toEqual(draft);
+    for (const [key, value] of Object.entries(expected)) {
+      expect(result!.attributes[key].value).toBe(value);
+    }
+  });
+
+  it("忽略未知值，声音调度和时钟分别按读回能力判断，窗口遵循接口范围", () => {
+    const cfg = sampleConfig();
+    cfg.schedule.routes.sound.supported = false;
+    cfg.schedule.routes.raw.durationMs = null;
+    cfg.sensor.baudrate = null;
+    const draft = draftFromConfiguration(cfg);
+    draft.baudrate = 256000;
+    draft.altSound = true;
+    draft.clockSound = "monotonic";
+    draft.soundDurationMs = 0;
+    draft.featureDurationMs = 600_000;
+    expect(validateConfigDraft(draft, cfg, "xyzs")).toBeNull();
+    expect(buildSettingsMap(diffConfiguration(draft, cfg, "xyzs"))).toEqual({
+      "feature/sensor_feature_duration_ms": "600000",
+      "sound/current_timestamp_clock": "monotonic",
+    });
+    cfg.clocks.sound = null;
+    cfg.schedule.routes.sound.supported = true;
+    expect(validateConfigDraft(draft, cfg, "xyzs")).toContain("声音窗口时长");
+    expect(diffConfiguration(draft, cfg, "xyzs").some((c) => c.pausesStream)).toBe(false);
   });
 
   it("XYZ 型号自动忽略声音路线与特征使能掩码字段", () => {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { HistoryRecord } from "../../src/api/types";
 import {
   adaptRawBatch,
   adaptSoundBatch,
@@ -11,6 +12,7 @@ import {
 afterEach(() => {
   setOperatorToken("");
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("HTTP 客户端后端契约对齐测试", () => {
@@ -155,6 +157,13 @@ describe("HTTP 客户端后端契约对齐测试", () => {
     expect(adaptedSound).not.toBeNull();
     expect(adaptedSound!.samples).toHaveLength(4096);
     expect(adaptedSound!.quality.receivedSamples).toBe(4096);
+
+    for (const field of ["publishedSamples", "sequenceGaps", "crcErrors", "frameErrors", "ignoredBytes", "error"]) {
+      expect(adaptRawBatch({ ...rawWire, quality: { ...rawWire.quality, [field]: 1 } })).toBeNull();
+      expect(adaptSoundBatch({ ...soundWire, quality: { ...soundWire.quality, [field]: 1 } })).toBeNull();
+    }
+    expect(adaptRawBatch({ ...rawWire, samples: rawWire.samples.slice(1) })).toBeNull();
+    expect(adaptSoundBatch({ ...soundWire, samples: soundWire.samples.slice(1) })).toBeNull();
   });
 
   it("非本机明文 HTTP 拒绝提交操作员令牌，HTTPS 与本机回环放行", () => {
@@ -194,5 +203,42 @@ describe("HTTP 客户端后端契约对齐测试", () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toMatch(/\/api\/v1\/history\/events\/ev-1\/revise$/);
     expect(JSON.parse(String(init.body)).expectedRevision).toBe(1);
+  });
+});
+
+describe("历史波形按记录 ID 回放", () => {
+  const row: HistoryRecord = {
+    id: "target", sensorId: "sensor-1", dataType: "vibration_iio_block", unit: "m/s²",
+    timestampUs: 1700000000123456, durationUs: 200000, kind: "block", quality: 0,
+    sampleRateHz: 5333.4, encoding: "i16_interleaved", source: "collector", batchId: "batch+1", blockBytes: 6144,
+  };
+
+  it("同一微秒有多条记录时跟随游标，保持起止时间和批次不变", async () => {
+    const other = { ...row, id: "other" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ items: [other], hasMore: true, nextCursor: "a+b=" }))
+      .mockResolvedValueOnce(Response.json({ items: [row], hasMore: false }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await httpClient.historyBatch(row)).toEqual(row);
+    const [first, second] = fetchMock.mock.calls.map(([url]) => new URL(url, "http://localhost").searchParams);
+    expect(Object.fromEntries(first!)).toMatchObject({
+      startUs: String(row.timestampUs), endUs: String(row.timestampUs + 1),
+      limit: "1", includePayload: "true", batchId: row.batchId, unit: row.unit,
+    });
+    expect(Object.fromEntries(second!)).toEqual({ ...Object.fromEntries(first!), cursor: "a+b=" });
+  });
+
+  it("找不到指定记录时不会展示另一批，即使服务端重复返回同一游标", async () => {
+    const fetchMock = vi.fn(async () => Response.json({
+      items: [{ ...row, id: "other" }], hasMore: true, nextCursor: "same",
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(httpClient.historyBatch(row)).rejects.toThrow("未在历史库中找到");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("样本被服务端省略时明确提示", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ items: [{ ...row, samplesOmitted: true }] }));
+    await expect(httpClient.historyBatch(row)).rejects.toThrow("省略");
   });
 });

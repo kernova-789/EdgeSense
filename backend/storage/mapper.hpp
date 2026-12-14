@@ -9,10 +9,9 @@ namespace edgesense {
 struct PreparedStorageBatch {
   edgesense::replay::BatchKey key;
   std::vector<edgesense::replay::Record> records;
-  std::size_t estimated_bytes = 0;
 };
 
-// O(1) 估算特征批次入队字节开销；无有效已确认物理量通道时返回 nullopt。
+// 按通道估算特征批次入队字节开销；无有效已确认物理量通道时返回 nullopt。
 // device_generation 例 "device-9a3f01c8-0-1"；batch_token 为去重批次令牌，例周期 "device-9a3f01c8-0-1-auto-1" 或手动任务 ID "feature-9a3f01c8-0-1"。
 std::optional<std::size_t> estimate_feature_batch_bytes(
     const SensorConfig &sensor,

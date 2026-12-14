@@ -64,7 +64,6 @@ int main(int argc, char **argv) {
       batch->device_generation = request.expected_device_generation;
       batch->completed_at = edgesense::utc_now();
       batch->source_clock = "monotonic";
-      batch->source = edgesense::WaveformSource::manual;
       const bool raw = task.report.route == edgesense::DeviceRole::raw;
       const auto count = raw ? (request.requested_value == "default" ? 1024 :
           static_cast<unsigned>(*edgesense::parse_integer(request.requested_value).data)) : 4096;
@@ -84,7 +83,6 @@ int main(int argc, char **argv) {
       batch->quality.source = 2;
       batch->quality.expected_samples = batch->quality.published_samples = count;
       batch->quality.sampling_rate_millihz = raw ? 1333350 : 16000000;
-      batch->sample_rate_hz = batch->quality.sampling_rate_millihz / 1000.0;
       outcome.batch = std::move(batch);
       outcome.report.route = task.report.route;
       outcome.report.kind = edgesense::OperationKind::batch_capture;
@@ -217,7 +215,6 @@ int main(int argc, char **argv) {
           batch->device_generation = generation;
           batch->completed_at = edgesense::utc_now();
           batch->source_clock = "monotonic";
-          batch->source = edgesense::WaveformSource::automatic;
           if (raw) {
             auto &samples = batch->samples.emplace<edgesense::VibrationSamples>();
             samples.scales = {0.004788403, 0.004788403, 0.004788403};
@@ -232,7 +229,6 @@ int main(int argc, char **argv) {
           batch->quality.source = 1;
           batch->quality.expected_samples = batch->quality.published_samples = count;
           batch->quality.sampling_rate_millihz = raw ? 1333350 : 16000000;
-          batch->sample_rate_hz = batch->quality.sampling_rate_millihz / 1000.0;
           on_auto(std::move(batch));
           std::this_thread::sleep_for(std::chrono::milliseconds{30});
         }

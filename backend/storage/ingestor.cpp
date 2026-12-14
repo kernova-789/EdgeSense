@@ -105,27 +105,7 @@ void StorageIngestor::push_task_locked(QueuedTask task) {
   queued_bytes_ += task.estimated_bytes;
   queue_.push_back(std::move(task));
   ++ledger_.enqueued_batches;
-  ledger_.queued_batches = queue_.size();
-  ledger_.queued_bytes = queued_bytes_;
   queue_cv_.notify_one();
-}
-
-bool StorageIngestor::enqueue(PreparedStorageBatch batch) {
-  if (batch.records.empty()) return false;
-  const std::size_t bytes = batch.estimated_bytes;
-  bool dropped = false;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (stopping_) return false;
-    if (!can_enqueue_locked(bytes)) {
-      reject_queue_full_locked();
-      dropped = true;
-    } else {
-      push_task_locked(QueuedTask{bytes, std::move(batch)});
-    }
-  }
-  if (dropped) log_warn("storage", "入库队列拒绝超限预编码批次");
-  return !dropped;
 }
 
 bool StorageIngestor::record_periodic_feature(const SensorConfig &sensor,
@@ -220,20 +200,16 @@ bool StorageIngestor::record_waveform(const SensorConfig &sensor, DeviceRole rol
   return !dropped;
 }
 
-bool StorageIngestor::record_waveform(const SensorConfig &sensor, DeviceRole role,
-                                      const WaveformBatch &batch) {
-  return record_waveform(sensor, role, std::make_shared<WaveformBatch>(batch));
-}
-
 StorageLedger StorageIngestor::ledger() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  return ledger_;
+  auto result = ledger_;
+  result.queued_batches = queue_.size();
+  result.queued_bytes = queued_bytes_;
+  return result;
 }
 
-std::optional<PreparedStorageBatch> StorageIngestor::materialize_task(QueuedTask &task) {
-  if (auto *prepared = std::get_if<PreparedStorageBatch>(&task.payload))
-    return std::move(*prepared);
-  if (auto *feat = std::get_if<DeferredFeatureBatch>(&task.payload))
+std::optional<PreparedStorageBatch> StorageIngestor::materialize_task(const QueuedTask &task) {
+  if (const auto *feat = std::get_if<DeferredFeatureBatch>(&task.payload))
     return map_feature_observation(feat->sensor, feat->feature, feat->device_generation,
                                    feat->batch_token, feat->manual_capture, feat->created_at_us);
   const auto &wf = std::get<DeferredWaveformBatch>(task.payload);
@@ -256,8 +232,6 @@ void StorageIngestor::run_writer() {
       queued_bytes_ = queued_bytes_ >= current.estimated_bytes ?
           (queued_bytes_ - current.estimated_bytes) : 0u;
       writer_busy_ = true;
-      ledger_.queued_batches = queue_.size();
-      ledger_.queued_bytes = queued_bytes_;
     }
 
     if (auto prepared = materialize_task(current)) {

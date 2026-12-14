@@ -78,10 +78,10 @@ Json waveform_history_json(const std::optional<WaveformHistory> &history) {
 Json batch_json(const std::shared_ptr<const WaveformBatch> &batch, bool samples) {
   if (!batch) return nullptr;
   Json result{{"id", batch->id}, {"operationId", batch->operation_id},
-      {"source", waveform_source_name(batch->source)},
+      {"source", waveform_source_name(batch->source())},
       {"revision", batch->revision},
       {"deviceGeneration", batch->device_generation}, {"at", batch->completed_at}, {"timeBasis", "host_completed"},
-      {"sampleRate", batch->sample_rate_hz}, {"expectedSamples", batch->quality.expected_samples}, {"unit", "count"},
+      {"sampleRate", batch->sample_rate_hz()}, {"expectedSamples", batch->quality.expected_samples}, {"unit", "count"},
       {"sourceClock", batch->source_clock},
       {"firstIioTimestampNs", std::to_string(batch->first_iio_timestamp_ns)},
       {"lastIioTimestampNs", std::to_string(batch->last_iio_timestamp_ns)},
@@ -114,31 +114,27 @@ Json attributes_json(const AttributeObservations &values, const AttributeProfile
   return result;
 }
 
+Json decimal_json(const AttributeObservations &values, const std::string &key) {
+  const auto val = attribute_text(values, key);
+  if (!val) return nullptr;
+  const auto parsed = parse_decimal(*val);
+  return parsed ? Json(*parsed.data) : Json(nullptr);
+}
+
 // 从已观察的动态属性表提取结构化配置与可选项摘要，方便前端直接渲染配置面板。
 Json configuration_json(const SensorConfig &sensor, const AttributeObservations &values) {
-  const auto read_string = [&](const std::string &key) -> std::optional<std::string> {
-    const auto it = values.find(key);
-    if (it == values.end() || it->second.error || !it->second.text) return std::nullopt;
-    return *it->second.text;
-  };
   const auto string_json = [&](const std::string &key) -> Json {
-    const auto val = read_string(key);
+    const auto val = attribute_text(values, key);
     return val ? Json(*val) : Json(nullptr);
   };
   const auto integer_json = [&](const std::string &key) -> Json {
-    const auto val = read_string(key);
+    const auto val = attribute_text(values, key);
     if (!val) return nullptr;
     const auto parsed = parse_integer(*val);
     return parsed ? Json(*parsed.data) : Json(nullptr);
   };
-  const auto decimal_json = [&](const std::string &key) -> Json {
-    const auto val = read_string(key);
-    if (!val) return nullptr;
-    const auto parsed = parse_decimal(*val);
-    return parsed ? Json(*parsed.data) : Json(nullptr);
-  };
   const auto bool_flag_json = [&](const std::string &key) -> Json {
-    const auto val = read_string(key);
+    const auto val = attribute_text(values, key);
     if (!val || (*val != "0" && *val != "1")) return nullptr;
     return *val == "1";
   };
@@ -158,7 +154,7 @@ Json configuration_json(const SensorConfig &sensor, const AttributeObservations 
   };
 
   Json available_modes = Json::array();
-  if (const auto text = read_string("feature/sensor_acquisition_mode_available")) {
+  if (const auto text = attribute_text(values, "feature/sensor_acquisition_mode_available")) {
     available_modes = split_strings(*text);
   } else {
     for (const char *mode : acquisition_modes())
@@ -166,7 +162,7 @@ Json configuration_json(const SensorConfig &sensor, const AttributeObservations 
   }
 
   Json available_raw_samples = Json::array();
-  if (const auto text = read_string("feature/sensor_raw_batch_samples_available")) {
+  if (const auto text = attribute_text(values, "feature/sensor_raw_batch_samples_available")) {
     available_raw_samples = split_integers(*text);
   } else {
     const auto limit = model_max_raw_samples(sensor.model);
@@ -175,7 +171,7 @@ Json configuration_json(const SensorConfig &sensor, const AttributeObservations 
   }
 
   Json available_bauds = Json::array();
-  if (const auto text = read_string("feature/sensor_baudrate_available")) {
+  if (const auto text = attribute_text(values, "feature/sensor_baudrate_available")) {
     available_bauds = split_integers(*text);
   } else {
     for (const auto baud : supported_baudrates()) available_bauds.push_back(baud);
@@ -183,7 +179,7 @@ Json configuration_json(const SensorConfig &sensor, const AttributeObservations 
 
   Json available_rates = Json::array();
   const auto &freqs = sampling_frequencies_hz();
-  if (const auto text = read_string("feature/sensor_sampling_rate_index_available")) {
+  if (const auto text = attribute_text(values, "feature/sensor_sampling_rate_index_available")) {
     std::istringstream stream(*text);
     for (std::string token; stream >> token;) {
       const auto parsed = parse_integer(token);
@@ -203,7 +199,7 @@ Json configuration_json(const SensorConfig &sensor, const AttributeObservations 
     available_lengths.push_back({{"index", idx}, {"samples", lengths[idx]}});
 
   Json available_poll_modes = Json::array();
-  if (const auto text = read_string("feature/sensor_poll_mode_available")) {
+  if (const auto text = attribute_text(values, "feature/sensor_poll_mode_available")) {
     available_poll_modes = split_strings(*text);
   } else {
     for (const char *mode : poll_modes()) available_poll_modes.push_back(mode);
@@ -215,7 +211,7 @@ Json configuration_json(const SensorConfig &sensor, const AttributeObservations 
   if (model_supports_feature_enable(sensor.model)) {
     feature_enable_obj["range"] = {{"min", 0}, {"max", max_feature_enable_mask}};
     Json flags = Json::object();
-    const auto mask_text = read_string("feature/sensor_feature_enable");
+    const auto mask_text = attribute_text(values, "feature/sensor_feature_enable");
     std::optional<std::uint32_t> mask_val;
     if (mask_text) {
       if (const auto parsed = parse_integer(*mask_text); parsed && *parsed.data >= 0 &&
@@ -264,7 +260,7 @@ Json configuration_json(const SensorConfig &sensor, const AttributeObservations 
           {"baudrate", integer_json("feature/sensor_baudrate")},
           {"availableBaudrates", std::move(available_bauds)},
           {"samplingRateIndex", integer_json("feature/sensor_sampling_rate_index")},
-          {"samplingFrequencyHz", decimal_json("feature/sensor_sampling_frequency")},
+          {"samplingFrequencyHz", decimal_json(values, "feature/sensor_sampling_frequency")},
           {"availableSamplingRates", std::move(available_rates)},
           {"samplingLengthIndex", integer_json("feature/sensor_sampling_length_index")},
           {"availableSamplingLengths", std::move(available_lengths)},
@@ -349,14 +345,8 @@ Json device_json(const CollectionConfig &config, std::size_t index, const Device
       {"configurationBusy", device.configuration_busy},
       {"deviceCapabilities", device_capabilities(device)}};
   result["validForMs"] = config.stale_after_ms;
-  const auto read_number = [&](const std::string &key) -> Json {
-    const auto found = device.properties.find(key);
-    if (found == device.properties.end() || found->second.error || !found->second.text) return nullptr;
-    const auto parsed = parse_decimal(*found->second.text);
-    return parsed ? Json(*parsed.data) : Json(nullptr);
-  };
-  result["baudRate"] = read_number("feature/sensor_baudrate");
-  result["sampleRate"] = read_number("feature/sensor_sampling_frequency");
+  result["baudRate"] = decimal_json(device.properties, "feature/sensor_baudrate");
+  result["sampleRate"] = decimal_json(device.properties, "feature/sensor_sampling_frequency");
   result["error"] = device.error ? error_json(*device.error) : Json(nullptr);
   if (detailed) {
     result["configuration"] = configuration_json(sensor, device.properties);

@@ -57,6 +57,7 @@ target_link_libraries(edgesense_core PUBLIC EdgeSense::Replay Threads::Threads)
 add_library(edgesense_api STATIC
     api/config.cpp
     api/serialization.cpp
+    api/history_cursor.cpp
     api/history_routes.cpp
     monitoring/standards.cpp
     monitoring/monitor.cpp

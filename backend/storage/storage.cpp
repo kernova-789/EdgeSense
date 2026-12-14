@@ -51,11 +51,6 @@ bool StorageService::record_waveform(const SensorConfig &sensor, DeviceRole role
   return ingestor_.record_waveform(sensor, role, std::move(batch));
 }
 
-bool StorageService::record_waveform(const SensorConfig &sensor, DeviceRole role,
-                                     const WaveformBatch &batch) {
-  return ingestor_.record_waveform(sensor, role, batch);
-}
-
 Result<StorageStatus> StorageService::status() const {
   return guard_replay_call([&] {
     StorageStatus st;
@@ -69,14 +64,22 @@ Result<StorageStatus> StorageService::status() const {
   });
 }
 
+template <typename Fn>
+auto StorageService::read_replay(Fn fn) const {
+  return guard_replay_call([&] { return with_reader(fn); });
+}
+
+template <typename Fn>
+auto StorageService::write_replay(Fn fn) {
+  return guard_replay_call([&] { return ingestor_.with_writer(fn); });
+}
+
 Result<edgesense::replay::SeriesSummaryPage> StorageService::list_series_summaries(
     std::size_t limit,
     std::optional<edgesense::replay::SeriesCursor> cursor,
     std::optional<edgesense::replay::Snapshot> snapshot) const {
-  return guard_replay_call([&] {
-    return with_reader([&](edgesense::replay::Store &reader) {
-      return reader.list_series_summaries(limit, std::move(cursor), std::move(snapshot));
-    });
+  return read_replay([&](edgesense::replay::Store &reader) {
+    return reader.list_series_summaries(limit, std::move(cursor), std::move(snapshot));
   });
 }
 
@@ -85,10 +88,8 @@ Result<edgesense::replay::Page<edgesense::replay::AssessedRecord>> StorageServic
     std::size_t limit,
     std::optional<edgesense::replay::Cursor> cursor,
     std::optional<edgesense::replay::Snapshot> snapshot) const {
-  return guard_replay_call([&] {
-    return with_reader([&](edgesense::replay::Store &reader) {
-      return reader.query_assessed(query, limit, std::move(cursor), std::move(snapshot));
-    });
+  return read_replay([&](edgesense::replay::Store &reader) {
+    return reader.query_assessed(query, limit, std::move(cursor), std::move(snapshot));
   });
 }
 
@@ -98,21 +99,17 @@ Result<edgesense::replay::MultiChannelPlotWindow> StorageService::plot_series(
     std::size_t buckets,
     const edgesense::replay::MultiPlotOptions &options,
     std::optional<edgesense::replay::Snapshot> snapshot) const {
-  return guard_replay_call([&] {
-    return with_reader([&](edgesense::replay::Store &reader) {
-      return edgesense::replay::plot_signals(
-          reader, query, channels, buckets, std::move(snapshot), options);
-    });
+  return read_replay([&](edgesense::replay::Store &reader) {
+    return edgesense::replay::plot_signals(
+        reader, query, channels, buckets, std::move(snapshot), options);
   });
 }
 
 Result<edgesense::replay::GlobalOverview> StorageService::global_overview(
     const edgesense::replay::StatsRequest &request,
     std::optional<edgesense::replay::Snapshot> snapshot) const {
-  return guard_replay_call([&] {
-    return with_reader([&](edgesense::replay::Store &reader) {
-      return reader.global_overview(request, std::move(snapshot));
-    });
+  return read_replay([&](edgesense::replay::Store &reader) {
+    return reader.global_overview(request, std::move(snapshot));
   });
 }
 
@@ -121,30 +118,24 @@ Result<edgesense::replay::EventSearchPage> StorageService::search_events(
     std::size_t limit,
     std::optional<std::string> cursor,
     std::optional<edgesense::replay::Snapshot> snapshot) const {
-  return guard_replay_call([&] {
-    return with_reader([&](edgesense::replay::Store &reader) {
-      return reader.search_events(query, limit, std::move(cursor), std::move(snapshot));
-    });
+  return read_replay([&](edgesense::replay::Store &reader) {
+    return reader.search_events(query, limit, std::move(cursor), std::move(snapshot));
   });
 }
 
 Result<edgesense::replay::EventSearchSummary> StorageService::summarize_events(
     const edgesense::replay::EventSearchQuery &query,
     std::optional<edgesense::replay::Snapshot> snapshot) const {
-  return guard_replay_call([&] {
-    return with_reader([&](edgesense::replay::Store &reader) {
-      return reader.summarize_events(query, std::move(snapshot));
-    });
+  return read_replay([&](edgesense::replay::Store &reader) {
+    return reader.summarize_events(query, std::move(snapshot));
   });
 }
 
 Result<edgesense::replay::EventRevision> StorageService::get_event(
     const std::string &id,
     std::optional<std::int64_t> revision) const {
-  return guard_replay_call([&] {
-    return with_reader([&](edgesense::replay::Store &reader) {
-      return reader.get_event(id, revision);
-    });
+  return read_replay([&](edgesense::replay::Store &reader) {
+    return reader.get_event(id, revision);
   });
 }
 
@@ -153,20 +144,16 @@ Result<edgesense::replay::Page<edgesense::replay::AssessedRecord>> StorageServic
     std::size_t limit,
     std::optional<edgesense::replay::Cursor> cursor,
     std::optional<edgesense::replay::Snapshot> snapshot) const {
-  return guard_replay_call([&] {
-    return with_reader([&](edgesense::replay::Store &reader) {
-      return reader.event_data_assessed(id, limit, std::move(cursor), std::move(snapshot));
-    });
+  return read_replay([&](edgesense::replay::Store &reader) {
+    return reader.event_data_assessed(id, limit, std::move(cursor), std::move(snapshot));
   });
 }
 
 Result<edgesense::replay::EventMutationResult> StorageService::create_event(
     const edgesense::replay::Event &event,
     const edgesense::replay::EventOperation &operation) {
-  return guard_replay_call([&] {
-    return ingestor_.with_writer([&](edgesense::replay::Store &store) {
-      return store.create_event(event, operation);
-    });
+  return write_replay([&](edgesense::replay::Store &store) {
+    return store.create_event(event, operation);
   });
 }
 
@@ -174,10 +161,8 @@ Result<edgesense::replay::EventMutationResult> StorageService::revise_event(
     const edgesense::replay::Event &event,
     std::int64_t expected_revision,
     const edgesense::replay::EventOperation &operation) {
-  return guard_replay_call([&] {
-    return ingestor_.with_writer([&](edgesense::replay::Store &store) {
-      return store.revise_event(event, expected_revision, operation);
-    });
+  return write_replay([&](edgesense::replay::Store &store) {
+    return store.revise_event(event, expected_revision, operation);
   });
 }
 
@@ -185,10 +170,8 @@ Result<edgesense::replay::EventMutationResult> StorageService::revoke_event(
     const std::string &id,
     std::int64_t expected_revision,
     const edgesense::replay::EventOperation &operation) {
-  return guard_replay_call([&] {
-    return ingestor_.with_writer([&](edgesense::replay::Store &store) {
-      return store.revoke_event(id, expected_revision, operation);
-    });
+  return write_replay([&](edgesense::replay::Store &store) {
+    return store.revoke_event(id, expected_revision, operation);
   });
 }
 
@@ -198,10 +181,8 @@ Result<edgesense::replay::EventMutationResult> StorageService::set_event_confirm
     bool confirmed,
     const std::string &note,
     const edgesense::replay::EventOperation &operation) {
-  return guard_replay_call([&] {
-    return ingestor_.with_writer([&](edgesense::replay::Store &store) {
-      return store.set_event_confirmation(id, expected_revision, confirmed, note, operation);
-    });
+  return write_replay([&](edgesense::replay::Store &store) {
+    return store.set_event_confirmation(id, expected_revision, confirmed, note, operation);
   });
 }
 
@@ -210,10 +191,8 @@ Result<edgesense::replay::EventMutationResult> StorageService::note_event(
     std::int64_t expected_revision,
     const std::string &note,
     const edgesense::replay::EventOperation &operation) {
-  return guard_replay_call([&] {
-    return ingestor_.with_writer([&](edgesense::replay::Store &store) {
-      return store.note_event(id, expected_revision, note, operation);
-    });
+  return write_replay([&](edgesense::replay::Store &store) {
+    return store.note_event(id, expected_revision, note, operation);
   });
 }
 
