@@ -77,6 +77,9 @@ function normalizeTab(raw: unknown): TabId {
 }
 
 const activeTab = ref<TabId>(normalizeTab(route.query.tab));
+watch([activeTab, () => telemetry.value?.model], ([tab, model]) => {
+  if (model === "xyz" && tab === "sound") setTab("signals");
+}, { immediate: true });
 watch(
   () => route.query.tab,
   (val) => {
@@ -283,40 +286,37 @@ const tabs = computed(() => [
         </div>
       </div>
 
-      <!-- Acquisition State Machine Strip -->
-      <div v-if="telemetry?.acquisition" class="state-strip">
-        <span>
-          链路状态：<strong>{{ CONNECTION_LABELS[telemetry.acquisition.connection] || telemetry.acquisition.connection }}</strong>
-        </span>
-        <span>
-          空闲原因：<strong>{{ IDLE_REASON_LABELS[telemetry.acquisition.idleReason] || telemetry.acquisition.idleReason }}</strong>
-        </span>
-        <span>
-          固件：<strong class="mono">{{ telemetry.configuration?.sensor.firmwareVersion ?? "—" }}</strong>
-        </span>
-        <span>
-          配置版本：<strong class="mono">v{{ telemetry.acquisition.appliedConfigVersion }}/{{ telemetry.acquisition.configVersion }}</strong>
-        </span>
-        <span v-if="crcStats">
-          RS485 CRC：<strong class="mono" :class="crcStats.hasRejected ? 'text-warn' : 'text-ok'">
-            通过 {{ crcStats.valid }} / 拒收 {{ crcStats.rejected }}
-          </strong>
-        </span>
-        <span v-if="telemetry.rawInfo.cleanupRequired || telemetry.soundInfo.cleanupRequired" class="text-warn">
-          <strong>缓冲区待清理恢复</strong>
-        </span>
-        <span>
-          刷新时刻：<strong class="mono">{{ formatTime(telemetry.receivedAt) }}</strong>
-        </span>
-      </div>
+      <div v-if="telemetry && (telemetry.rawInfo.cleanupRequired || telemetry.soundInfo.cleanupRequired)" class="text-warn">缓冲区待清理恢复</div>
+      <details v-if="telemetry" class="link-diagnostics" :open="!telemetry.online">
+        <summary>通信诊断<span v-if="crcStats?.hasRejected" class="text-warn"> · CRC 拒收 {{ crcStats.rejected }}</span></summary>
+        <div class="state-strip">
+          <span>{{ telemetry.port }} · {{ telemetry.model.toUpperCase() }} · {{ telemetry.baudRate ?? '—' }} bps · {{ telemetry.sampleRate ?? '—' }} Hz</span>
+          <span v-if="telemetry.error" class="text-warn">{{ telemetry.error.message }} ({{ telemetry.error.code }})</span>
+          <span v-if="displayBatch">振动批次 {{ displayBatch.id }}</span>
+          <template v-if="telemetry.acquisition">
+            <span>链路状态：<strong>{{ CONNECTION_LABELS[telemetry.acquisition.connection] || telemetry.acquisition.connection }}</strong></span>
+            <span>空闲原因：<strong>{{ IDLE_REASON_LABELS[telemetry.acquisition.idleReason] || telemetry.acquisition.idleReason }}</strong></span>
+            <span>固件：<strong class="mono">{{ telemetry.configuration?.sensor.firmwareVersion ?? "—" }}</strong></span>
+            <span>配置版本：<strong class="mono">v{{ telemetry.acquisition.appliedConfigVersion }}/{{ telemetry.acquisition.configVersion }}</strong></span>
+          </template>
+          <span v-if="crcStats">
+            RS485 CRC：<strong class="mono" :class="crcStats.hasRejected ? 'text-warn' : 'text-ok'">
+              通过 {{ crcStats.valid }} / 拒收 {{ crcStats.rejected }}
+            </strong>
+          </span>
+          <span>
+            刷新时刻：<strong class="mono">{{ formatTime(telemetry.receivedAt) }}</strong>
+          </span>
+        </div>
+      </details>
     </header>
 
     <!-- Error / Loading -->
-    <div v-if="error && !telemetry" class="banner banner-danger">
+    <div v-if="error" class="banner banner-danger">
       <AlertTriangle :size="16" />
       <span>{{ error }}</span>
     </div>
-    <div v-else-if="loading && !telemetry" class="card empty-state">
+    <div v-if="!error && loading && !telemetry" class="card empty-state">
       正在加载传感器 {{ sensorId }} 的实时遥测与结构化配置…
     </div>
 
@@ -340,63 +340,8 @@ const tabs = computed(() => [
 
       <!-- TAB 1: Real-time Signals & FFT -->
       <section v-if="activeTab === 'signals'" class="stack">
-        <!-- Quick Live KPIs -->
-        <div class="kpi-grid">
-          <div class="kpi-card">
-            <span class="kpi-label">温度</span>
-            <span class="kpi-value mono">
-              {{ formatNumber(telemetry.latestValues.temp?.value, 2) }} <small>°C</small>
-            </span>
-            <span class="kpi-foot">{{ telemetry.featureMeta.fresh ? "特征新鲜" : "等待特征刷新" }}</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">三轴速度 RMS（X / Y / Z）</span>
-            <span class="kpi-value mono" style="font-size: 1.15rem">
-              {{ formatNumber(telemetry.latestValues.velocity_x_rms?.value, 2) }} /
-              {{ formatNumber(telemetry.latestValues.velocity_y_rms?.value, 2) }} /
-              {{ formatNumber(telemetry.latestValues.velocity_z_rms?.value, 2) }}
-              <small>mm/s</small>
-            </span>
-            <span class="kpi-foot">10–1000 Hz 振动烈度</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">三轴加速度 RMS</span>
-            <span class="kpi-value mono" style="font-size: 1.15rem">
-              {{ formatNumber(telemetry.latestValues.accel_x_rms?.value, 2) }} /
-              {{ formatNumber(telemetry.latestValues.accel_y_rms?.value, 2) }} /
-              {{ formatNumber(telemetry.latestValues.accel_z_rms?.value, 2) }}
-              <small>m/s²</small>
-            </span>
-            <span class="kpi-foot">实时特征有效值</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">主频峰值（X / Y / Z FFT）</span>
-            <span class="kpi-value mono" style="font-size: 1.15rem">
-              <template v-if="fftResults">
-                {{ formatNumber(fftResults.x.peakFrequency, 1) }} /
-                {{ formatNumber(fftResults.y.peakFrequency, 1) }} /
-                {{ formatNumber(fftResults.z.peakFrequency, 1) }}
-                <small>Hz</small>
-              </template>
-              <template v-else>—</template>
-            </span>
-            <span class="kpi-foot">
-              {{ fftResults ? `分辨率 ${formatNumber(fftResults.x.resolution, 2)} Hz` : "等待完整振动批次" }}
-            </span>
-          </div>
-        </div>
-
-        <!-- GB/T Vibration Evaluations (if configured for this sensor) -->
-        <div v-if="sensorSummary?.vibrationEvaluations.length" class="zone-grid">
-          <VibrationZoneCard
-            v-for="(ev, idx) in sensorSummary.vibrationEvaluations"
-            :key="`${ev.standard}-${ev.channel}-${idx}`"
-            :evaluation="ev"
-          />
-        </div>
-
         <!-- Manual Capture & Oscilloscope Controls -->
-        <div class="card card-compact">
+        <div class="card card-compact capture-tools">
           <div class="row-between">
             <div class="row" style="gap: 8px">
               <StatusBadge
@@ -408,7 +353,7 @@ const tabs = computed(() => [
               </StatusBadge>
               <StatusBadge v-if="frozenBatch" tone="warn">画面已冻结</StatusBadge>
               <span v-if="displayBatch" class="small muted mono">
-                批次 {{ displayBatch.id }} · {{ displayBatch.expectedSamples }} 点 @
+                <span class="batch-id">批次 {{ displayBatch.id }} · </span>{{ displayBatch.expectedSamples }} 点 @
                 {{ formatNumber(displayBatch.sampleRate, 1) }} Hz ·
                 {{ formatTime(displayBatch.at) }}
               </span>
@@ -471,7 +416,7 @@ const tabs = computed(() => [
         </div>
 
         <!-- Time Waveform + FFT Spectrum -->
-        <div class="grid grid-2">
+        <div class="grid grid-2 signal-pair">
           <div class="card">
             <div class="card-header">
               <div>
@@ -489,7 +434,7 @@ const tabs = computed(() => [
               :height="270"
               analysis
               axis-controls
-              empty-text="尚未收到完整振动波形批次；点击「手动抓拍振动」或在配置中开启振动流"
+              :empty-text="!telemetry.online ? '传感器离线，请先检查通信诊断' : canManualRaw ? '等待完整振动波形，也可手动抓拍' : '等待完整振动波形批次'"
             />
           </div>
 
@@ -509,9 +454,64 @@ const tabs = computed(() => [
               :height="270"
               analysis
               axis-controls
-              empty-text="等待完整 2^N 点振动批次后自动计算 FFT 频谱"
+              :empty-text="!telemetry.online ? '恢复连接并取得完整批次后可查看频谱' : '等待完整振动批次后自动计算 FFT 频谱'"
             />
           </div>
+        </div>
+
+        <!-- Quick Live KPIs -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">温度</span>
+            <span class="kpi-value mono">
+              {{ formatNumber(telemetry.latestValues.temp?.value, 2) }} <small>°C</small>
+            </span>
+            <span class="kpi-foot">{{ telemetry.featureMeta.fresh ? "特征新鲜" : "等待特征刷新" }}</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">三轴速度 RMS（X / Y / Z）</span>
+            <span class="kpi-value mono" style="font-size: 1.15rem">
+              {{ formatNumber(telemetry.latestValues.velocity_x_rms?.value, 2) }} /
+              {{ formatNumber(telemetry.latestValues.velocity_y_rms?.value, 2) }} /
+              {{ formatNumber(telemetry.latestValues.velocity_z_rms?.value, 2) }}
+              <small>mm/s</small>
+            </span>
+            <span class="kpi-foot">10–1000 Hz 振动烈度</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">三轴加速度 RMS</span>
+            <span class="kpi-value mono" style="font-size: 1.15rem">
+              {{ formatNumber(telemetry.latestValues.accel_x_rms?.value, 2) }} /
+              {{ formatNumber(telemetry.latestValues.accel_y_rms?.value, 2) }} /
+              {{ formatNumber(telemetry.latestValues.accel_z_rms?.value, 2) }}
+              <small>m/s²</small>
+            </span>
+            <span class="kpi-foot">实时特征有效值</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">主频峰值（X / Y / Z FFT）</span>
+            <span class="kpi-value mono" style="font-size: 1.15rem">
+              <template v-if="fftResults">
+                {{ formatNumber(fftResults.x.peakFrequency, 1) }} /
+                {{ formatNumber(fftResults.y.peakFrequency, 1) }} /
+                {{ formatNumber(fftResults.z.peakFrequency, 1) }}
+                <small>Hz</small>
+              </template>
+              <template v-else>—</template>
+            </span>
+            <span class="kpi-foot">
+              {{ fftResults ? `分辨率 ${formatNumber(fftResults.x.resolution, 2)} Hz` : "等待完整振动批次" }}
+            </span>
+          </div>
+        </div>
+
+        <!-- GB/T Vibration Evaluations (if configured for this sensor) -->
+        <div v-if="sensorSummary?.vibrationEvaluations.length" class="zone-grid">
+          <VibrationZoneCard
+            v-for="(ev, idx) in sensorSummary.vibrationEvaluations"
+            :key="`${ev.standard}-${ev.channel}-${idx}`"
+            :evaluation="ev"
+          />
         </div>
 
         <!-- Recent Raw Waveform Driver History -->

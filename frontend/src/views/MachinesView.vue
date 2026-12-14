@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, onMounted, reactive, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import {
   Factory,
   Plus,
@@ -27,7 +27,9 @@ import { WORK_KIND_LABELS, formatTime } from "../utils/format";
 
 const router = useRouter();
 const busy = ref(false);
-const selectedMachineId = ref<string>("");
+const route = useRoute();
+const selectedMachineId = ref("");
+const pendingBinding = ref("");
 
 // Machine modal
 const machineModalOpen = ref(false);
@@ -36,8 +38,8 @@ const machineForm = reactive({
   name: "",
   kind: "",
   location: "",
-  ratedPowerKw: 75,
-  ratedRpm: 1480,
+  ratedPowerKw: undefined as number | undefined,
+  ratedRpm: undefined as number | undefined,
 });
 
 // Binding modal
@@ -46,7 +48,7 @@ const bindingForm = reactive({
   sensorId: "",
   machineId: "",
   point: "",
-  nonRotating: true,
+  nonRotating: false,
   verification: "",
 });
 
@@ -55,19 +57,19 @@ const workModalOpen = ref(false);
 const workForm = reactive<{
   machineId: string;
   kind: WorkKind;
-  rpm: number;
+  rpm: number | undefined;
   loadPercent: number | undefined;
   note: string;
 }>({
   machineId: "",
   kind: "steady",
-  rpm: 1480,
-  loadPercent: 80,
+  rpm: undefined,
+  loadPercent: undefined,
   note: "",
 });
 
 const machines = computed(
-  () => monitoringState.value?.machines ?? snapshot.value?.machines ?? [],
+  () => snapshot.value?.machines ?? monitoringState.value?.machines ?? [],
 );
 const sensors = computed(() => snapshot.value?.sensors ?? []);
 const bindings = computed(() => monitoringState.value?.bindings ?? {});
@@ -89,7 +91,7 @@ const activeMachine = computed(() => {
 const machineSensors = computed(() => {
   const m = activeMachine.value;
   if (!m) return [];
-  return sensors.value.filter((s) => bindings.value[s.id]?.machineId === m.id || s.machineId === m.id);
+  return sensors.value.filter((s) => s.machineId === m.id);
 });
 
 const machineWork = computed(() => {
@@ -99,24 +101,23 @@ const machineWork = computed(() => {
 });
 
 const machineEvaluations = computed(() => {
-  const evals = monitoringState.value?.evaluations ?? {};
   return machineSensors.value.flatMap((s) =>
-    (evals[s.id] ?? s.vibrationEvaluations ?? []).map((ev) => ({ sensor: s, ev })),
+    s.vibrationEvaluations.map((ev) => ({ sensor: s, ev })),
   );
 });
 
 const unboundSensors = computed(() =>
-  sensors.value.filter((s) => !bindings.value[s.id]?.machineId && !s.machineId),
+  sensors.value.filter(s => !s.machineId),
 );
 
 function openCreateMachine() {
   Object.assign(machineForm, {
     id: "",
     name: "",
-    kind: "三相异步电动机",
+    kind: "",
     location: "",
-    ratedPowerKw: 75,
-    ratedRpm: 1480,
+    ratedPowerKw: undefined,
+    ratedRpm: undefined,
   });
   machineModalOpen.value = true;
 }
@@ -127,15 +128,19 @@ function openEditMachine(m: Machine) {
     name: m.name,
     kind: m.kind,
     location: m.location || "",
-    ratedPowerKw: m.ratedPowerKw ?? 0,
-    ratedRpm: m.ratedRpm ?? 0,
+    ratedPowerKw: m.ratedPowerKw || undefined,
+    ratedRpm: m.ratedRpm || undefined,
   });
   machineModalOpen.value = true;
 }
 
 async function submitMachine() {
   if (!machineForm.name.trim() || !machineForm.kind.trim()) {
-    notify("请填写机器名称和设备类型", "warn");
+    notify("请填写电机名称和设备类型", "warn");
+    return;
+  }
+  if (Number(machineForm.ratedPowerKw) < 0 || Number(machineForm.ratedRpm) < 0) {
+    notify("额定值不能为负数", "warn");
     return;
   }
   busy.value = true;
@@ -148,28 +153,39 @@ async function submitMachine() {
       ratedPowerKw: Number(machineForm.ratedPowerKw) || 0,
       ratedRpm: Number(machineForm.ratedRpm) || 0,
     });
+    const saved = next.machines.find(m => m.id === machineForm.id || !machines.value.some(old => old.id === m.id));
     applySnapshot(next);
+    if (saved) await router.replace({ path: "/machines", query: { id:saved.id } });
     await refreshSystemStatus();
     machineModalOpen.value = false;
-    notify(`已保存机器资产：${machineForm.name}`, "ok");
+    notify("已保存电机 " + machineForm.name, "ok");
+    if (pendingBinding.value) openBindSensor(pendingBinding.value);
   } catch (err) {
-    handleWriteError(err, "保存机器失败");
+    handleWriteError(err, "保存电机失败");
   } finally {
     busy.value = false;
   }
 }
 
 function openBindSensor(sensorId?: string) {
-  const sid = sensorId || sensors.value[0]?.id || "";
-  const existing = bindings.value[sid];
+  const sid = sensorId || unboundSensors.value[0]?.id || sensors.value[0]?.id || "";
+  const sensor = sensors.value.find(s => s.id === sid);
+  const previous = bindings.value[sid];
+  const existing = previous?.machineId === sensor?.machineId ? previous : undefined;
   Object.assign(bindingForm, {
     sensorId: sid,
-    machineId: existing?.machineId || activeMachine.value?.id || machines.value[0]?.id || "",
-    point: existing?.point || "驱动端轴承座",
-    nonRotating: existing?.nonRotating ?? true,
+    machineId: sensor?.machineId || activeMachine.value?.id || "",
+    point: sensor?.point || "",
+    nonRotating: existing?.nonRotating ?? false,
     verification: existing?.verification || "",
   });
   bindingModalOpen.value = true;
+}
+
+function resetInstallation() {
+  bindingForm.point = "";
+  bindingForm.nonRotating = false;
+  bindingForm.verification = "";
 }
 
 async function submitBinding() {
@@ -189,6 +205,7 @@ async function submitBinding() {
     };
     const next = await apiClient.saveBinding(payload);
     applySnapshot(next);
+    if (payload.machineId) await router.replace({ path: "/machines", query: { id:payload.machineId } });
     await refreshSystemStatus();
     bindingModalOpen.value = false;
     notify(bindingForm.machineId ? "测点绑定已更新" : "已解除该传感器绑定", "ok");
@@ -225,8 +242,8 @@ function openRecordWork(machine?: Machine) {
   Object.assign(workForm, {
     machineId: target.id,
     kind: "steady" as WorkKind,
-    rpm: target.ratedRpm || 1480,
-    loadPercent: 80,
+    rpm: undefined,
+    loadPercent: undefined,
     note: "",
   });
   workModalOpen.value = true;
@@ -234,13 +251,20 @@ function openRecordWork(machine?: Machine) {
 
 async function submitWork() {
   if (!workForm.machineId) return;
+  if (workForm.kind === "steady") {
+    const { rpm, loadPercent } = workForm;
+    if (!rpm || rpm < 1 || rpm > 100000 || (loadPercent != null && (loadPercent < 0 || loadPercent > 200))) {
+      notify("请填写实际转速（1–100000 RPM），负载率可留空或填写 0–200%", "warn");
+      return;
+    }
+  }
   busy.value = true;
   try {
     const next = await apiClient.recordWork({
       machineId: workForm.machineId,
       kind: workForm.kind,
       ...(workForm.kind === "steady" ? { rpm: Number(workForm.rpm) } : {}),
-      ...(workForm.loadPercent !== undefined && Number.isFinite(workForm.loadPercent)
+      ...(workForm.kind === "steady" && workForm.loadPercent !== undefined && Number.isFinite(workForm.loadPercent)
         ? { loadPercent: Number(workForm.loadPercent) }
         : {}),
       note: workForm.note.trim(),
@@ -256,27 +280,44 @@ async function submitWork() {
   }
 }
 
-onMounted(() => {
-  void refreshSystemStatus();
-});
+watch(() => route.query.id, id => {
+  if (typeof id === "string") selectedMachineId.value = id;
+}, { immediate: true });
+
+watch([() => route.query, assetSupported, sensors], ([query, supported, list]) => {
+  if (!supported) return;
+  const sid = typeof query.bind === "string" ? query.bind : "";
+  if (sid && list.some(s => s.id === sid)) {
+    if (machines.value.length) openBindSensor(sid);
+    else {
+      pendingBinding.value = sid;
+      openCreateMachine();
+    }
+  } else if (query.create === "1") openCreateMachine();
+  else return;
+  void router.replace({ path: "/machines" });
+}, { immediate: true });
+
+watch(machineModalOpen, open => { if (!open) pendingBinding.value = ""; });
+onMounted(() => { void refreshSystemStatus(); });
 </script>
 
 <template>
   <div class="stack">
     <div v-if="!assetSupported" class="banner banner-info">
-      <span>当前服务未启用监测与资产状态文件（<code>monitoring.stateFile</code>），资产台账功能不可用。</span>
+      <span>当前服务未启用电机台账。请检查历史存储、<code>monitoring.stateFile</code> 与 <code>monitoring.operators</code> 配置。</span>
     </div>
 
     <div class="row-between">
       <div class="row">
         <button type="button" class="btn btn-primary" :disabled="!assetSupported" @click="openCreateMachine">
           <Plus :size="15" />
-          新增机器资产
+          新增电机
         </button>
         <button
           type="button"
           class="btn btn-secondary"
-          :disabled="!assetSupported || sensors.length === 0"
+          :disabled="!assetSupported || !machines.length || !sensors.length"
           @click="openBindSensor()"
         >
           <Link2 :size="15" />
@@ -289,11 +330,11 @@ onMounted(() => {
       </button>
     </div>
 
-    <div v-if="assetSupported && unboundSensors.length" class="banner banner-warn">
+    <div v-if="assetSupported && machines.length && unboundSensors.length" class="banner banner-warn">
       <span>
-        当前有 <strong>{{ unboundSensors.length }}</strong> 只传感器尚未绑定到机器测点（{{
+        当前有 <strong>{{ unboundSensors.length }}</strong> 只传感器尚未绑定到电机测点（{{
           unboundSensors.map((s) => `${s.name} [${s.port}]`).join("、")
-        }}），绑定并登记稳态工况后即可启用国标烈度评估。
+        }}），请登记测点与安装验证信息。
       </span>
       <button
         type="button"
@@ -311,12 +352,12 @@ onMounted(() => {
       <aside class="card machine-list-card">
         <div class="card-header">
           <div>
-            <h3>机器台账（{{ machines.length }}）</h3>
-            <p class="card-subtitle">选择机器查看测点、工况与振动评估</p>
+            <h3>电机台账（{{ machines.length }}）</h3>
+            <p class="card-subtitle">选择电机查看测点、工况与振动评估</p>
           </div>
         </div>
         <div v-if="machines.length === 0" class="empty-state">
-          尚未录入机器资产，请点击「新增机器资产」。
+          {{ assetSupported ? "点击「新增电机」开始登记。" : "台账未启用" }}
         </div>
         <div v-else class="machine-items">
           <button
@@ -325,14 +366,14 @@ onMounted(() => {
             type="button"
             class="machine-item"
             :class="{ active: activeMachine?.id === m.id }"
-            @click="selectedMachineId = m.id"
+            @click="router.replace({path:'/machines', query:{id:m.id}})"
           >
             <div class="row-between">
               <strong>{{ m.name }}</strong>
-              <span class="mono small muted">{{ m.ratedPowerKw || 0 }} kW</span>
+              <span class="mono small muted">{{ m.ratedPowerKw || "—" }} kW</span>
             </div>
             <div class="small muted">
-              {{ m.kind }} · {{ m.location || "未填写安装位置" }} · {{ m.ratedRpm || 0 }} RPM
+              {{ m.kind }} · {{ m.location || "未填写安装位置" }} · {{ m.ratedRpm || "—" }} RPM
             </div>
           </button>
         </div>
@@ -342,7 +383,7 @@ onMounted(() => {
       <section class="stack" style="min-width: 0">
         <div v-if="!activeMachine" class="card empty-state">
           <Factory :size="28" style="opacity: 0.45; margin-bottom: 6px" />
-          <div>请选择或新建一台被监测机器设备。</div>
+          <div>{{ assetSupported ? "请选择或新增电机" : "可从端口与传感器查看测点数据" }}</div>
         </div>
 
         <template v-else>
@@ -356,7 +397,7 @@ onMounted(() => {
                   {{ activeMachine.location || "位置未填" }}
                 </p>
               </div>
-              <div class="row">
+              <div class="row" v-if="assetSupported">
                 <button type="button" class="btn btn-secondary btn-sm" @click="openEditMachine(activeMachine)">
                   <Pencil :size="14" />
                   编辑铭牌
@@ -371,11 +412,11 @@ onMounted(() => {
             <dl class="kv-grid" style="margin-top: 14px">
               <div>
                 <dt>额定功率</dt>
-                <dd class="mono">{{ activeMachine.ratedPowerKw ?? 0 }} kW</dd>
+                <dd class="mono">{{ activeMachine.ratedPowerKw || "—" }} kW</dd>
               </div>
               <div>
                 <dt>额定转速</dt>
-                <dd class="mono">{{ activeMachine.ratedRpm ?? 0 }} RPM</dd>
+                <dd class="mono">{{ activeMachine.ratedRpm || "—" }} RPM</dd>
               </div>
               <div>
                 <dt>已绑传感器</dt>
@@ -402,11 +443,12 @@ onMounted(() => {
                 <p class="card-subtitle">依赖额定功率/转速、非旋转部件安装校验及有效稳态运行工况</p>
               </div>
             </div>
-            <div class="stack">
+            <div class="evaluation-grid">
               <VibrationZoneCard
                 v-for="(item, idx) in machineEvaluations"
                 :key="`${item.sensor.id}-${item.ev.standard}-${idx}`"
                 :evaluation="item.ev"
+                :point="[item.sensor.port, item.sensor.point || item.sensor.name].join(' · ')"
               />
             </div>
           </div>
@@ -418,14 +460,14 @@ onMounted(() => {
                 <h3>已绑定测点传感器</h3>
                 <p class="card-subtitle">测点安装校验记录将在更换传感器工况后自动清零，提示重新校验</p>
               </div>
-              <button type="button" class="btn btn-secondary btn-sm" @click="openBindSensor()">
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="!assetSupported || !sensors.length" @click="openBindSensor()">
                 <Link2 :size="14" />
                 配置绑定
               </button>
             </div>
 
             <div v-if="machineSensors.length === 0" class="empty-state">
-              该机器尚未绑定任何传感器测点。
+              该电机尚未绑定任何传感器测点。
             </div>
             <div v-else class="table-wrap">
               <table class="data-table">
@@ -446,15 +488,15 @@ onMounted(() => {
                       </a>
                       <div class="mono small muted">{{ s.id }} · {{ s.port }}</div>
                     </td>
-                    <td>{{ bindings[s.id]?.point || s.point || "—" }}</td>
+                    <td>{{ s.point || "—" }}</td>
                     <td>
                       <StatusBadge :tone="bindings[s.id]?.nonRotating ? 'ok' : 'warn'">
-                        {{ bindings[s.id]?.nonRotating ? "是（符合标准）" : "否" }}
+                        {{ bindings[s.id]?.nonRotating ? "是" : "否" }}
                       </StatusBadge>
                     </td>
                     <td>{{ bindings[s.id]?.verification || "尚未填写校验记录" }}</td>
                     <td>
-                      <div class="row" style="gap: 6px">
+                      <div v-if="assetSupported" class="row" style="gap: 6px">
                         <button type="button" class="btn btn-secondary btn-sm" @click="openBindSensor(s.id)">
                           编辑
                         </button>
@@ -480,11 +522,11 @@ onMounted(() => {
             <div class="card-header">
               <div>
                 <h3>运行工况登记流水（{{ machineWork.length }}）</h3>
-                <p class="card-subtitle">登记稳态运行转速后，后端将自动激活该机器的振动国标分区评估</p>
+                <p class="card-subtitle">登记稳态运行转速后，后端将自动激活该电机的振动国标分区评估</p>
               </div>
             </div>
             <div v-if="machineWork.length === 0" class="empty-state">
-              暂无该机器的运行工况记录。
+              暂无该电机的运行工况记录。
             </div>
             <div v-else class="table-wrap">
               <table class="data-table">
@@ -523,13 +565,13 @@ onMounted(() => {
     <!-- Create / Edit Machine Modal -->
     <ModalDialog
       :open="machineModalOpen"
-      :title="machineForm.id ? '编辑机器铭牌参数' : '新增被监测机器'"
+      :title="machineForm.id ? '编辑电机铭牌参数' : '新增电机'"
       subtitle="额定功率与额定转速用于 GB/T 6075.3 机械分类评估"
       @close="machineModalOpen = false"
     >
       <div class="stack">
         <div class="field">
-          <label>机器名称 *</label>
+          <label>电机名称 *</label>
           <input v-model="machineForm.name" type="text" placeholder="例如：1# 离心风机主电机" />
         </div>
         <div class="grid grid-2">
@@ -556,7 +598,7 @@ onMounted(() => {
       <template #footer>
         <button type="button" class="btn btn-secondary" @click="machineModalOpen = false">取消</button>
         <button type="button" class="btn btn-primary" :disabled="busy" @click="submitMachine">
-          保存机器
+          保存电机
         </button>
       </template>
     </ModalDialog>
@@ -565,21 +607,21 @@ onMounted(() => {
     <ModalDialog
       :open="bindingModalOpen"
       title="配置传感器测点绑定"
-      subtitle="将物理传感器关联至具体机器与测点，并记录安装验证情况"
+      subtitle="将物理传感器关联至具体电机与测点，并记录安装验证情况"
       @close="bindingModalOpen = false"
     >
       <div class="stack">
         <div class="field">
           <label>传感器</label>
-          <select v-model="bindingForm.sensorId">
+          <select :value="bindingForm.sensorId" @change="openBindSensor(($event.target as HTMLSelectElement).value)">
             <option v-for="s in sensors" :key="s.id" :value="s.id">
               {{ s.name }} ({{ s.id }} · {{ s.port }})
             </option>
           </select>
         </div>
         <div class="field">
-          <label>目标机器（留空则解除绑定）</label>
-          <select v-model="bindingForm.machineId">
+          <label>目标电机（留空则解除绑定）</label>
+          <select v-model="bindingForm.machineId" @change="resetInstallation">
             <option value="">（解除绑定）</option>
             <option v-for="m in machines" :key="m.id" :value="m.id">
               {{ m.name }} ({{ m.id }})
@@ -616,7 +658,7 @@ onMounted(() => {
     <!-- Record Work Condition Modal -->
     <ModalDialog
       :open="workModalOpen"
-      title="登记机器运行工况"
+      title="登记电机运行工况"
       subtitle="稳态运行（steady）需提供当前实际运行转速（RPM）"
       @close="workModalOpen = false"
     >
@@ -655,6 +697,11 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.evaluation-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 375px), 1fr));
+}
 .machines-layout {
   display: grid;
   grid-template-columns: 310px minmax(0, 1fr);

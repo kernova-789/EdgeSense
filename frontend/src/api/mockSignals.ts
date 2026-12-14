@@ -100,7 +100,7 @@ export function synthSoundBatch(
   };
 }
 
-export function synthLatestFeatures(model: SensorModel, nowMs: number): Record<string, LatestValue> {
+export function synthLatestFeatures(model: SensorModel, nowMs: number, velocityX = 2.18): Record<string, LatestValue> {
   const at = new Date(nowMs).toISOString();
   const wave = Math.sin(nowMs / 4000);
   const wave2 = Math.cos(nowMs / 2700);
@@ -118,7 +118,7 @@ export function synthLatestFeatures(model: SensorModel, nowMs: number): Record<s
     accel_x_high_freq_rms: 0.72 + wave * 0.04,
     accel_y_high_freq_rms: 0.56 + wave2 * 0.03,
     accel_z_high_freq_rms: 0.44 + wave * 0.02,
-    velocity_x_rms: 2.18 + wave * 0.12,
+    velocity_x_rms: velocityX + wave * 0.12,
     velocity_y_rms: 1.74 + wave2 * 0.09,
     velocity_z_rms: 1.32 + wave * 0.07,
     velocity_x_low_freq_rms: 1.85 + wave * 0.09,

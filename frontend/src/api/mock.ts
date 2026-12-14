@@ -252,6 +252,26 @@ function buildAttributes(sensor: MockSensorState): {
   return { attributes, capabilities };
 }
 
+// 演示板有 8 个物理端口。未接入的端口不产生传感器快照或离线告警。
+export const demoPorts = Array.from({ length: 8 }, (_, i) => `RS485-${i + 1}`);
+
+function demoSensor(n: number, name: string, model: SensorModel = "xyzs", online = true): MockSensorState {
+  const config = makeDefaultConfig();
+  if (model === "xyz") {
+    config.schedule.routes.sound = { supported: false, alternatingEnabled: false, durationMs: null };
+    config.schedule.availableModes = config.schedule.availableModes.filter((m) => m !== "sound");
+    config.schedule.availableRawBatchSamples = [...rawBatchSamples(model)];
+    config.sensor.featureEnable.supported = false;
+  }
+  const revision = n === 1 ? "cfg-a19f02" : `cfg-demo-${n}`;
+  const deviceGeneration = online ? `gen-000${n}` : "gen-0000";
+  return {
+    id: `sensor-${n}`, name, port: demoPorts[n - 1], model, online, revision, deviceGeneration,
+    config, configVersion: online ? 1 : 0, rawBatchSeq: 0, soundBatchSeq: 0,
+    rawBatch: null, soundBatch: null,
+  };
+}
+
 class MockBackendState {
   sensors: MockSensorState[];
   machines: Machine[];
@@ -263,74 +283,34 @@ class MockBackendState {
   opSeq = 1;
 
   constructor() {
-    const cfg1 = makeDefaultConfig();
-    const cfg2 = makeDefaultConfig();
     this.sensors = [
-      {
-        id: "sensor-1",
-        name: "1# 主驱动电机轴承温振声",
-        port: "RS485-1",
-        model: "xyzs",
-        online: true,
-        revision: "cfg-a19f02",
-        deviceGeneration: "gen-0001",
-        config: cfg1,
-        configVersion: 1,
-        rawBatchSeq: 12,
-        soundBatchSeq: 4,
-        rawBatch: synthRawBatch(12, 5333.4, 1024, "automatic"),
-        soundBatch: synthSoundBatch(4, "cfg-a19f02", "gen-0001", "automatic"),
-      },
-      {
-        id: "sensor-2",
-        name: "2# 备用 RS485 通道",
-        port: "RS485-2",
-        model: "xyzs",
-        online: false,
-        revision: "cfg-b42d18",
-        deviceGeneration: "gen-0000",
-        config: cfg2,
-        configVersion: 0,
-        rawBatchSeq: 0,
-        soundBatchSeq: 0,
-        rawBatch: null,
-        soundBatch: null,
-      },
+      demoSensor(1, "主驱动电机轴承温振声"),
+      demoSensor(2, "搅拌电机驱动端", "xyzs", false),
+      demoSensor(3, "循环水泵驱动端"),
+      demoSensor(4, "风机非驱动端"),
+      demoSensor(5, "搅拌电机机壳", "xyz"),
+      demoSensor(6, "备用风机轴承"),
     ];
-    this.machines = [
-      {
-        id: "machine-1",
-        name: "1# 离心风机主电机",
-        kind: "三相异步电动机",
-        location: "一号车间 · 东侧泵房",
-        ratedPowerKw: 75,
-        ratedRpm: 1480,
-      },
-    ];
+    this.machines = ["离心风机主电机", "循环水泵电机", "搅拌电机", "备用风机电机"].map((name, i) => ({
+      id: `machine-${i + 1}`, name: `${i + 1}# ${name}`, kind: "三相异步电动机",
+      location: ["一号车间", "东侧泵房", "混合车间", "动力间"][i],
+      ratedPowerKw: [75, 55, 45, 75][i], ratedRpm: 1480,
+    }));
     const nowUs = Date.now() * 1000;
-    this.bindings = {
-      "sensor-1": {
-        sensorId: "sensor-1",
-        machineId: "machine-1",
-        point: "驱动端水平轴承座",
-        nonRotating: true,
-        verification: "磁座紧固校验合格 · 2026-12",
-        atUs: nowUs - 3600_000_000,
-      },
-    };
-    this.work = [
-      {
-        id: "work-1",
-        machineId: "machine-1",
-        kind: "steady",
-        rpm: 1480,
-        loadPercent: 82,
-        note: "正常带载稳态运行",
-        actor: "operator",
-        at: new Date(Date.now() - 1800_000).toISOString(),
-        atUs: nowUs - 1800_000_000,
-      },
-    ];
+    this.bindings = {};
+    const points = ["驱动端水平轴承座", "驱动端轴承座", "驱动端轴承座", "非驱动端轴承座", "机壳径向", "风机轴承座"];
+    this.sensors.forEach((s, i) => {
+      this.bindings[s.id] = {
+        sensorId: s.id, machineId: `machine-${[1, 3, 2, 1, 3, 4][i]}`, point: points[i],
+        nonRotating: true, verification: "磁座紧固校验合格", atUs: nowUs - 3600_000_000,
+      };
+    });
+    this.work = this.machines.map((m, i) => ({
+      id: `work-${i + 1}`, machineId: m.id, kind: i === 3 ? "stop" : "steady",
+      rpm: [1480, 1470, 1478, 0][i], loadPercent: [82, 60, 75, 0][i],
+      note: "", actor: "operator", at: new Date(Date.now() - 1800_000).toISOString(),
+      atUs: nowUs - 1800_000_000,
+    }));
     this.alarms = [
       {
         id: "monitor-sensor-2:offline-1",
@@ -363,9 +343,11 @@ class MockBackendState {
   }
 
   evaluationsFor(sensorId: string, latest: Record<string, LatestValue>): VibrationEvaluation[] {
-    if (sensorId !== "sensor-1") return [];
-    const vx = latest.velocity_x_rms?.value ?? 2.18;
-    const vy = latest.velocity_y_rms?.value ?? 1.74;
+    const binding = this.bindings[sensorId];
+    const work = this.work.slice().reverse().find(w => w.machineId === binding?.machineId);
+    const vx = latest.velocity_x_rms?.value;
+    const vy = latest.velocity_y_rms?.value;
+    if (!binding?.nonRotating || !binding.verification || work?.kind !== "steady" || vx == null || vy == null) return [];
     const pickZone = (v: number, b: [number, number, number]) =>
       v < b[0] ? "A" : v < b[1] ? "B" : v < b[2] ? "C" : "D";
     const nowUs = Date.now() * 1000;
@@ -458,7 +440,13 @@ class MockBackendState {
   buildTelemetry(sensor: MockSensorState): SensorTelemetry {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const latestValues = sensor.online ? synthLatestFeatures(sensor.model, nowMs) : {};
+    const latestValues = sensor.online ? synthLatestFeatures(sensor.model, nowMs, sensor.id === "sensor-3" ? 3.18 : 2.18) : {};
+    const channel = demoPorts.indexOf(sensor.port);
+    const hasSound = sensor.model === "xyzs";
+    const caps = sensor.online ? ONLINE_CAPS : OFFLINE_CAPS;
+    if (streaming(sensor, "sound") && !sensor.soundBatch) {
+      sensor.soundBatch = synthSoundBatch(++sensor.soundBatchSeq, sensor.revision, sensor.deviceGeneration, "automatic");
+    }
     const { attributes, capabilities } = buildAttributes(sensor);
 
     if (streaming(sensor, "raw")) {
@@ -491,7 +479,7 @@ class MockBackendState {
       sampleRate: sensor.online ? sensor.config.sensor.samplingFrequencyHz : null,
       error: sensor.online
         ? null
-        : { code: "sensor_offline", message: "传感器未接入或无应答（RS485-2 空闲）" },
+        : { code: "sensor_offline", message: `${sensor.port} 已配置，传感器无应答` },
       controlAttributeError: null,
       configurationBusy: false,
       acquisition: {
@@ -516,13 +504,13 @@ class MockBackendState {
         busy: false,
       },
       mapping: {
-        parent: sensor.online ? "/sys/devices/platform/serial0/serial0-0" : null,
-        featureDevice: sensor.online ? "/sys/bus/iio/devices/iio:device0" : null,
-        rawDevice: sensor.online ? "/sys/bus/iio/devices/iio:device1" : null,
-        soundDevice: sensor.online ? "/sys/bus/iio/devices/iio:device2" : null,
-        featureName: "ssf_mems_xyzs",
-        rawName: "ssf_mems_xyzs_raw",
-        soundName: "ssf_mems_xyzs_sound",
+        parent: sensor.online ? `/sys/devices/platform/serial${channel}/serial${channel}-0` : null,
+        featureDevice: sensor.online ? `/sys/bus/iio/devices/iio:device${channel * 3}` : null,
+        rawDevice: sensor.online ? `/sys/bus/iio/devices/iio:device${channel * 3 + 1}` : null,
+        soundDevice: sensor.online && hasSound ? `/sys/bus/iio/devices/iio:device${channel * 3 + 2}` : null,
+        featureName: `ssf_mems_${sensor.model}`,
+        rawName: `ssf_mems_${sensor.model}_raw`,
+        soundName: hasSound ? "ssf_mems_xyzs_sound" : "",
       },
       attributes,
       attributeCapabilities: capabilities,
@@ -534,7 +522,9 @@ class MockBackendState {
       rawBatch: sensor.online ? sensor.rawBatch : null,
       soundBatch: sensor.online ? sensor.soundBatch : null,
       serviceCapabilities: SERVICE_CAPS,
-      deviceCapabilities: sensor.online ? ONLINE_CAPS : OFFLINE_CAPS,
+      deviceCapabilities: hasSound ? caps : {
+        ...caps, soundCapture: { supported: false, available: false, reason: "model_not_supported" },
+      },
     };
   }
 
@@ -619,6 +609,23 @@ class MockBackendState {
 }
 
 const state = new MockBackendState();
+
+// 只在演示会话中使用，刷新后还原，不向 HTTP 客户端发送配置。
+export function testDemoPort(port: string, model: SensorModel, baud: number, parity: string, stopBits: number) {
+  const n = demoPorts.indexOf(port) + 1;
+  if (!n || state.sensors.some(s => s.port === port)) throw new Error("端口不可用");
+  if (model !== (n === 8 ? "xyz" : "xyzs") || baud !== 128000 || parity !== "none" || stopBits !== 1) {
+    throw new Error("未收到有效应答，请核对型号、波特率、校验和停止位。");
+  }
+  return n;
+}
+
+export function connectDemoPort(port: string, model: SensorModel, baud: number, parity: string, stopBits: number, name: string) {
+  const n = testDemoPort(port, model, baud, parity, stopBits);
+  const sensor = demoSensor(n, name || `${port} 测点`, model);
+  state.sensors.push(sensor);
+  return state.recordChange(`接入 ${port} · ${sensor.name}`);
+}
 
 export const mockClient: EdgeClient = {
   isMock: true,
@@ -773,15 +780,12 @@ export const mockClient: EdgeClient = {
   },
 
   async monitoringState(): Promise<MonitoringState> {
-    const s1 = state.sensors[0]!;
-    const latest = synthLatestFeatures(s1.model, Date.now());
+    const { sensors } = state.buildSnapshot();
     return {
       machines: structuredClone(state.machines),
       bindings: structuredClone(state.bindings),
       work: structuredClone(state.work),
-      evaluations: {
-        "sensor-1": state.evaluationsFor("sensor-1", latest),
-      },
+      evaluations: Object.fromEntries(sensors.map(s => [s.id, s.vibrationEvaluations])),
       writeProtected: false,
     };
   },
@@ -799,7 +803,7 @@ export const mockClient: EdgeClient = {
     };
     if (idx >= 0) state.machines[idx] = next;
     else state.machines.push(next);
-    return state.recordChange(`保存机器 ${next.name}`);
+    return state.recordChange(`保存电机 ${next.name}`);
   },
 
   async saveBinding(binding) {
@@ -813,11 +817,16 @@ export const mockClient: EdgeClient = {
 
   async recordWork(work) {
     const nowUs = Date.now() * 1000;
+    if (work.kind === "replacement") {
+      for (const binding of Object.values(state.bindings)) {
+        if (binding.machineId === work.machineId) binding.verification = "";
+      }
+    }
     state.work.push({
       id: `work-${Date.now()}`,
       machineId: work.machineId,
       kind: work.kind,
-      rpm: work.kind === "steady" ? work.rpm ?? 1480 : 0,
+      rpm: work.kind === "steady" ? work.rpm ?? 0 : 0,
       loadPercent: work.loadPercent,
       note: work.note ?? "",
       actor: "demo",

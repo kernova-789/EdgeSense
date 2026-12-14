@@ -45,9 +45,7 @@ const themeGroups = [
     <fieldset class="appearance-fieldset">
       <legend>主题色彩</legend>
       <p class="appearance-help">
-        彩色主题包含玻璃染色；“纯白 /
-        纯黑”采用不透明纯色面板，浅深模式分别显示白底黑字与黑底白字。“炭夜蓝紫”为本项目独立适配，配色参考
-        One Dark Pro，并非其官方主题。
+        彩色主题支持玻璃染色。“纯白 / 纯黑”采用不透明面板，浅色模式显示白底黑字，深色模式显示黑底白字。
       </p>
       <p class="appearance-help composition-help">
         带有 60 / 30 / 10

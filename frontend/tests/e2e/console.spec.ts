@@ -1,15 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-test("核心五大页面导航、工作台五标签、复合配置与深浅主题切换无报错", async ({ page }) => {
+test("核心页面导航、工作台五标签、复合配置与深浅主题切换无报错", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "运行总览" })).toBeVisible();
-  await expect(page.getByText("传感器实时监测矩阵")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "电机总览" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "按电机状态筛选" })).toBeVisible();
 
-  await page.getByRole("link", { name: /传感器工作台/ }).click();
-  await expect(page.getByRole("heading", { name: "传感器工作台" })).toBeVisible();
+  await page.getByRole("link", { name: /端口与传感器/ }).click();
+  await expect(page.getByRole("heading", { name: "端口与传感器" })).toBeVisible();
 
   await page.getByRole("button", { name: "波形" }).first().click();
   await expect(page.getByRole("tab", { name: "实时波形与频谱" })).toBeVisible();
@@ -37,13 +37,17 @@ test("核心五大页面导航、工作台五标签、复合配置与深浅主�
   await page.getByRole("button", { name: "放弃修改" }).click();
   await expect(duration).toHaveValue("5000");
 
-  await page.getByRole("link", { name: /机器与工况/ }).click();
-  await expect(page.getByRole("heading", { name: "机器与工况" })).toBeVisible();
+  await page.getByRole("link", { name: /电机台账/ }).click();
+  await expect(page.getByRole("heading", { name: "电机台账", exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: /告警与事件/ }).click();
   await expect(page.getByRole("heading", { name: "告警与事件" })).toBeVisible();
 
+  await page.getByRole("link", { name: /工况与基线/ }).click();
+  await expect(page.getByRole("heading", { name: "工况与基线" })).toBeVisible();
   await page.getByRole("link", { name: /系统与设置/ }).click();
+  await page.getByRole("button", { name: "切换深色模式" }).click();
+  await page.getByRole("button", { name: "切换浅色模式" }).click();
   await expect(page.getByRole("heading", { name: "系统与设置" })).toBeVisible();
 
   expect(errors).toEqual([]);

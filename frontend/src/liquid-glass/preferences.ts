@@ -14,10 +14,13 @@ const LEGACY_APPEARANCE_STORAGE_KEY = "edgesense-glass-appearance-v1";
 
 function initialPreference(): GlassPreference {
   try {
-    return localStorage.getItem(STORAGE_KEY) === "reduced" ? "reduced" : "auto";
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved === "auto" || saved === "reduced") return saved;
   } catch {
-    return "auto";
+    // No saved choice when browser storage is unavailable.
   }
+  return typeof matchMedia === "function" && matchMedia("(max-width: 1300px), (pointer: coarse)").matches
+    ? "reduced" : "auto";
 }
 
 const preference = ref<GlassPreference>(initialPreference());

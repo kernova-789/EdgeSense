@@ -38,7 +38,10 @@ const hidden = computed({
   },
 });
 const pointer = ref<number | null>(null);
-const chartHeight = computed(() => Math.max(160, Math.min(520, props.height)));
+const shortScreen = typeof window !== "undefined" && window.matchMedia?.("(min-width: 721px) and (max-height: 720px)");
+const short = ref(Boolean(shortScreen && shortScreen.matches));
+function syncHeight() { short.value = Boolean(shortScreen && shortScreen.matches); }
+const chartHeight = computed(() => Math.max(160, Math.min(short.value ? 176 : 520, props.height)));
 const seriesWithData = computed(() =>
   props.series.filter(
     (series) => series.values.length > 1 && series.values.some(Number.isFinite),
@@ -485,6 +488,7 @@ const onVisibility = () => {
   } else scheduleDraw();
 };
 onMounted(() => {
+  if (shortScreen) shortScreen.addEventListener("change", syncHeight);
   const element = canvas.value!;
   releaseBitmap();
   syncTypography();
@@ -531,6 +535,7 @@ onMounted(() => {
   scheduleDraw();
 });
 onBeforeUnmount(() => {
+  if (shortScreen) shortScreen.removeEventListener("change", syncHeight);
   destroyed = true;
   resizeObserver?.disconnect();
   intersectionObserver?.disconnect();

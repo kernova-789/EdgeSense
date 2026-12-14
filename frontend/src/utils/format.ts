@@ -1,3 +1,4 @@
+import type { VibrationEvaluation } from "../api/types";
 import { getFeatureDefinitions, type SensorModel } from "../telemetry/iio";
 
 const shanghaiDateTime = new Intl.DateTimeFormat("zh-CN", {
@@ -201,4 +202,9 @@ export function parseShanghaiDateTimeInputUs(text: string, originalUs?: number):
   // 表单只显示到秒。未更改的事件边界保留 Replay 的微秒精度。
   if (originalUs != null && us === Math.floor(originalUs / 1_000_000) * 1_000_000) return originalUs;
   return us;
+}
+
+export function zoneScaleMax(evaluation: VibrationEvaluation) {
+  const [ab, bc, cd] = evaluation.boundariesMmS;
+  return Math.max(cd * 1.35, bc * 1.6, ab * 2, 1, (evaluation.velocityMmS ?? 0) * 1.15);
 }

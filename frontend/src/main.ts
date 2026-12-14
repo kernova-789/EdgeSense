@@ -18,6 +18,7 @@ import "./control-motion.css";
 import "./sidebar.css";
 import "./chrome-motion.css";
 import "./styles/apple-bridge.css";
+import "./styles/console.css";
 import App from "./App.vue";
 import OverviewView from "./views/OverviewView.vue";
 import SensorsView from "./views/SensorsView.vue";
@@ -34,13 +35,13 @@ const router = createRouter({
       path: "/",
       name: "overview",
       component: OverviewView,
-      meta: { title: "运行总览", subtitle: "传感器在线态势、振动烈度分区、告警与存储健康" },
+      meta: { title: "电机总览", subtitle: "查看各电机的监测状态和关键测点" },
     },
     {
       path: "/sensors",
       name: "sensors",
       component: SensorsView,
-      meta: { title: "传感器工作台", subtitle: "全部 RS485 通道与 IIO 采集节点总览" },
+      meta: { title: "端口与传感器", subtitle: "检查通信状态，查看测点或进入设备配置" },
       beforeEnter(to) {
         if (typeof to.query.id === "string" && to.query.id) {
           const { id, ...rest } = to.query;
@@ -52,13 +53,13 @@ const router = createRouter({
       path: "/sensors/:id",
       name: "sensor-workbench",
       component: SensorWorkbenchView,
-      meta: { title: "传感器工作台", subtitle: "实时波形频谱、29 项特征、声音采集、历史回放与设备配置" },
+      meta: { title: "传感器工作台", subtitle: "特征趋势、时域波形、频谱与历史回放" },
     },
     {
       path: "/machines",
       name: "machines",
       component: MachinesView,
-      meta: { title: "机器与工况", subtitle: "资产台账、测点绑定、运行工况登记与国标评估前提" },
+      meta: { title: "电机台账", subtitle: "管理铭牌、安装测点和运行工况" },
     },
     {
       path: "/events",
@@ -70,7 +71,7 @@ const router = createRouter({
       path: "/ai",
       name: "ai",
       component: AiTrainingView,
-      meta: { title: "AI 增量学习", subtitle: "Replay 训练语料盘点、标注切片导出与 RK3588 端侧迭代工作区" },
+      meta: { title: "工况与基线", subtitle: "按工况整理正常样本，复核并导出历史片段" },
     },
     {
       path: "/system",

@@ -97,7 +97,7 @@ async function submitAck() {
 const historyEnabled = computed(() => Boolean(snapshot.value?.serviceCapabilities.historyStorage));
 const replayLifecycle = ref<"active" | "revoked" | "all">("active");
 const replaySensorFilter = ref("");
-const replayRangeHours = ref(24);
+const replayRangeHours = ref(route.query.range === "30" ? 720 : 24);
 const eventsPage = shallowRef<ReplayEventsPage | null>(null);
 let nextEvents: EventQuery | null = null;
 const events = useLatestRequest();

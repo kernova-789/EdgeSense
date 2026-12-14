@@ -1,6 +1,6 @@
 /* Bridge EdgeSense's backend-aligned workbench primitives onto the original
  * Apple Liquid Glass & multi-skin theme tokens so every page automatically
- * adapts to all 16 skins, wallpapers, font scaling, bold text, contrast,
+ * adapts to all skins, wallpapers, font scaling, bold text, contrast,
  * and opaque-surface readability settings. */
 :root {
   --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace;

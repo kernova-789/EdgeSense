@@ -178,38 +178,8 @@ function exportJson() {
         </div>
       </div>
 
-      <!-- KPI summary row -->
-      <div v-if="activeBatch && soundStats" class="kpi-grid">
-        <div class="kpi-card">
-          <span class="kpi-label">采样率与点数</span>
-          <span class="kpi-value mono">16 kHz / 4096 点</span>
-          <span class="kpi-sub">单批时长 256 ms · 64 包</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">计数 RMS / 峰峰值</span>
-          <span class="kpi-value mono">{{ formatNumber(soundStats.rms, 1) }}</span>
-          <span class="kpi-sub">峰峰值 {{ formatNumber(soundStats.peakToPeak, 0) }} count</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">主频峰值（Hann FFT）</span>
-          <span class="kpi-value mono">
-            {{ spectrum?.peakFrequency != null ? `${formatNumber(spectrum.peakFrequency, 1)} Hz` : "—" }}
-          </span>
-          <span class="kpi-sub">
-            频率分辨率 {{ spectrum ? `${formatNumber(spectrum.resolution, 2)} Hz` : "—" }}
-          </span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">帧完整度与校验</span>
-          <span class="kpi-value">
-            <StatusBadge tone="ok" dot>零丢包 / 零 CRC 错</StatusBadge>
-          </span>
-          <span class="kpi-sub mono">时钟源：{{ activeBatch.sourceClock }}</span>
-        </div>
-      </div>
-
       <!-- Waveform + FFT charts -->
-      <div class="charts-grid">
+      <div class="charts-grid signal-pair">
         <div class="card">
           <div class="card-header">
             <div>
@@ -249,6 +219,36 @@ function exportJson() {
               empty-text="收到完整 4096 点声音批次后自动计算频谱"
             />
           </div>
+        </div>
+      </div>
+
+      <!-- KPI summary row -->
+      <div v-if="activeBatch && soundStats" class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">采样率与点数</span>
+          <span class="kpi-value mono">16 kHz / 4096 点</span>
+          <span class="kpi-sub">单批时长 256 ms · 64 包</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">计数 RMS / 峰峰值</span>
+          <span class="kpi-value mono">{{ formatNumber(soundStats.rms, 1) }}</span>
+          <span class="kpi-sub">峰峰值 {{ formatNumber(soundStats.peakToPeak, 0) }} count</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">主频峰值（Hann FFT）</span>
+          <span class="kpi-value mono">
+            {{ spectrum?.peakFrequency != null ? `${formatNumber(spectrum.peakFrequency, 1)} Hz` : "—" }}
+          </span>
+          <span class="kpi-sub">
+            频率分辨率 {{ spectrum ? `${formatNumber(spectrum.resolution, 2)} Hz` : "—" }}
+          </span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">帧完整度与校验</span>
+          <span class="kpi-value">
+            <StatusBadge tone="ok" dot>零丢包 / 零 CRC 错</StatusBadge>
+          </span>
+          <span class="kpi-sub mono">时钟源：{{ activeBatch.sourceClock }}</span>
         </div>
       </div>
 

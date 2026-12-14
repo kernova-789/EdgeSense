@@ -7,19 +7,16 @@ import {
   metricLabel,
   zoneDescription,
   zoneTone,
+  zoneScaleMax,
 } from "../utils/format";
 
 const props = defineProps<{
   evaluation: VibrationEvaluation;
   compact?: boolean;
+  point?: string;
 }>();
 
-const scaleMax = computed(() => {
-  const [b1, b2, b3] = props.evaluation.boundariesMmS;
-  const maxBound = Math.max(b3 * 1.35, b2 * 1.6, b1 * 2, 1);
-  const measured = props.evaluation.velocityMmS ?? 0;
-  return Math.max(maxBound, measured * 1.15);
-});
+const scaleMax = computed(() => zoneScaleMax(props.evaluation));
 
 const segments = computed(() => {
   const [ab, bc, cd] = props.evaluation.boundariesMmS;
@@ -42,6 +39,7 @@ const markerPercent = computed(() => {
   <div class="zone-card" :class="{ 'zone-compact': compact }">
     <div class="zone-head">
       <div class="zone-title-wrap">
+        <strong v-if="point">{{ point }}</strong>
         <span class="zone-std">{{ evaluation.standard }}</span>
         <span class="zone-meta">
           {{ metricLabel(evaluation.channel) }} · {{ evaluation.lowHz }}–{{ evaluation.highHz }} Hz ·
@@ -81,7 +79,7 @@ const markerPercent = computed(() => {
     </div>
 
     <p v-if="evaluation.zone === '?' && evaluation.reason" class="zone-reason">
-      未判定原因：{{ evaluation.reason }}（请在「机器与工况」完善绑定、稳态转速或安装校验）
+      未判定原因：{{ evaluation.reason }}（请在「电机台账」完善绑定、稳态转速或安装校验）
     </p>
     <p v-else-if="!compact" class="zone-desc">
       {{ zoneDescription(evaluation.zone) }} · 依据：{{ evaluation.basis }}

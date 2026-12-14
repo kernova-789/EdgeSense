@@ -7,7 +7,6 @@ export type ColorThemeId =
   | "forest"
   | "amber"
   | "graphite"
-  | "one-dark-pro"
   | "confluence"
   | "summit"
   | "classic-blue"
@@ -232,38 +231,6 @@ export const THEMES: ColorTheme[] = [
       strong: "#d5dfea",
       accentSoft: "#414c5b",
       glass: "#465262",
-    },
-  },
-  {
-    id: "one-dark-pro",
-    name: "炭夜蓝紫",
-    description: "配色参考 One Dark Pro，独立适配",
-    swatches: ["#282c34", "#61afef", "#c678dd"],
-    light: {
-      background: "#eef0f4",
-      solid: "#fafbfc",
-      soft: "#e7eaf0",
-      text: "#383a42",
-      muted: "#606875",
-      faint: "#757d8b",
-      accent: "#2866a8",
-      strong: "#205389",
-      accentSoft: "#dfeaf7",
-      glass: "#d8dfe9",
-      signalColors: ["#4b7230", "#2866a8", "#9151ac"],
-    },
-    dark: {
-      background: "#282c34",
-      solid: "#2c313c",
-      soft: "#323842",
-      text: "#d7dae0",
-      muted: "#abb2bf",
-      faint: "#9199a8",
-      accent: "#61afef",
-      strong: "#86c6ff",
-      accentSoft: "#283e52",
-      glass: "#21252b",
-      signalColors: ["#98c379", "#61afef", "#c678dd"],
     },
   },
   {

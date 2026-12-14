@@ -1,24 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import {
-  BrainCircuit,
-  Database,
-  HardDriveDownload,
-  Cpu,
-  Layers,
-  CheckCircle2,
-  RefreshCw,
-  ArrowRight,
-  Info,
-  ShieldCheck,
-} from "lucide-vue-next";
+import { HardDriveDownload, CheckCircle2, RefreshCw, ArrowRight } from "lucide-vue-next";
 import StatusBadge from "../components/StatusBadge.vue";
 import ModalDialog from "../components/ModalDialog.vue";
 import { apiClient } from "../api/client";
 import type { HistorySeries, ReplayEventsPage, SliceResult } from "../api/types";
 import {
   handleWriteError,
+  monitoringState,
   historyStatus,
   notify,
   refreshSystemStatus,
@@ -26,6 +16,8 @@ import {
 } from "../store/appStore";
 import {
   formatBytes,
+  metricLabel,
+  WORK_KIND_LABELS,
   formatTimestampUs,
   parseShanghaiDateTimeInputUs,
   toShanghaiDateTimeInput,
@@ -45,12 +37,11 @@ const exportFileName = ref("");
 const exportBusy = ref(false);
 const exportResult = ref<SliceResult | null>(null);
 
-const aiBackendReady = computed(() => Boolean(snapshot.value?.serviceCapabilities.aiTraining));
 const historyEnabled = computed(() => Boolean(snapshot.value?.serviceCapabilities.historyStorage));
 const exportSupported = computed(() => Boolean(historyStatus.value?.exportDirectory));
 
 const sensorDatasets = computed(() => {
-  const sensors = snapshot.value?.sensors ?? [];
+  const sensors = (snapshot.value?.sensors ?? []).filter(s => !selected.value || s.machineId === selected.value);
   const events = events30d.value?.items ?? [];
   return sensors.map((sensor) => {
     const series = allSeries.value.filter((s) => s.sensorId === sensor.id);
@@ -65,7 +56,7 @@ const sensorDatasets = computed(() => {
       .reduce((acc, s) => acc + s.blocks, 0);
     const startUs = series.length ? Math.min(...series.map((s) => s.startUs)) : 0;
     const endUs = series.length ? Math.max(...series.map((s) => s.endUs)) : 0;
-    const sensorEvents = events.filter((e) => e.sensorId === sensor.id && !e.revoked);
+    const sensorEvents = events.filter((e) => e.sensorId === sensor.id && !e.revoked && e.assessment === "normal");
     const confirmedLabels = sensorEvents.filter((e) => e.confirmed).length;
     return {
       sensor,
@@ -81,17 +72,75 @@ const sensorDatasets = computed(() => {
   });
 });
 
-const totalConfirmedLabels = computed(
-  () => events30d.value?.summary.confirmed ?? 0,
-);
-const totalBlocks = computed(() =>
-  allSeries.value.reduce((acc, s) => acc + s.blocks, 0),
-);
+const selected = ref("");
+const historyError = ref("");
+const work = computed(() => (monitoringState.value?.work ?? []).filter(w => w.machineId === selected.value).reverse());
+const current = computed(() => work.value[0]);
+const steady = computed(() => work.value.filter(w => w.kind === "steady"));
+const candidate = ref("");
+const periodId = ref("");
+const metric = ref("");
+const startInput = ref("");
+const endInput = ref("");
+const saving = ref(false);
+const options = computed(() => allSeries.value.filter(s => s.sensorId === candidate.value));
+const period = computed(() => work.value.find(w => w.id === periodId.value));
+const bounds = computed(() => {
+  const w = period.value;
+  const series = options.value.find(s => s.dataType === metric.value);
+  const binding = monitoringState.value?.bindings[candidate.value];
+  if (!series || !w || w.kind !== "steady" || !binding || binding.machineId !== w.machineId) return;
+  const next = work.value[work.value.indexOf(w) - 1];
+  const start = Math.max(series.startUs, binding.atUs ?? 0, w.atUs ?? Date.parse(w.at) * 1000);
+  const end = Math.min(series.endUs, next ? (next.atUs ?? Date.parse(next.at) * 1000) : Infinity);
+  // The picker displays whole seconds. Round inwards so no adjacent work period is included.
+  const from = Math.ceil(start / 1e6) * 1000;
+  const to = Math.floor(end / 1e6) * 1000;
+  if (to > from) return { from: toShanghaiDateTimeInput(from), to: toShanghaiDateTimeInput(to) };
+});
+watch([candidate, periodId, metric], () => {
+  startInput.value = bounds.value?.from ?? "";
+  endInput.value = bounds.value?.to ?? "";
+});
+
+function markSample(sensorId: string) {
+  candidate.value = sensorId;
+  periodId.value = steady.value[0]?.id ?? "";
+  metric.value = options.value.find(s => s.dataType === "velocity_x_rms")?.dataType ?? options.value[0]?.dataType ?? "";
+}
+
+async function submitSample() {
+  const w = period.value;
+  const range = bounds.value;
+  const startUs = parseShanghaiDateTimeInputUs(startInput.value);
+  const endUs = parseShanghaiDateTimeInputUs(endInput.value);
+  if (!range || !w || !(endUs > startUs) || startInput.value < range.from || endInput.value > range.to) {
+    notify("请选择稳态工况和归档范围内的有效时间段", "warn");
+    return;
+  }
+  saving.value = true;
+  try {
+    const id = "sample-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+    await apiClient.createHistoryEvent({
+      id, requestId: id, sensorId: candidate.value, dataType: metric.value, startUs, endUs,
+      assessment: "normal", severity: "info", eventType: "manual.baseline",
+      description: [w.machineId, w.id, w.rpm + " RPM", w.loadPercent != null ? w.loadPercent + "% 负载" : ""].filter(Boolean).join(" · "),
+      source: "edgesense.ui", actor: "operator", reason: "人工标记稳态样本，待复核",
+    });
+    candidate.value = "";
+    notify("已登记待复核的正常样本，请在归档事件中核对证据并确认", "ok");
+    await loadReadiness();
+  } catch (err) {
+    handleWriteError(err, "标记样本失败");
+  } finally {
+    saving.value = false;
+  }
+}
 
 async function loadReadiness() {
   loading.value = true;
+  historyError.value = "";
   try {
-    await refreshSystemStatus(false);
     if (!historyEnabled.value) return;
     const endUs = Date.now() * 1000 + 60_000_000;
     const startUs = Math.max(0, endUs - 30 * 86400 * 1_000_000);
@@ -99,8 +148,11 @@ async function loadReadiness() {
       apiClient.historySeries(),
       apiClient.historyEvents({ startUs, endUs, lifecycle: "active", limit: 200 }),
     ]);
-    if (seriesRes.status === "fulfilled") allSeries.value = seriesRes.value;
-    if (eventsRes.status === "fulfilled") events30d.value = eventsRes.value;
+    allSeries.value = seriesRes.status === "fulfilled" ? seriesRes.value : [];
+    events30d.value = eventsRes.status === "fulfilled" ? eventsRes.value : null;
+    if (seriesRes.status === "rejected" || eventsRes.status === "rejected") {
+      historyError.value = "部分历史数据读取失败，请检查存储状态后刷新。";
+    }
   } finally {
     loading.value = false;
   }
@@ -149,107 +201,64 @@ async function submitDatasetExport() {
   }
 }
 
-onMounted(() => {
-  void loadReadiness();
-});
+void refreshSystemStatus(false);
+watch(historyEnabled, () => void loadReadiness(), { immediate: true });
+watch(() => snapshot.value?.machines[0]?.id, id => {
+  if (id && !selected.value) selected.value = id;
+}, { immediate: true });
 </script>
 
 <template>
   <div class="stack">
-    <!-- Honest Backend Capability Status Banner -->
-    <div class="banner" :class="aiBackendReady ? 'banner-ok' : 'banner-info'">
-      <Info :size="17" />
-      <div>
-        <template v-if="aiBackendReady">
-          <strong>RK3588 端侧 AI 增量训练服务已上线</strong>
-          <span>——可直接基于 Replay 归档库启动端侧增量微调与模型版本管理。</span>
-        </template>
-        <template v-else>
-          <strong>后端 AI 训练服务尚未接入（数据与标注闭环已就绪）</strong>：
-          当前页面直接对接真实 Replay SQLite 历史库与事件标注库，支持盘点各传感器可用于增量学习的特征/波形样本，并一键导出带事件标注的
-          <code>.sqlite</code> 训练集切片；待后端新增 <code>/api/v1/ai/*</code> 接口后即可原地解锁端侧增量迭代任务。
-        </template>
+    <section class="card condition-tools">
+      <div class="row-between">
+        <div class="row">
+          <label for="training-machine">当前电机</label>
+          <select id="training-machine" v-model="selected">
+            <option value="">全部测点</option>
+            <option v-for="m in snapshot?.machines" :key="m.id" :value="m.id">{{ m.name }}</option>
+          </select>
+        </div>
+        <div class="row">
+          <RouterLink v-if="snapshot?.serviceCapabilities.assetManagement" class="btn btn-secondary"
+            :to="{path:'/machines', query: { id:selected || undefined }}">登记工况</RouterLink>
+          <RouterLink v-if="historyEnabled" class="btn btn-primary" to="/events?tab=replay&range=30">复核归档事件</RouterLink>
+        </div>
       </div>
-    </div>
-
-    <!-- Real Replay Dataset Readiness KPIs -->
-    <section class="kpi-grid">
-      <div class="kpi-card">
-        <span class="kpi-label">
-          <span>端侧 AI 引擎状态</span>
-          <BrainCircuit :size="15" />
-        </span>
-        <span class="kpi-value" style="font-size: 1.05rem; margin-top: 2px">
-          <StatusBadge :tone="aiBackendReady ? 'ok' : 'neutral'" dot>
-            {{ aiBackendReady ? "已连接端侧训练服务" : "等待后端开放 /api/v1/ai" }}
-          </StatusBadge>
-        </span>
-        <span class="kpi-foot">目标平台：RK3588 (A76 CPU + 6 TOPS NPU)</span>
+      <div class="condition-stats" v-if="selected">
+        <span>最新登记 <b>{{ current ? WORK_KIND_LABELS[current.kind] : '未登记' }}</b></span>
+        <span>实际转速 <b>{{ current?.rpm ? current.rpm + ' RPM' : '—' }}</b></span>
+        <span>负载 <b>{{ current?.loadPercent != null ? current.loadPercent + '%' : '—' }}</b></span>
+        <span>稳态记录 <b>{{ steady.length }} 次</b></span>
       </div>
-
-      <div class="kpi-card">
-        <span class="kpi-label">
-          <span>Replay 已归档记录</span>
-          <Database :size="15" />
-        </span>
-        <span class="kpi-value mono">
-          {{ historyStatus ? historyStatus.ledger.insertedRecords.toLocaleString() : "0" }}
-        </span>
-        <span class="kpi-foot">含 {{ totalBlocks.toLocaleString() }} 个原始振动/声音波形块</span>
-      </div>
-
-      <div class="kpi-card">
-        <span class="kpi-label">
-          <span>已确认标注事件（30天）</span>
-          <ShieldCheck :size="15" />
-        </span>
-        <span class="kpi-value mono">{{ totalConfirmedLabels }}</span>
-        <span class="kpi-foot">
-          有效事件共 {{ events30d?.summary.active ?? 0 }} 条 ·
-          <a href="" @click.prevent="router.push({ path: '/events', query: { tab: 'replay' } })">去人工复核标注</a>
-        </span>
-      </div>
-
-      <div class="kpi-card">
-        <span class="kpi-label">
-          <span>可用硬盘空间（经验池）</span>
-          <HardDriveDownload :size="15" />
-        </span>
-        <span class="kpi-value mono">
-          {{ historyStatus ? formatBytes(historyStatus.space.freeBytes) : "—" }}
-        </span>
-        <span class="kpi-foot">支持本地回放缓冲区防止灾难性遗忘</span>
-      </div>
+      <p class="console-hint">登记不同转速和负载下的稳态工况，回放核对后分段标记正常样本。当前支持样本整理与导出，尚未计算学习基线或故障概率。</p>
     </section>
+    <p v-if="historyError" class="banner banner-danger" role="alert">{{ historyError }}</p>
 
-    <!-- Per-Sensor Training Corpus Readiness Table -->
     <section class="card">
       <div class="card-header">
         <div>
-          <h2>各传感器 Replay 训练语料就绪度</h2>
-          <p class="card-subtitle">
-            实时汇总每个传感器的标量特征、高采样率波形块及人工确认事件标注，支持一键导出带标注训练切片
-          </p>
+          <h2>测点样本</h2>
+          <p class="card-subtitle">正常标记统计近 30 天{{ events30d?.hasMore ? '的前 200 条有效事件，可在归档页查看全部' : '的有效事件' }}。同一工况可标记多段。</p>
         </div>
         <button type="button" class="btn btn-secondary btn-sm" :disabled="loading" @click="loadReadiness">
           <RefreshCw :size="14" :class="{ spin: loading }" />
-          刷新语料统计
+          刷新统计
         </button>
       </div>
 
       <div v-if="!historyEnabled" class="empty-state">
-        请先在后端开启 Replay SQLite 历史存储（<code>storage.enabled = true</code>）以积累端侧增量训练语料。
+        当前未开启历史存储，无法标记样本。
       </div>
-      <div v-else-if="sensorDatasets.length === 0" class="empty-state">暂无配置传感器。</div>
+      <div v-else-if="sensorDatasets.length === 0" class="empty-state">暂无测点，请先在电机台账中绑定传感器。</div>
       <div v-else class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
               <th>传感器 / 测点</th>
-              <th>标量特征条数</th>
-              <th>振动 / 声音波形块</th>
-              <th>人工确认标注</th>
-              <th>可用样本时间跨度</th>
+              <th>特征条数</th>
+              <th>振动 / 声音块</th>
+              <th>正常标记</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -260,25 +269,25 @@ onMounted(() => {
                 <div class="mono small muted">
                   {{ row.sensor.id }} · {{ row.sensor.port }} · {{ row.sensor.model.toUpperCase() }}
                 </div>
+                <div class="small muted" v-if="row.startUs">{{ formatTimestampUs(row.startUs) }} 起</div>
+                <div class="small muted" v-else>{{ historyError ? '归档状态未知' : '无历史归档' }}</div>
               </td>
               <td class="mono">{{ row.scalarRecords.toLocaleString() }}</td>
               <td class="mono">{{ row.vibrationBlocks }} / {{ row.soundBlocks }}</td>
               <td>
-                <StatusBadge :tone="row.confirmedLabels > 0 ? 'ok' : 'neutral'">
-                  已确认 {{ row.confirmedLabels }} / 共 {{ row.totalEvents }}
+                <StatusBadge v-if="events30d" :tone="row.confirmedLabels > 0 ? 'ok' : 'neutral'">
+                  已确认 {{ row.confirmedLabels }} / {{ row.totalEvents }}
                 </StatusBadge>
-              </td>
-              <td class="mono small muted">
-                <template v-if="row.startUs > 0">
-                  {{ formatTimestampUs(row.startUs) }} → {{ formatTimestampUs(row.endUs, false) }}
-                </template>
-                <template v-else>暂无历史归档</template>
+                <span v-else>—</span>
               </td>
               <td>
                 <div class="row" style="gap: 6px">
+                  <button type="button" class="btn btn-primary btn-sm"
+                    :disabled="!selected || !steady.length || !row.seriesCount || loading"
+                    @click="markSample(row.sensor.id)">标记正常样本</button>
                   <button
                     type="button"
-                    class="btn btn-primary btn-sm"
+                    class="btn btn-secondary btn-sm"
                     :disabled="!exportSupported || row.seriesCount === 0"
                     :title="
                       exportSupported
@@ -288,7 +297,7 @@ onMounted(() => {
                     @click="openExportDataset(row.sensor.id, row.startUs, row.endUs)"
                   >
                     <HardDriveDownload :size="13" />
-                    导出训练切片
+                    导出切片
                   </button>
                   <button
                     type="button"
@@ -301,7 +310,7 @@ onMounted(() => {
                       })
                     "
                   >
-                    查看数据
+                    回放
                     <ArrowRight :size="13" />
                   </button>
                 </div>
@@ -312,88 +321,38 @@ onMounted(() => {
       </div>
     </section>
 
-    <!-- RK3588 On-Device Incremental Learning Architecture Blueprint -->
-    <section class="card">
-      <div class="card-header">
-        <div>
-          <h3>
-            <Cpu :size="16" />
-            RK3588 端侧增量学习落地路线（实测调研结论）
-          </h3>
-          <p class="card-subtitle">
-            RK3588 RKNPU (6 TOPS) 仅支持前向推理不支持反向传播；端侧增量训练应采用「NPU/特征前向 + A76 CPU 轻量增量更新 + Replay 经验回放」混合架构
-          </p>
-        </div>
+    <ModalDialog :open="!!candidate" title="标记正常样本" :subtitle="snapshot?.sensors.find(s => s.id === candidate)?.name"
+      @close="!saving && (candidate = '')">
+      <div class="port-form">
+        <label>已登记的稳态工况
+          <select v-model="periodId">
+            <option v-for="w in steady" :key="w.id" :value="w.id">
+              {{ w.rpm }} RPM · {{ w.loadPercent != null ? w.loadPercent + '% 负载' : '负载未填' }} · {{ formatTimestampUs(w.atUs) }}
+            </option>
+          </select>
+        </label>
+        <label style="grid-column:1/-1">数据指标
+          <select v-model="metric">
+            <option v-for="s in options" :key="s.dataType + s.unit" :value="s.dataType">{{ metricLabel(s.dataType) }} ({{ s.unit }})</option>
+          </select>
+        </label>
+        <template v-if="bounds">
+          <label>起始时间（北京时间）<input v-model="startInput" type="datetime-local" step="1" :min="bounds.from" :max="bounds.to" /></label>
+          <label>结束时间（北京时间）<input v-model="endInput" type="datetime-local" step="1" :min="bounds.from" :max="bounds.to" /></label>
+          <p class="console-hint">默认取当前测点绑定、稳态工况与归档时间的交集。请排除停机、异常及数据缺失时段。保存后仍需人工复核。</p>
+        </template>
+        <p v-else class="banner banner-info">此工况下暂无重叠的完整秒级区间。请切换工况、指标或刷新归档统计。</p>
       </div>
-
-      <div class="arch-grid">
-        <div class="arch-card recommended">
-          <div class="row-between">
-            <strong>阶段一（推荐首选）：冻结表征 + CPU 轻量增量头</strong>
-            <StatusBadge tone="ok">秒级更新 · 零重编</StatusBadge>
-          </div>
-          <p>
-            对 29 项温振声特征或冻结 NPU 编码器提取的波形 Embedding，在 RK3588 4×Cortex-A76 CPU 上运行
-            <strong>增量马氏距离（Incremental Mahalanobis）/ 自编码器瓶颈头 / 原型库 / 线性分类头</strong>。
-          </p>
-          <ul>
-            <li>新工况到达或人工确认正常/异常后 <strong>1–10 秒</strong> 完成本地更新；</li>
-            <li>无需重新编译 <code>.rknn</code>，推理仍保持毫秒级且内存可控；</li>
-            <li>支持按机器工况（RPM/负载）分桶维护健康基线，避免换工况误报。</li>
-          </ul>
-        </div>
-
-        <div class="arch-card">
-          <div class="row-between">
-            <strong>阶段二（深度迭代）：A76 CPU 微调 + 板端 RKNN 重编译</strong>
-            <StatusBadge tone="info">分钟级 · 全端侧</StatusBadge>
-          </div>
-          <p>
-            利用 RK3588 8 核 CPU 运行 <strong>ONNX Runtime Training / PyTorch (aarch64)</strong> 微调轻量
-            1D-CNN / 声谱图自编码器，再调用 <strong>rknn-toolkit2 v2.3.0+ (aarch64 wheel)</strong> 原地将 ONNX 转为量化 <code>.rknn</code>。
-          </p>
-          <ul>
-            <li>全流程 100% 跑在 RK3588 板端，无需外部 PC 或云端回传；</li>
-            <li>训练作为低优先级后台任务执行（<code>nice/cpuset</code> 限核），绝不抢占 RS485 采集线程；</li>
-            <li>需在离线验证集通过 AUC/误报率门限后才原子切换线上模型版本。</li>
-          </ul>
-        </div>
-
-        <div class="arch-card">
-          <div class="row-between">
-            <strong>防遗忘机制：直接复用 Replay SQLite 经验池</strong>
-            <StatusBadge tone="ok">现已具备底座</StatusBadge>
-          </div>
-          <p>
-            每次端侧增量迭代直接从 1TB 硬盘上的 <strong>EdgeSense Replay SQLite</strong> 按比例抽取历史已确认的“正常基线 + 历史故障事件区间”与新样本混合回放。
-          </p>
-          <ul>
-            <li>天然对接「告警与事件」页的人工确认、修订与备注；</li>
-            <li>严格绑定设备 <code>machineId + 稳态工况</code>，过滤停机/换传感器过渡段；</li>
-            <li>所有模型版本保留评估报告与一键回滚能力。</li>
-          </ul>
-        </div>
-      </div>
-
-      <details class="api-preview">
-        <summary>
-          <Layers :size="14" />
-          <span>前端已预留对接的未来后端 AI 接口契约（<code>/api/v1/ai/*</code>）</span>
-        </summary>
-        <div class="api-list mono small">
-          <div><code>GET  /api/v1/ai/models</code> — 列出各传感器已部署与候选模型版本、架构（Mahalanobis/AE/RKNN）、基线工况与验证指标</div>
-          <div><code>POST /api/v1/ai/jobs</code> — 提交端侧增量训练任务（绑定 sensorId、Replay 起止区间/事件集、算法类型、CPU 核数上限）</div>
-          <div><code>GET  /api/v1/ai/jobs/:id</code> — 轮询训练进度、Loss 曲线、验证误报率与生成模型工件</div>
-          <div><code>POST /api/v1/ai/models/:id/activate</code> — 原子切换/回滚线上推理模型（复用操作员 Bearer 鉴权与操作审计）</div>
-        </div>
-      </details>
-    </section>
-
+      <template #footer>
+        <button class="btn btn-secondary" :disabled="saving" @click="candidate = ''">取消</button>
+        <button class="btn btn-primary" :disabled="!bounds || saving" @click="submitSample">保存待复核样本</button>
+      </template>
+    </ModalDialog>
     <!-- Export Labeled Training Slice Modal -->
     <ModalDialog
       :open="exportModalOpen"
       title="导出带标注训练数据集切片 (.sqlite)"
-      subtitle="调用真实 POST /api/v1/history/slices，自动打包指定时段原始特征/波形及人工确认事件标注"
+      subtitle="导出指定时段内的原始数据和关联事件，供离线分析。"
       @close="exportModalOpen = false"
     >
       <div class="stack">
@@ -433,60 +392,17 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.arch-grid {
+.condition-tools { display: grid; gap: 16px; }
+.condition-tools select { width: auto; max-width: 100%; }
+.condition-stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(142px,1fr)); gap: 10px; }
+.condition-stats span {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-  gap: 14px;
-}
-.arch-card {
-  padding: 15px 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--bg-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.arch-card.recommended {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-}
-.arch-card p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-secondary);
-  line-height: 1.55;
-}
-.arch-card ul {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 12.5px;
-  color: var(--muted);
-  display: flex;
-  flex-direction: column;
   gap: 4px;
-}
-.api-preview {
-  margin-top: 14px;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--bg-subtle);
-}
-.api-preview summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  user-select: none;
-}
-.api-list {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  padding: 12px;
+  background: var(--surface-soft);
+  border-radius: 12px;
   color: var(--text-secondary);
+  font-size: 13px;
 }
+.condition-stats b { font-size: 18px; color: var(--text); }
 </style>

@@ -6,7 +6,7 @@ import {
   Cpu,
   Factory,
   Bell,
-  BrainCircuit,
+  ChartNoAxesCombined,
   Settings2,
   Sun,
   Moon,
@@ -82,7 +82,7 @@ useMotion({
 
 // Floating Apple sidebar collapse/expand with smooth layout motion
 const compactNavigationQuery = window.matchMedia(
-  "(min-width: 721px) and (max-width: 1100px)",
+  "(min-width: 721px) and (max-width: 1300px)",
 );
 const mobileNavigationQuery = window.matchMedia("(max-width: 720px)");
 const compactNavigation = ref(compactNavigationQuery.matches);
@@ -132,9 +132,8 @@ function syncNavigationViewport() {
 // Auto-compact floating Apple topbar (respecting ToolbarSettings)
 const automaticToolbarCompact = ref(false);
 const toolbarCompact = computed(
-  () =>
-    toolbarMode.value === "compact" ||
-    (toolbarMode.value === "auto" && automaticToolbarCompact.value),
+  () => !compactNavigation.value && (toolbarMode.value === "compact" ||
+    (toolbarMode.value === "auto" && automaticToolbarCompact.value)),
 );
 const toolbarScroll = createToolbarScrollState();
 
@@ -173,7 +172,7 @@ const navItems = computed(() => [
   {
     to: "/",
     name: "overview",
-    label: "运行总览",
+    label: "电机总览",
     icon: LayoutDashboard,
     badge: "",
     danger: false,
@@ -181,7 +180,7 @@ const navItems = computed(() => [
   {
     to: "/sensors",
     name: "sensors",
-    label: "传感器工作台",
+    label: "端口与传感器",
     icon: Cpu,
     badge: snapshot.value
       ? `${onlineSensorsCount.value}/${snapshot.value.sensors.length}`
@@ -191,7 +190,7 @@ const navItems = computed(() => [
   {
     to: "/machines",
     name: "machines",
-    label: "机器与工况",
+    label: "电机台账",
     icon: Factory,
     badge: snapshot.value?.machines.length ? String(snapshot.value.machines.length) : "",
     danger: false,
@@ -207,8 +206,8 @@ const navItems = computed(() => [
   {
     to: "/ai",
     name: "ai",
-    label: "AI 增量学习",
-    icon: BrainCircuit,
+    label: "工况与基线",
+    icon: ChartNoAxesCombined,
     badge: snapshot.value?.serviceCapabilities.aiTraining ? "就绪" : "",
     danger: false,
   },
@@ -221,10 +220,10 @@ function isActiveNav(name: string) {
   return route.name === name;
 }
 
-const sectionNumber = computed(() => {
-  const idx = navItems.value.findIndex((item) => isActiveNav(item.name));
-  return String(idx >= 0 ? idx + 1 : 6).padStart(2, "0");
-});
+const panelItems = computed(() => [
+  ...navItems.value,
+  { to: "/system", name: "system", label: "系统与设置", icon: Settings2, badge: "", danger: false },
+]);
 
 const pageMeta = computed(() => ({
   title: (route.meta.title as string) || "EdgeSense 控制台",
@@ -236,10 +235,8 @@ const healthBadge = computed(() => {
   const total = snapshot.value?.sensors.length ?? healthReady.value?.configuredSensors;
   const ready = snapshot.value ? onlineSensorsCount.value : healthReady.value?.readySensors;
   if (total === undefined || ready === undefined) return { tone: "neutral" as const, text: "连接中…" };
-  if (total > 0 && ready === total) {
-    return { tone: "ok" as const, text: `就绪 ${ready}/${total}` };
-  }
-  return { tone: "warn" as const, text: `降级 ${ready}/${total}` };
+  return { tone: ready === total && total > 0 ? "ok" as const : "warn" as const,
+    text: `在线 ${ready}/${total}` };
 });
 
 const localDateLabel = new Intl.DateTimeFormat("zh-CN", {
@@ -275,6 +272,8 @@ onUnmounted(() => {
 <template>
   <div
     class="app-shell"
+    :data-page="route.name"
+    :data-panel="compactNavigation || undefined"
     :class="{
       'sidebar-collapsed': !mobileNavigation && sidebarCollapsed,
       'sidebar-expanded': !mobileNavigation && !sidebarCollapsed,
@@ -305,6 +304,7 @@ onUnmounted(() => {
 
     <!-- Floating Apple Liquid-Glass Sidebar -->
     <aside
+      v-if="!compactNavigation"
       id="app-navigation"
       class="sidebar"
       :class="{ expanded: menu }"
@@ -379,7 +379,16 @@ onUnmounted(() => {
         data-liquid-kind="toolbar"
       >
         <div class="topbar-content" data-liquid-content>
-          <div class="breadcrumb">
+          <nav v-if="compactNavigation" class="panel-navigation" aria-label="主导航">
+            <RouterLink v-for="item in panelItems" :key="item.name" :to="item.to"
+              :class="{ selected: isActiveNav(item.name) }" :aria-label="item.label"
+              :aria-current="isActiveNav(item.name) ? 'page' : undefined">
+              <component :is="item.icon" :size="18" />
+              {{ item.label }}
+              <i v-if="item.danger" class="alarm-indicator" />
+            </RouterLink>
+          </nav>
+          <div v-else class="breadcrumb">
             <button
               type="button"
               class="icon-button mobile-menu"
@@ -408,6 +417,7 @@ onUnmounted(() => {
             <!-- Global Operator Auth Pill -->
             <button
               type="button"
+              :aria-label="isMockMode ? '演示模式' : '操作员授权'"
               class="topbar-auth-pill"
               :class="hasOperatorAuth ? 'is-ok' : isWriteProtected ? 'is-warn' : ''"
               :title="hasOperatorAuth ? '已授权写入（点击管理令牌）' : '操作员写入授权'"
@@ -418,7 +428,7 @@ onUnmounted(() => {
               <span class="topbar-compact-hide">
                 {{
                   isMockMode
-                    ? "演示免令牌"
+                    ? "演示模式"
                     : hasOperatorAuth
                       ? "已授权写入"
                       : isWriteProtected
@@ -454,7 +464,7 @@ onUnmounted(() => {
 
             <button
               type="button"
-              class="icon-button"
+              class="icon-button refresh-action"
               aria-label="立即刷新全局快照"
               title="立即刷新全局快照"
               :disabled="refreshing"
@@ -489,7 +499,6 @@ onUnmounted(() => {
         <div id="workspace-page-body">
           <div class="page-heading">
             <div>
-              <p class="eyebrow">EDGE INTELLIGENCE / {{ sectionNumber }}</p>
               <h1>{{ pageMeta.title }}</h1>
               <p class="page-subtitle">{{ pageMeta.subtitle }}</p>
             </div>
