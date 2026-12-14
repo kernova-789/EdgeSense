@@ -11,20 +11,21 @@ namespace edgesense {
 
 namespace {
 
+// 配置项校验与处理规则分类（将 19 项可写属性归为 13 类，供 switch 统一校验和识别特殊约束）。
 enum class SettingKind {
-  acquisition_mode,
-  alternating_enable,
-  window_duration,
-  raw_batch_samples,
-  poll_mode,
-  poll_fixed_interval,
-  poll_min_interval,
-  poll_max_interval,
-  baudrate,
-  sampling_rate_index,
-  sampling_length_index,
-  feature_enable,
-  timestamp_clock
+  acquisition_mode,      // 自动采集模式：feature / raw / sound / alternating / off。
+  alternating_enable,    // 交替模式路线开关（feature/raw/sound 三项共用）：0 或 1。
+  window_duration,       // 交替模式各路线窗口时长（三项共用）：100～60000 ms。
+  raw_batch_samples,     // 默认振动批次采样点数：1024～32768 的二次幂。
+  poll_mode,             // 特征轮询模式：fixed 或 adaptive。
+  poll_fixed_interval,   // 固定轮询周期：100～60000 ms。
+  poll_min_interval,     // 自适应轮询下限周期：100～60000 ms。
+  poll_max_interval,     // 自适应轮询上限周期：100～60000 ms。
+  baudrate,              // 传感器串口波特率（uses_serial）：17 档白名单。
+  sampling_rate_index,   // 传感器采样率档位索引（uses_serial）：0～9。
+  sampling_length_index, // 特征采样长度档位索引（uses_serial）：0～5。
+  feature_enable,        // 高低频特征使能位掩码（uses_serial，仅 xyzs）：0～63。
+  timestamp_clock        // IIO 端点时间戳时钟（三角色共用）：修改前须停对应 Buffer。
 };
 
 struct SettingDescriptor {
@@ -80,6 +81,7 @@ const std::vector<SettingDescriptor> &setting_descriptors() {
   return descriptors;
 }
 
+// key 为完整属性键，例 "feature/sensor_baudrate" 或 "raw/current_timestamp_clock"。
 const SettingDescriptor *find_setting(const std::string &key) {
   const auto &list = setting_descriptors();
   const auto it = std::find_if(list.begin(), list.end(), [&](const SettingDescriptor &desc) {
@@ -88,6 +90,7 @@ const SettingDescriptor *find_setting(const std::string &key) {
   return it == list.end() ? nullptr : &(*it);
 }
 
+// value 为请求写入的文本值，例 "alternating"、"1"、"115200"、"4096"、"realtime"。
 std::optional<Error> validate_single_value(const SettingDescriptor &desc, const std::string &value) {
   if (value.empty() || value.size() > 64)
     return Error{"invalid_request", std::string("配置值长度无效：") + desc.key};
@@ -167,6 +170,7 @@ std::optional<Error> validate_single_value(const SettingDescriptor &desc, const 
   return Error{"invalid_request", "未知配置项"};
 }
 
+// list_text 为驱动 *_available 节点空格分隔的可选值列表，例 "raw feature sound alternating off"；target 例 "alternating"。
 bool token_in_space_list(const std::string &list_text, const std::string &target) {
   std::istringstream stream(list_text);
   for (std::string token; stream >> token;) {
@@ -198,6 +202,7 @@ SettingKeyClassification classify_setting_key(const std::string &key, DeviceRole
   return SettingKeyClassification::unknown;
 }
 
+// settings 键为完整属性键（例 "feature/sensor_acquisition_mode"、"raw/current_timestamp_clock"），值为待写文本（例 "alternating"、"monotonic"）。
 Result<ConfigurationPlan> validate_configuration_settings(const std::map<std::string, std::string> &settings) {
   if (settings.empty() || settings.size() > 32)
     return failure<ConfigurationPlan>("invalid_request", "配置请求须包含 1 至 32 项有效设置");
@@ -221,12 +226,11 @@ Result<ConfigurationPlan> validate_configuration_settings(const std::map<std::st
     } else if (plan.primary_role != desc->role) {
       plan.primary_role = DeviceRole::feature;
     }
-    if (desc->role == DeviceRole::raw) plan.touched_roles[1] = true;
-    if (desc->role == DeviceRole::sound) plan.touched_roles[2] = true;
+    plan.touched_roles[role_ordinal(desc->role)] = true;
     if (desc->uses_serial) plan.uses_serial = true;
     if (desc->kind == SettingKind::timestamp_clock) {
-      if (desc->role == DeviceRole::raw) plan.pauses_waveform_stream[0] = true;
-      if (desc->role == DeviceRole::sound) plan.pauses_waveform_stream[1] = true;
+      if (const auto idx = waveform_role_ordinal(desc->role))
+        plan.pauses_waveform_stream[*idx] = true;
     }
   }
 
@@ -292,8 +296,8 @@ std::optional<Error> configuration_precondition(const DeviceObservation &device,
     if (desc->kind == SettingKind::timestamp_clock) {
       if (desc->role != DeviceRole::feature && device.waveform(desc->role).cleanup_required)
         return Error{"cleanup_required", "该路线 Buffer 清理未确认"};
-      const bool owned = (desc->role == DeviceRole::raw && stream_owned[0]) ||
-                         (desc->role == DeviceRole::sound && stream_owned[1]);
+      const auto wf_idx = waveform_role_ordinal(desc->role);
+      const bool owned = wf_idx && stream_owned[*wf_idx];
       if (!owned) {
         const auto enabled = text(attribute_key(desc->role, "buffer/enable"));
         if (!enabled) return Error{"buffer_state_unknown", "无法确认目标端点 Buffer 状态"};
@@ -476,12 +480,15 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
     }
 
     std::size_t applied_count = 0;
+    // with_partial_context（附加上“部分已写入”上下文）：硬件配置无法原子回滚，
+    // 若前面已有若干项写入生效而中途失败，则在错误消息末尾注明已生效项数。
     const auto with_partial_context = [&](Error err) -> Error {
       if (applied_count > 0)
         err.message += "（此前已写入 " + std::to_string(applied_count) + " 项配置）";
       return err;
     };
 
+    // check_budget（检查时间预算）：核对服务是否正在停止或已超出本次配置总截止时刻 deadline。
     const auto check_budget = [&]() -> std::optional<Error> {
       if (stopping.load()) return with_partial_context({"service_stopping", "服务正在停止"});
       if (std::chrono::steady_clock::now() > deadline)
@@ -489,12 +496,55 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
       return std::nullopt;
     };
 
+    // sleep_bounded（受截止时间约束的休眠）：最多睡到 deadline，且停服时立即跳过不睡。
+    // 原因：串口寄存器连续写入需留短间隔（25ms），且偶发 Modbus ETIMEDOUT 重试前需退避（30ms）；
+    // 统一封装后避免直接 sleep_for 拖穿总超时预算或阻塞停服流程。
+    const auto sleep_bounded = [&](std::chrono::milliseconds delay) {
+      const auto now = std::chrono::steady_clock::now();
+      if (stopping.load() || now >= deadline) return;
+      const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+      if (remaining > std::chrono::milliseconds::zero())
+        std::this_thread::sleep_for(std::min(delay, remaining));
+    };
+
+    // write_and_confirm（写入并读回确认）：用于驱动本地 sysfs 参数（不走串口）。
+    // 先检查时间预算，写入 expected 后立刻读回存入 outcome.report.readback，确认读回值一致并累加 applied_count。
     const auto write_and_confirm = [&](DeviceRole role, const std::string &attribute,
                                        const std::string &expected) -> std::optional<Error> {
       const auto path = role_path(mapping, role) / attribute;
       if (const auto err = check_budget()) return err;
       if (const auto err = io.write_text(path, expected)) return with_partial_context(*err);
       const auto readback = io.read_text(path);
+      if (!readback) return with_partial_context(*readback.error);
+      outcome.report.readback[attribute_key(role, attribute)] = {*readback.data, utc_now()};
+      if (*readback.data != expected)
+        return with_partial_context(Error{"configuration_unconfirmed",
+                     "属性读回未确认生效：" + path.filename().string()});
+      ++applied_count;
+      return std::nullopt;
+    };
+
+    // write_and_confirm_serial（带超时重试的串口参数写入与读回确认）：用于采样率、采样长度、特征使能等串口寄存器。
+    // 写入或读回若遇偶发单次 ETIMEDOUT 且未超 deadline，先 sleep_bounded(30ms) 退避并重试 1 次；持续超时仍报错。
+    const auto write_and_confirm_serial = [&](DeviceRole role, const std::string &attribute,
+                                              const std::string &expected) -> std::optional<Error> {
+      const auto path = role_path(mapping, role) / attribute;
+      if (const auto err = check_budget()) return err;
+      auto write_err = io.write_text(path, expected);
+      if (write_err && write_err->system_errno == ETIMEDOUT && !stopping.load() &&
+          std::chrono::steady_clock::now() < deadline) {
+        sleep_bounded(std::chrono::milliseconds{30});
+        if (const auto budget_err = check_budget()) return budget_err;
+        write_err = io.write_text(path, expected);
+      }
+      if (write_err) return with_partial_context(*write_err);
+      auto readback = io.read_text(path);
+      if (!readback && readback.error->system_errno == ETIMEDOUT && !stopping.load() &&
+          std::chrono::steady_clock::now() < deadline) {
+        sleep_bounded(std::chrono::milliseconds{30});
+        if (const auto budget_err = check_budget()) return budget_err;
+        readback = io.read_text(path);
+      }
       if (!readback) return with_partial_context(*readback.error);
       outcome.report.readback[attribute_key(role, attribute)] = {*readback.data, utc_now()};
       if (*readback.data != expected)
@@ -569,6 +619,7 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
     }
 
     // 6. 串口硬件参数（波特率变更会触发驱动保存重启与后台重连，等待重新上线后再写其余寄存器）
+    bool wrote_serial_setting = false;
     if (const auto baud_it = plan.settings.find("feature/sensor_baudrate"); baud_it != plan.settings.end()) {
       if (const auto err = check_budget()) return err;
       if (const auto err = io.write_text(mapping.feature_path / "sensor_baudrate", baud_it->second))
@@ -587,6 +638,7 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
       if (*confirmed.data != baud_it->second)
         return with_partial_context(Error{"configuration_unconfirmed", "串口波特率读回未确认生效"});
       ++applied_count;
+      wrote_serial_setting = true;
     }
 
     for (const char *rel : {"sensor_sampling_rate_index",
@@ -594,8 +646,10 @@ ConfigurationOutcome apply_configuration(IioDeviceIo &io, const DeviceMapping &m
                             "sensor_feature_enable"}) {
       const auto it = plan.settings.find(attribute_key(DeviceRole::feature, rel));
       if (it == plan.settings.end()) continue;
-      if (const auto err = write_and_confirm(DeviceRole::feature, rel, it->second))
+      if (wrote_serial_setting) sleep_bounded(std::chrono::milliseconds{25});
+      if (const auto err = write_and_confirm_serial(DeviceRole::feature, rel, it->second))
         return err;
+      wrote_serial_setting = true;
     }
 
     operation.phase(OperationPhase::validating);

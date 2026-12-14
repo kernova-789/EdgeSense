@@ -6,27 +6,6 @@ namespace edgesense {
 
 namespace {
 
-class DeviceIoSysfs final : public IioSysfs {
-public:
-  DeviceIoSysfs(IioDeviceIo &io, const DeviceMapping &mapping) : io_(io), mapping_(mapping) {}
-
-  Result<std::string> read_text(const std::filesystem::path &path) override { return io_.read_text(path); }
-
-  Result<bool> probe(const std::filesystem::path &path) override {
-    const auto text = io_.read_text(path);
-    if (text) return {true, std::nullopt};
-    if (text.error && text.error->system_errno == ENOENT) return {false, std::nullopt};
-    if (text.error) return failure<bool>(*text.error);
-    return {false, std::nullopt};
-  }
-
-  Result<std::string> sysfs_identity(const DeviceMapping &) override { return io_.stream_identity(mapping_); }
-
-private:
-  IioDeviceIo &io_;
-  const DeviceMapping &mapping_;
-};
-
 std::optional<Error> feature_schedule_error(const AcquisitionState &state) {
   if (state.idle_reason == "firmware_blocked" || state.idle_reason == "control_busy")
     return Error{"device_busy", "驱动正在执行固件或独占控制事务"};
@@ -213,10 +192,9 @@ FeatureCaptureOutcome capture_feature(IioDeviceIo &io, const DeviceMapping &mapp
     if (!after_identity || *after_identity.data != *initial_identity.data)
       return Error{"device_changed", "单次特征采集期间设备身份发生变化"};
 
-    DeviceIoSysfs sysfs(io, mapping);
     AttributeObservations local_observations;
     AttributeReader reader(mapping, sensor.revision, attributes_for_model(sensor.model),
-                           local_observations, nullptr, sysfs);
+                           local_observations, nullptr, io);
     const auto refreshed_state = reader.acquisition_snapshot();
     if (!refreshed_state) return refreshed_state.error;
     operation.after(*refreshed_state.data);

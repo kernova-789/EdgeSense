@@ -1,11 +1,12 @@
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 
-/** liquid-gl 3.0.0's public `resolution` controls the wallpaper snapshot only.
- * Its GPU framebuffers and live content hard-code a 2x DPR cap independently.
- * Keep their coordinate systems consistent by replacing all eleven DPR sites
- * with the same budget. Do this at build time, never by changing browser DPR
- * or editing node_modules. Fail loudly when an upstream change needs review. */
+/**
+ * liquid-gl 3.0.0's public `resolution` only scales its backdrop snapshot while
+ * internal GPU framebuffers hard-code a 2x DPR cap. Patch all 11 DPR sites at
+ * build time so the optical shader strictly honors EdgeSense's <= 0.5x / 524K px
+ * GPU budget without altering native browser DPR or touching node_modules.
+ */
 export function liquidGlassBudget(): Plugin {
   const budget = fileURLToPath(
     new URL("../src/liquid-glass/renderBudget.ts", import.meta.url),
@@ -21,10 +22,11 @@ export function liquidGlassBudget(): Plugin {
         !source.includes("Version: v3.0.0") ||
         source.split(dpr).length - 1 !== 11 ||
         source.split(content).length - 1 !== 1
-      )
+      ) {
         this.error(
-          "LiquidGL changed: review the EdgeSense render budget adapter.",
+          "liquid-gl upstream changed: review scripts/liquidGlassBudget.ts before upgrading.",
         );
+      }
       return {
         code:
           `import { glassPixelRatio as __edgeGlassDpr, contentPixelRatio as __edgeContentDpr } from ${JSON.stringify(budget)};\n` +

@@ -96,12 +96,13 @@ std::string utc_now();
 std::int64_t to_utc_microseconds(std::chrono::system_clock::time_point time);
 // 取得当前系统时钟对应的 Unix UTC 微秒。
 std::int64_t utc_now_us();
-// 解析形如 "YYYY-MM-DDTHH:MM:SSZ" 的秒级 UTC 字符串为 Unix UTC 微秒。
+// 解析形如 "YYYY-MM-DDTHH:MM:SSZ" 的秒级 UTC 字符串为 Unix UTC 微秒；iso_utc 例 "2026-11-16T03:20:10Z"。
 std::optional<std::int64_t> parse_utc_microseconds(const std::string &iso_utc);
-// 生成进程运行期 64 位十六进制随机标识，避免跨重启批次/任务键碰撞。
+// 生成进程运行期 64 位小写十六进制随机标识，例 "9a3f01c8b4e27d10"，避免跨重启批次/任务键碰撞。
 std::string generate_run_id();
 
 enum class LogLevel { info = 0, warn = 1, error = 2, off = 3 };
+// component 为模块标签，例 "collector"、"storage"、"monitor"；message 为可读日志内容。
 void log_event(LogLevel level, std::string_view component, std::string_view message) noexcept;
 inline void log_info(std::string_view component, std::string_view message) noexcept {
   log_event(LogLevel::info, component, message);

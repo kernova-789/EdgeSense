@@ -145,6 +145,7 @@ std::int64_t utc_now_us() {
   return to_utc_microseconds(std::chrono::system_clock::now());
 }
 
+// iso_utc 须为 20 字符 UTC 秒级文本，例 "2026-11-16T03:20:10Z"；不接受毫秒或非 Z 时区后缀。
 std::optional<std::int64_t> parse_utc_microseconds(const std::string &iso_utc) {
   if (iso_utc.size() != 20 || iso_utc[4] != '-' || iso_utc[7] != '-' ||
       iso_utc[10] != 'T' || iso_utc[13] != ':' || iso_utc[16] != ':' || iso_utc[19] != 'Z')
@@ -174,6 +175,7 @@ std::optional<std::int64_t> parse_utc_microseconds(const std::string &iso_utc) {
   return static_cast<std::int64_t>(epoch_sec) * 1000000LL;
 }
 
+// 返回 16 位小写十六进制运行 ID，例 "9a3f01c8b4e27d10"。
 std::string generate_run_id() {
   std::random_device rd;
   const std::uint64_t high = static_cast<std::uint64_t>(rd());

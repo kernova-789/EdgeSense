@@ -58,8 +58,9 @@ void off_mode_status() {
 }
 
 void snapshots_and_cache() {
-  static_assert(std::is_abstract_v<IioSysfs> && !std::is_base_of_v<IioSysfs, IioDeviceIo>,
-      "capture doubles must not inherit native sysfs access");
+  static_assert(std::is_abstract_v<IioSysfs> && std::is_abstract_v<IioDeviceIo> &&
+                std::is_base_of_v<IioSysfs, IioDeviceIo>,
+      "IioDeviceIo must extend pure-virtual IioSysfs without concrete native sysfs fallback");
   TemporaryDirectory temporary; DeviceMapping mapping;
   mapping.parent = temporary.root.string(); mapping.model = "custom-profile"; mapping.feature_path = temporary.root / "control";
   write(mapping.feature_path / "name", "ssf_mems_custom-profile");
@@ -135,6 +136,12 @@ public:
   }
   std::map<fs::path, std::string> settings;
   std::vector<std::uint8_t> next_bytes;
+  Result<bool> probe(const fs::path &path) override {
+    const bool present = path == endpoint / "buffer/enable" || settings.count(path) != 0 ||
+        path == endpoint / "scan_elements/in_count0_index" || path == endpoint / "scan_elements/in_count0_type";
+    return {present, std::nullopt};
+  }
+  Result<std::string> sysfs_identity(const DeviceMapping &) override { return {std::string("identity"), std::nullopt}; }
   Result<std::string> stream_identity(const DeviceMapping &) override { return {std::string("identity"), std::nullopt}; }
   std::optional<Error> acquire(const DeviceMapping &, const std::string &) override { owned = true; return std::nullopt; }
   void release() noexcept override { owned = false; }
@@ -178,6 +185,10 @@ void shared_sessions() {
   });
   run_operation(independent, DeviceRole::feature, OperationKind::observation, [](OperationContext &) -> std::optional<Error> { return std::nullopt; });
   check(failed.error->code == "primary_failure" && failed.cleanup_required && failed.cleanup_errors.size() == 1 && independent.succeeded(), "operation error/cleanup state leaked or primary error overwritten");
+
+  const auto unowned_probe = make_native_iio_io(DeviceRole::feature)->probe(mapping.feature_path / "sensor_feature_capture");
+  check(!unowned_probe && unowned_probe.error && unowned_probe.error->code == "device_not_owned",
+        "NativeIioIo::probe bypassed device ownership check");
 
   for (const bool change_layout : {false, true}) {
     EndpointIo source(mapping.raw_path);

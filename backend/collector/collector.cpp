@@ -81,12 +81,12 @@ struct Collector::Device {
   struct RunningOperation {
     OperationKind kind;
     DeviceRole route;
-    std::string generation;
+    std::string generation; // 本次任务绑定时的设备代次标识，例 "device-9a3f01c8-0-1"。
     std::optional<std::chrono::steady_clock::time_point> deadline;
   };
 
   struct QueuedEntry {
-    std::string id;
+    std::string id; // 排队中的任务 ID，例 "raw-9a3f01c8-0-1" 或 "config-9a3f01c8-0-2"。
     ValidatedOperation plan;
   };
 
@@ -142,12 +142,13 @@ struct Collector::Device {
   DeviceObservation observation;
   AttributeObservations control_attributes;
   std::optional<Error> control_attribute_error;
+  bool control_stale = true;
   std::chrono::steady_clock::time_point next_control_refresh{};
   std::uint64_t generation = 0;
   std::uint64_t next_operation = 0;
-  std::map<std::string, DeviceOperation> operations;
-  std::map<std::string, std::string> request_ids;
-  std::deque<std::string> terminal_operations;
+  std::map<std::string, DeviceOperation> operations; // 键为后端任务 ID，例 "raw-9a3f01c8-0-1"；值为任务快照。
+  std::map<std::string, std::string> request_ids;    // 幂等映射：键为 client_request_id（例 "capture-001"），值为后端任务 ID。
+  std::deque<std::string> terminal_operations;       // 按完成顺序记录已终结的任务 ID，用于超容量时淘汰最旧记录。
   std::deque<QueuedEntry> pending;
   std::optional<RunningOperation> running;
 };
@@ -155,7 +156,7 @@ struct Collector::Device {
 struct Collector::PreparedExecution {
   std::optional<Error> error;
   DeviceMapping mapping;
-  std::string identity;
+  std::string identity; // 准备执行时锁定的 sysfs_identity 多行设备指纹。
 };
 
 struct Collector::OperationExecutionResult {
@@ -168,7 +169,7 @@ struct Collector::OperationExecutionResult {
 struct Collector::PendingStorageHandoff {
   std::shared_ptr<const WaveformBatch> waveform;
   std::optional<FeatureObservation> feature;
-  std::string device_generation;
+  std::string device_generation; // 入库时绑定的设备代次标识，例 "device-9a3f01c8-0-1"。
 };
 
 Collector::Collector(CollectionConfig config, WaveformExecutor waveform_executor)
@@ -237,7 +238,7 @@ void Collector::collect_once() {
   if (!stopping_) throw std::logic_error("采集已在运行");
   for (auto &device : devices_) {
     refresh(*device);
-    refresh_control_attributes(*device);
+    refresh_control_attributes(*device, true);
   }
 }
 
@@ -412,12 +413,17 @@ void Collector::refresh(Device &device) {
       ++device.generation;
       device.control_attributes.clear();
       device.control_attribute_error.reset();
+      device.control_stale = true;
       for (auto &stream : device.streams) {
         stream.stream_error.reset();
         stream.retry_after = {};
       }
     }
+    if (!observation.online) {
+      device.control_stale = true;
+    }
     if (observation.online && (identity_changed || !previous.online)) {
+      device.control_stale = true;
       device.next_control_refresh = std::chrono::steady_clock::now();
       device.operation_wake.notify_one();
     }
@@ -455,28 +461,55 @@ void Collector::refresh(Device &device) {
   }
 }
 
-void Collector::refresh_control_attributes(Device &device) {
+void Collector::refresh_control_attributes(Device &device, bool force) {
   DeviceMapping mapping;
   std::string identity;
   std::uint64_t generation = 0;
   {
     std::lock_guard<std::mutex> lock(device.mutex);
-    if (!device.pending.empty() || !device.observation.online || !device.observation.mapping ||
+    if ((!force && !device.pending.empty()) || !device.observation.online || !device.observation.mapping ||
         device.observation.verified_device_identity.empty()) return;
+    const bool waveform_active = device.streams[0].active || device.streams[0].starting ||
+        device.streams[1].active || device.streams[1].starting ||
+        (device.observation.acquisition && device.observation.acquisition->state.busy &&
+         (device.observation.acquisition->state.route == "raw" ||
+          device.observation.acquisition->state.route == "sound"));
+    if (!force && waveform_active && !device.control_stale &&
+        !device.control_attributes.empty() && !device.control_attribute_error) {
+      device.next_control_refresh = std::chrono::steady_clock::now() + control_refresh_interval;
+      return;
+    }
     mapping = *device.observation.mapping;
     identity = device.observation.verified_device_identity;
     generation = device.generation;
     device.next_control_refresh = std::chrono::steady_clock::now() + control_refresh_interval;
   }
+  const bool abort_on_stop = !stopping_.load();
   Result<AttributeObservations> readings;
-  try { readings = read_control_attributes(mapping, identity); }
-  catch (const std::exception &error) {
+  try {
+    readings = read_control_attributes(mapping, identity, [&]() {
+      if (abort_on_stop && stopping_.load()) return true;
+      if (force) return false;
+      std::lock_guard<std::mutex> lock(device.mutex);
+      return !device.pending.empty();
+    });
+  } catch (const std::exception &error) {
     readings.error = Error{"control_observation_failed", error.what()};
   }
   std::lock_guard<std::mutex> lock(device.mutex);
   if (device.generation != generation) return;
+  if (readings.error && readings.error->code == "control_refresh_aborted") {
+    if (device.control_stale || device.control_attributes.empty() || device.control_attribute_error)
+      device.next_control_refresh = std::chrono::steady_clock::now();
+    return;
+  }
   device.control_attribute_error = std::move(readings.error);
-  if (readings.data) device.control_attributes = std::move(*readings.data);
+  if (readings.data) {
+    device.control_attributes = std::move(*readings.data);
+    // A partially successful pass still needs a retry during a continuous stream.
+    device.control_stale = std::any_of(device.control_attributes.begin(), device.control_attributes.end(),
+        [](const auto &entry) { return !entry.second.text || entry.second.error.has_value(); });
+  }
 }
 
 std::array<bool, 2> Collector::stream_owned_flags(const Device &device) const {
@@ -890,7 +923,7 @@ void Collector::execute_operation(Device &device, const DeviceOperation &operati
 
     refresh(device);
     if (executed.refresh_serial_controls && !stopping_.load()) {
-      refresh_control_attributes(device);
+      refresh_control_attributes(device, true);
     }
   }
 

@@ -336,15 +336,7 @@ function scheduleDraw() {
   frame = requestAnimationFrame(() => {
     frame = 0;
     if (inViewport && !document.hidden) {
-      if (draw()) {
-        // Canvas pixels don't create DOM mutations. Notify after every actual
-        // paint, including clearing old data, so the optical cache sees the
-        // final pixels of data, pointer and typography updates. The glass
-        // adapter coalesces notifications from charts sharing the same frame.
-        canvas.value?.dispatchEvent(
-          new Event("edgesense:chart-painted", { bubbles: true }),
-        );
-      }
+      draw();
     }
   });
 }
@@ -532,6 +524,7 @@ onMounted(() => {
       "data-color-theme",
       "data-text-weight",
       "data-text-contrast",
+      "data-text-size",
       "style",
     ],
   });
@@ -699,6 +692,65 @@ onBeforeUnmount(() => {
   min-width: 0;
   margin: 0;
   color: var(--text);
+}
+.chart-analysis {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 12px;
+}
+.chart-analysis summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-secondary);
+  user-select: none;
+}
+.chart-analysis-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 10px;
+  margin-top: 10px;
+}
+.chart-analysis-controls label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.chart-analysis-controls input[type="number"],
+.chart-analysis-controls select {
+  height: 30px;
+  width: 96px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text);
+  font-size: 12px;
+}
+.chart-analysis-controls .button.secondary {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.chart-analysis-controls .button.secondary:hover {
+  background: var(--bg-hover);
+}
+.chart-analysis .small {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+.chart-analysis .text-amber {
+  color: var(--warn);
 }
 .signal-chart-key {
   display: flex;

@@ -13,6 +13,7 @@ struct PreparedStorageBatch {
 };
 
 // O(1) 估算特征批次入队字节开销；无有效已确认物理量通道时返回 nullopt。
+// device_generation 例 "device-9a3f01c8-0-1"；batch_token 为去重批次令牌，例周期 "device-9a3f01c8-0-1-auto-1" 或手动任务 ID "feature-9a3f01c8-0-1"。
 std::optional<std::size_t> estimate_feature_batch_bytes(
     const SensorConfig &sensor,
     const FeatureObservation &feature,
@@ -26,6 +27,7 @@ std::optional<std::size_t> estimate_waveform_batch_bytes(
     const WaveformBatch &batch);
 
 // 将一次已校验的特征观察或单次特征刷新映射为 Replay 标量批次（仅入库已确认物理单位的通道）。
+// device_generation 例 "device-9a3f01c8-0-1"；batch_token 例 "device-9a3f01c8-0-1-auto-1" 或手动任务 ID "feature-9a3f01c8-0-1"。
 std::optional<PreparedStorageBatch> map_feature_observation(
     const SensorConfig &sensor,
     const FeatureObservation &feature,

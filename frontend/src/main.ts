@@ -1,7 +1,5 @@
 import { createApp } from "vue";
-import { createRouter, createWebHashHistory } from "vue-router";
-import App from "./App.vue";
-import { installNavigationRecovery } from "./navigation";
+import { createRouter, createWebHistory } from "vue-router";
 import "./style.css";
 import "./liquid-theme.css";
 import "./color-themes.css";
@@ -13,73 +11,88 @@ import "./readability.css";
 import "./monochrome.css";
 import "./selection-motion.css";
 import "./select-motion.css";
-import "./diagnostics.css";
 import "./story-themes.css";
 import "./balanced-themes.css";
-import "./company.css";
 import "./operations.css";
 import "./control-motion.css";
 import "./sidebar.css";
 import "./chrome-motion.css";
+import "./styles/apple-bridge.css";
+import App from "./App.vue";
+import OverviewView from "./views/OverviewView.vue";
+import SensorsView from "./views/SensorsView.vue";
+import SensorWorkbenchView from "./views/SensorWorkbenchView.vue";
+import MachinesView from "./views/MachinesView.vue";
+import EventsView from "./views/EventsView.vue";
+import AiTrainingView from "./views/AiTrainingView.vue";
+import SystemView from "./views/SystemView.vue";
 
 const router = createRouter({
-  history: createWebHashHistory(),
+  history: createWebHistory(),
   routes: [
     {
       path: "/",
-      component: () => import("./views/Overview.vue"),
-      meta: { title: "运行总览", subtitle: "每一个信号，都在掌握之中。" },
+      name: "overview",
+      component: OverviewView,
+      meta: { title: "运行总览", subtitle: "传感器在线态势、振动烈度分区、告警与存储健康" },
     },
     {
       path: "/sensors",
-      component: () => import("./views/SensorHub.vue"),
-      beforeEnter: (to) =>
-        typeof to.query.id === "string"
-          ? {
-              path: `/sensors/${encodeURIComponent(to.query.id)}`,
-              query: { tab: "config" },
-            }
-          : true,
-      meta: {
-        title: "接口与传感器",
-        subtitle: "连接设备，让每一个测点清晰可见。",
+      name: "sensors",
+      component: SensorsView,
+      meta: { title: "传感器工作台", subtitle: "全部 RS485 通道与 IIO 采集节点总览" },
+      beforeEnter(to) {
+        if (typeof to.query.id === "string" && to.query.id) {
+          const { id, ...rest } = to.query;
+          return { name: "sensor-workbench", params: { id }, query: rest };
+        }
       },
     },
     {
       path: "/sensors/:id",
-      component: () => import("./views/SensorDetail.vue"),
-      meta: {
-        title: "传感器详情",
-        subtitle: "查看每一个采样，配置每一个接口。",
-      },
+      name: "sensor-workbench",
+      component: SensorWorkbenchView,
+      meta: { title: "传感器工作台", subtitle: "实时波形频谱、29 项特征、声音采集、历史回放与设备配置" },
     },
     {
       path: "/machines",
-      component: () => import("./views/Machines.vue"),
-      meta: { title: "机器与测点", subtitle: "从单个测点，到整台机器。" },
+      name: "machines",
+      component: MachinesView,
+      meta: { title: "机器与工况", subtitle: "资产台账、测点绑定、运行工况登记与国标评估前提" },
     },
     {
-      path: "/diagnostics",
-      component: () => import("./views/Diagnostics.vue"),
-      meta: { title: "AI 诊断", subtitle: "将设备信号，转化为运行洞察。" },
+      path: "/events",
+      name: "events",
+      component: EventsView,
+      meta: { title: "告警与事件", subtitle: "实时规则告警、Replay 归档事件库与设备操作审计" },
     },
     {
-      path: "/learning",
-      component: () => import("./views/Learning.vue"),
-      meta: { title: "数据与训练", subtitle: "学习正常工况，发现细微变化。" },
+      path: "/ai",
+      name: "ai",
+      component: AiTrainingView,
+      meta: { title: "AI 增量学习", subtitle: "Replay 训练语料盘点、标注切片导出与 RK3588 端侧迭代工作区" },
     },
     {
-      path: "/company",
-      component: () => import("./views/Company.vue"),
-      meta: { title: "公司介绍", subtitle: "了解这份产品背后的理念与方向。" },
+      path: "/system",
+      name: "system",
+      component: SystemView,
+      meta: { title: "系统与设置", subtitle: "服务健康、Replay 存储维护与外观个性化配置" },
     },
+    // Backward-compatible legacy URL redirects
+    { path: "/learning", redirect: "/ai" },
+    { path: "/diagnostics", redirect: "/ai" },
     {
       path: "/settings",
-      component: () => import("./views/Settings.vue"),
-      meta: { title: "记录与设置", subtitle: "追溯每次变化，按你的习惯工作。" },
+      redirect: (to) => {
+        if (to.query.tab === "alarms") return { path: "/events", query: { tab: "alarms" } };
+        if (to.query.tab === "operations") return { path: "/events", query: { tab: "audit" } };
+        if (to.query.tab === "appearance") return { path: "/system", query: { tab: "appearance" } };
+        return "/system";
+      },
     },
+    { path: "/alarms", redirect: "/events" },
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],
 });
-installNavigationRecovery(router);
+
 createApp(App).use(router).mount("#app");

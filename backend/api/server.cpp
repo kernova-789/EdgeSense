@@ -33,10 +33,12 @@ int http_status_for(OperationDisposition disposition) {
   return 500;
 }
 
+// path 为 HTTP 请求路径，例 "/api/v1/snapshot" 或 "/index.html"。
 bool is_api(const std::string &path) {
   return path == "/api" || path.rfind("/api/", 0) == 0;
 }
 
+// path 例 "/api/v1/sensors/sensor-1/iio/operations"。
 bool is_operation_path(const std::string &path) {
   static const std::regex pattern(R"(/api/v1/sensors/[A-Za-z0-9_-]+/iio/operations)");
   return std::regex_match(path, pattern);
@@ -83,6 +85,7 @@ void static_response(const httplib::Request &request, httplib::Response &respons
   response.set_header("X-Content-Type-Options", "nosniff");
 }
 
+// body 为 POST /iio/operations 的原始 JSON 请求体，例 "{\"key\":\"feature/sensor_raw_capture\",\"value\":\"4096\",...}"。
 bool parse_operation_body(const std::string &body, OperationRequest &out) {
   const auto document = Json::parse(body, nullptr, false);
   if (!document.is_object()) return false;

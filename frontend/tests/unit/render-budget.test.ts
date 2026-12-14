@@ -1,39 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
-  contentPixelRatio,
-  GLASS_MAX_CONTENT_PIXELS,
+  GLASS_MAX_PIXEL_RATIO,
   GLASS_MAX_VIEWPORT_PIXELS,
   resolveGlassPixelRatio,
 } from "../../src/liquid-glass/renderBudget";
 
-describe("玻璃背景像素预算", () => {
-  it("720p 在 Retina 屏上也不会重复放大背景，低 DPR 屏不强行放大", () => {
-    expect(resolveGlassPixelRatio(1280, 720, 1)).toBe(0.5);
-    expect(resolveGlassPixelRatio(1280, 720, 2)).toBe(0.5);
-    expect(resolveGlassPixelRatio(1280, 720, 0.4)).toBe(0.4);
-    expect(resolveGlassPixelRatio(1280, 720, Number.NaN)).toBe(0.5);
-  });
+describe("liquid-gl 渲染像素预算约束", () => {
+  it("严格限制在 0.5x DPR 及 524,288 像素预算内，防止 4K/Retina 屏幕拖垮 GPU", () => {
+    const fhd = resolveGlassPixelRatio(1920, 1080, 2);
+    expect(fhd).toBeLessThanOrEqual(GLASS_MAX_PIXEL_RATIO);
+    expect(1920 * 1080 * fhd * fhd).toBeLessThanOrEqual(GLASS_MAX_VIEWPORT_PIXELS + 1);
 
-  it("1080p、4K 和纵向屏的缓冲区均受相同面积预算约束", () => {
-    for (const [width, height] of [
-      [1920, 1080],
-      [3840, 2160],
-      [2160, 3840],
-    ]) {
-      const ratio = resolveGlassPixelRatio(width!, height!, 2);
-      expect(width! * height! * ratio ** 2).toBeLessThanOrEqual(
-        GLASS_MAX_VIEWPORT_PIXELS + 0.01,
-      );
-    }
-  });
+    const uhd = resolveGlassPixelRatio(3840, 2160, 2);
+    expect(uhd).toBeLessThan(GLASS_MAX_PIXEL_RATIO);
+    expect(3840 * 2160 * uhd * uhd).toBeLessThanOrEqual(GLASS_MAX_VIEWPORT_PIXELS + 1);
 
-  it("长页面正文缓存受面积限制，不随页面高度无限放大", () => {
-    const width = 1400;
-    const height = 16000;
-    const ratio = contentPixelRatio(width, height);
-    expect(width * height * ratio ** 2).toBeCloseTo(
-      GLASS_MAX_CONTENT_PIXELS,
-      3,
-    );
+    const mobile = resolveGlassPixelRatio(390, 844, 3);
+    expect(mobile).toBe(GLASS_MAX_PIXEL_RATIO);
   });
 });

@@ -41,15 +41,6 @@ Result<std::string> read_device_identity(const DeviceMapping &mapping,
   return {identity.str(), std::nullopt};
 }
 
-std::size_t role_ordinal(DeviceRole role) noexcept {
-  switch (role) {
-  case DeviceRole::feature: return 0;
-  case DeviceRole::raw: return 1;
-  case DeviceRole::sound: return 2;
-  }
-  return 0;
-}
-
 } // namespace
 
 namespace {
@@ -80,6 +71,7 @@ Error io_error(const std::string &context, int number = errno) {
   return Error::from_errno(context, number, "capture_io_error");
 }
 
+// filename 填纯锁文件名（不含目录前缀），例 "edgesense-iio-1234567890.lock"。
 Result<FileDescriptor> open_lock_file(const std::string &filename) {
   const auto try_dir = [&](const fs::path &dir, bool create_dir) -> Result<FileDescriptor> {
     if (create_dir) {
@@ -128,6 +120,31 @@ public:
     return read_text_fd(fd.data->get(), path, TextTermination::newline_then_nul);
   }
 
+  Result<bool> probe(const fs::path &path) override {
+    const auto parent = resolve_attribute_parent(path);
+    if (!parent) {
+      if (parent.error && (parent.error->system_errno == ENOENT || parent.error->system_errno == ENOTDIR))
+        return {false, std::nullopt};
+      return failure<bool>(*parent.error);
+    }
+    struct stat entry{};
+    if (::fstatat(parent.data->dir_fd, parent.data->filename.c_str(), &entry, AT_SYMLINK_NOFOLLOW) == 0)
+      return {true, std::nullopt};
+    const int saved_errno = errno;
+    if (saved_errno == ENOENT || saved_errno == ENOTDIR) return {false, std::nullopt};
+    return failure<bool>(Error::from_errno("探测 " + path.string(), saved_errno, "attribute_probe_failed"));
+  }
+
+  Result<std::string> sysfs_identity(const DeviceMapping &mapping) override {
+    return read_device_identity(mapping, [&](const auto &path, const auto &current) {
+      if (role_directory_fds_.empty()) return true;
+      const auto pinned = role_directory_fds_.find(path);
+      struct stat original{};
+      return pinned != role_directory_fds_.end() && ::fstat(pinned->second.get(), &original) == 0 &&
+          original.st_dev == current.st_dev && original.st_ino == current.st_ino;
+    });
+  }
+
   void release() noexcept override {
     role_directory_fds_.clear();
     device_lock_fds_.clear();
@@ -163,16 +180,10 @@ public:
   }
 
   Result<std::string> stream_identity(const DeviceMapping &mapping) override {
-    const auto sysfs_identity = read_device_identity(mapping, [&](const auto &path, const auto &current) {
-      if (role_directory_fds_.empty()) return true;
-      const auto pinned = role_directory_fds_.find(path);
-      struct stat original{};
-      return pinned != role_directory_fds_.end() && ::fstat(pinned->second.get(), &original) == 0 &&
-          original.st_dev == current.st_dev && original.st_ino == current.st_ino;
-    });
-    if (!sysfs_identity) return sysfs_identity;
+    const auto base_identity = sysfs_identity(mapping);
+    if (!base_identity) return base_identity;
     std::ostringstream identity;
-    identity << *sysfs_identity.data;
+    identity << *base_identity.data;
     const auto device = device_number(role_path(mapping, role_));
     if (!device) return failure<std::string>(*device.error);
     struct stat character{};
@@ -199,7 +210,7 @@ public:
         return Error{"device_missing", "未发现需要锁定的目标 IIO 端点"};
     }
     if (!expected_identity.empty()) {
-      const auto actual = native_iio_sysfs().sysfs_identity(mapping);
+      const auto actual = sysfs_identity(mapping);
       if (!actual || *actual.data != expected_identity)
         return Error{"device_changed", "进入会话前设备身份已变化"};
     }
@@ -285,9 +296,15 @@ public:
     stream_fd_.reset();
   }
 private:
-  Result<FileDescriptor> open_attribute(const fs::path &path, int flags) const {
+  struct AttributeParent {
+    FileDescriptor owned_dir;
+    int dir_fd = -1;
+    std::string filename;
+  };
+
+  Result<AttributeParent> resolve_attribute_parent(const fs::path &path) const {
     if (role_directory_fds_.empty())
-      return failure<FileDescriptor>("device_not_owned", "未取得 IIO 设备所有权");
+      return failure<AttributeParent>("device_not_owned", "未取得 IIO 设备所有权");
     for (const auto &[path_root, pinned] : role_directory_fds_) {
       const auto relative = path.lexically_relative(path_root);
       if (relative.empty() || *relative.begin() == "..") continue;
@@ -295,20 +312,26 @@ private:
       int directory = pinned.get();
       for (const auto &component : relative.parent_path()) {
         if (component == "." || component == "..")
-          return failure<FileDescriptor>("invalid_attribute_path", "IIO 属性路径包含相对跳转");
+          return failure<AttributeParent>("invalid_attribute_path", "IIO 属性路径包含相对跳转");
         const int next = ::openat(directory, component.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-        if (next < 0) return failure<FileDescriptor>(io_error("打开 IIO 属性目录 " + path.string()));
+        if (next < 0) return failure<AttributeParent>(io_error("打开 IIO 属性目录 " + path.string()));
         subdirectory.reset(next);
         directory = subdirectory.get();
       }
       const auto filename = relative.filename();
       if (filename.empty() || filename == "." || filename == "..")
-        return failure<FileDescriptor>("invalid_attribute_path", "IIO 属性路径缺少有效文件名");
-      FileDescriptor fd(::openat(directory, filename.c_str(), flags | O_CLOEXEC | O_NOFOLLOW));
-      if (!fd) return failure<FileDescriptor>(io_error("打开 IIO 属性 " + path.string()));
-      return {std::move(fd), std::nullopt};
+        return failure<AttributeParent>("invalid_attribute_path", "IIO 属性路径缺少有效文件名");
+      return {AttributeParent{std::move(subdirectory), directory, filename.string()}, std::nullopt};
     }
-    return failure<FileDescriptor>("invalid_attribute_path", "属性路径不属于固定的 IIO 目录");
+    return failure<AttributeParent>("invalid_attribute_path", "属性路径不属于固定的 IIO 目录");
+  }
+
+  Result<FileDescriptor> open_attribute(const fs::path &path, int flags) const {
+    const auto parent = resolve_attribute_parent(path);
+    if (!parent) return failure<FileDescriptor>(*parent.error);
+    FileDescriptor fd(::openat(parent.data->dir_fd, parent.data->filename.c_str(), flags | O_CLOEXEC | O_NOFOLLOW));
+    if (!fd) return failure<FileDescriptor>(io_error("打开 IIO 属性 " + path.string()));
+    return {std::move(fd), std::nullopt};
   }
 
   static fs::path character_path(const fs::path &device_path) { return fs::path("/dev") / device_path.filename(); }

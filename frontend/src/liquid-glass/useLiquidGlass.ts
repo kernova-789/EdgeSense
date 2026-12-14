@@ -7,13 +7,24 @@ import {
   watch,
 } from "vue";
 import { glassAppearance, glassPreference } from "./preferences";
-import { glassTintColor, glassTintOverlay } from "./appearance";
+import {
+  deriveGlassSurfaceVars,
+  effectiveTintStrength,
+  glassClarityTier,
+  glassTintColor,
+  glassTintOverlay,
+  resolveGlassOptics,
+} from "./appearance";
 import { colorTheme, motionPreference } from "../appearance/preferences";
 import {
   effectiveOpaqueSurfaces,
   readabilityPreferences,
 } from "../appearance/readability";
-import { themeGlassOverlay, themeGlassTint } from "../appearance/themes";
+import {
+  getColorTheme,
+  themeGlassOverlay,
+  themeGlassTint,
+} from "../appearance/themes";
 import { runningAnimations, synchronizeContentLayers } from "./liveContent";
 import { glassPixelRatio } from "./renderBudget";
 import { limitFluidPointerFrames } from "./interactionFrames";
@@ -121,9 +132,10 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
   function tint(fallback = false) {
     const value = glassAppearance.value;
     const mode = getTheme() === "dark" ? "dark" : "light";
+    const strength = effectiveTintStrength(value);
     return (
       (value.tint === "theme"
-        ? themeGlassTint(colorTheme.value, mode, value.tintStrength, fallback)
+        ? themeGlassTint(colorTheme.value, mode, strength, fallback)
         : undefined) ?? glassTintColor(value, mode === "dark", fallback)
     );
   }
@@ -131,71 +143,65 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
   function tintOverlay() {
     const value = glassAppearance.value;
     const mode = getTheme() === "dark" ? "dark" : "light";
+    const strength = effectiveTintStrength(value);
     return (
       (value.tint === "theme"
-        ? themeGlassOverlay(colorTheme.value, mode, value.tintStrength)
+        ? themeGlassOverlay(colorTheme.value, mode, strength)
         : undefined) ?? glassTintOverlay(value, mode === "dark")
     );
   }
 
   function opticalOptions() {
-    const value = glassAppearance.value;
+    const resolved = resolveGlassOptics(glassAppearance.value);
     const liveMonitoring = document
       .querySelector(options.content ?? "#workspace-content")
       ?.classList.contains("sensor-detail-page");
     return {
-      refraction: value.refraction,
-      aberration: value.aberration,
-      bevelDepth: value.bevelDepth,
-      bevelWidth: value.bevelWidth,
-      frost: value.frost,
+      refraction: resolved.refraction,
+      aberration: resolved.aberration,
+      bevelDepth: resolved.bevelDepth,
+      bevelWidth: resolved.bevelWidth,
+      frost: resolved.frost,
       // Live monitoring keeps decorative light/fluid static. A pointer moving
       // across 29 plots must not schedule a GPU wallpaper frame for each event.
       specular:
-        value.specular && motionPreference.value === "full" && !liveMonitoring,
-      magnify: value.magnify,
+        resolved.specular && motionPreference.value === "full" && !liveMonitoring,
+      magnify: resolved.magnify,
       interaction:
-        value.fluid && motionPreference.value === "full" && !liveMonitoring
+        resolved.fluid && motionPreference.value === "full" && !liveMonitoring
           ? ("fluid" as const)
           : ("none" as const),
       interactionStrength:
-        value.interactionStrength *
+        resolved.interactionStrength *
         (matchMedia("(pointer: coarse)").matches ? 2 / 3 : 1),
-      interactionRadius: value.interactionRadius,
-      interactionViscosity: value.interactionViscosity,
+      interactionRadius: resolved.interactionRadius,
+      interactionViscosity: resolved.interactionViscosity,
     };
   }
 
   function applyAppearance() {
     if (!mounted || disposed) return;
     const value = glassAppearance.value;
-    const dark = getTheme() === "dark";
-    const style = document.documentElement.style;
-    style.setProperty("--glass-blur", `${value.blur}px`);
-    style.setProperty("--glass-mobile-blur", `${value.blur * 2}px`);
-    style.setProperty("--glass-menu-blur", `${value.blur * 4}px`);
-    style.setProperty(
-      "--glass-fallback-blur",
-      `${Math.min(48, value.blur * 8)}px`,
+    const mode = getTheme() === "dark" ? "dark" : "light";
+    const dark = mode === "dark";
+    const theme = getColorTheme(colorTheme.value);
+    const root = document.documentElement;
+    const style = root.style;
+
+    root.dataset.glassClarity = glassClarityTier(value.transparency);
+    delete root.dataset.glassPreset;
+    const vars = deriveGlassSurfaceVars(
+      value,
+      dark,
+      theme[mode].solid,
+      theme.composition === "balanced",
     );
+    for (const [cssVar, cssVal] of Object.entries(vars)) {
+      style.setProperty(cssVar, cssVal);
+    }
     style.setProperty("--sidebar", tint(true));
     style.setProperty("--glass-tint-overlay", tintOverlay());
-    style.setProperty(
-      "--glass-rim",
-      `rgba(${dark ? "209, 231, 255" : "255, 255, 255"}, ${Math.min(1, (dark ? 0.32 : 0.78) * value.highlight)})`,
-    );
-    style.setProperty(
-      "--glass-glint",
-      `rgba(${dark ? "222, 239, 255" : "255, 255, 255"}, ${Math.min(1, (dark ? 0.08 : 0.24) * value.highlight)})`,
-    );
-    style.setProperty(
-      "--glass-inset-top",
-      `rgba(${dark ? "222, 239, 255" : "255, 255, 255"}, ${Math.min(1, (dark ? 0.18 : 0.8) * value.highlight)})`,
-    );
-    style.setProperty(
-      "--glass-inset-bottom",
-      `rgba(${dark ? "161, 205, 235" : "255, 255, 255"}, ${Math.min(1, (dark ? 0.07 : 0.15) * value.highlight)})`,
-    );
+
     const optics = opticalOptions();
     for (const lens of lenses) {
       Object.assign(lens.options, optics);
@@ -492,6 +498,7 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
       ? "reduced"
       : "full";
     document.documentElement.dataset.glassQuality = glassPreference.value;
+    applyAppearance();
     if (
       motion.matches ||
       transparency.matches ||

@@ -81,12 +81,14 @@ void AttributeReader::probe_command(const AttributeSpec &spec) {
 }
 
 // 按型号清单补齐本轮观察，缺少整个角色时不生成伪读回。
-void AttributeReader::read_remaining(AttributeScope scope) {
+bool AttributeReader::read_remaining(AttributeScope scope,
+                                     const std::function<bool()> &should_abort) {
   for (const auto &entry : profile_) {
     const auto &spec = entry.second;
     const bool uses_serial = spec.read_policy == AttributeReadPolicy::slow;
     if ((scope == AttributeScope::telemetry && uses_serial) ||
         (scope == AttributeScope::control && !uses_serial)) continue;
+    if (should_abort && should_abort()) return false;
     if (role_path(mapping_, spec.device_role).empty()) {
       auto &attribute = observations_[entry.first];
       attribute.present = false;
@@ -97,6 +99,7 @@ void AttributeReader::read_remaining(AttributeScope scope) {
       probe_command(spec); // 只检查入口是否存在，不 open/read 命令文件。
     else read(spec.device_role, spec.attribute_path);
   }
+  return true;
 }
 
 // 保留原属性文本，同时附上解析失败原因。

@@ -187,11 +187,23 @@ function featureSetting(
   });
 }
 
-const modeOptions = [
-  { value: "raw", label: "定长原始采集" },
-  { value: "feature", label: "特征采集" },
-  { value: "alternating", label: "原始与特征交替采集" },
-];
+function modeOptions(model: SensorModel) {
+  return [
+    { value: "raw", label: "定长原始采集" },
+    { value: "feature", label: "特征采集" },
+    ...(model === "xyzs" ? [{ value: "sound", label: "定长声音采集" }] : []),
+    { value: "alternating", label: "多路线交替采集" },
+    { value: "off", label: "关闭自动采集（仅手动）" },
+  ];
+}
+function rawBatchSampleOptions(model: SensorModel) {
+  const counts =
+    model === "xyzs" ? [1024, 2048, 4096, 8192, 16384, 32768] : [1024];
+  return counts.map((count) => ({
+    value: String(count),
+    label: `${count} 点`,
+  }));
+}
 const pollOptions = [
   { value: "fixed", label: "固定周期" },
   { value: "adaptive", label: "自适应周期" },
@@ -212,7 +224,7 @@ function acquisitionDefinitions(model: SensorModel): IioDefinition[] {
       "enum",
       "主机后台采集策略；启用 buffer 不会自动改变模式。原始批次之间存在空隙。",
       {
-        options: modeOptions,
+        options: modeOptions(model),
         effect: "可能等待在途原始窗口结束；交替模式从特征窗口重新开始。",
       },
     ),
@@ -242,6 +254,67 @@ function acquisitionDefinitions(model: SensorModel): IioDefinition[] {
       "交替模式的一轮特征窗口；仅特征模式不会到期停止。",
       windowBounds,
     ),
+    ...(model === "xyzs"
+      ? [
+          featureSetting(
+            "sensor_sound_duration_ms",
+            "声音窗口 / ms",
+            "采集策略",
+            "readwrite",
+            "number",
+            "交替模式的一轮定长声音批采集窗口；到期后仍收完在途批次。",
+            windowBounds,
+          ),
+        ]
+      : []),
+    featureSetting(
+      "sensor_raw_batch_samples",
+      "原始默认批次点数",
+      "采集策略",
+      "readwrite",
+      "enum",
+      "主机自动原始采集与未显式指定长度时的单批振动点数。",
+      { options: rawBatchSampleOptions(model) },
+    ),
+    featureSetting(
+      "sensor_raw_batch_samples_available",
+      "可用原始批次点数",
+      "采集策略",
+      "read",
+      "text",
+      "当前型号支持的原始振动单批点数列表。",
+    ),
+    featureSetting(
+      "sensor_alternating_feature_en",
+      "交替路线：特征",
+      "采集策略",
+      "readwrite",
+      "enum",
+      "交替模式下是否包含特征轮询窗口；至少须保留一条启用路线。",
+      { options: binaryOptions },
+    ),
+    featureSetting(
+      "sensor_alternating_raw_en",
+      "交替路线：原始振动",
+      "采集策略",
+      "readwrite",
+      "enum",
+      "交替模式下是否包含定长原始振动窗口；至少须保留一条启用路线。",
+      { options: binaryOptions },
+    ),
+    ...(model === "xyzs"
+      ? [
+          featureSetting(
+            "sensor_alternating_sound_en",
+            "交替路线：声音",
+            "采集策略",
+            "readwrite",
+            "enum",
+            "交替模式下是否包含定长声音窗口；至少须保留一条启用路线。",
+            { options: binaryOptions },
+          ),
+        ]
+      : []),
     featureSetting(
       "sensor_poll_mode",
       "特征轮询模式",
@@ -673,24 +746,32 @@ const definitions: Record<SensorModel, IioDefinition[]> = {
   xyzs: buildDefinitions("xyzs"),
   xyz: buildDefinitions("xyz"),
 };
-const whitelist = new Map(
-  [...definitions.xyz, ...definitions.xyzs].map((item) => [item.key, item]),
-);
+const whitelist = {
+  xyz: new Map(definitions.xyz.map((item) => [item.key, item])),
+  xyzs: new Map(definitions.xyzs.map((item) => [item.key, item])),
+};
 
-export function getIioDefinitions(model: SensorModel): IioDefinition[] {
-  return definitions[model].map((item) => ({
+export function getIioDefinitions(model: SensorModel, source: "mock" | "device" = "device"): IioDefinition[] {
+  const simulated = source === "mock";
+  const rows = simulated ? definitions[model].filter(item =>
+    !/^sensor_(alternating_|sound_duration_ms$|raw_batch_samples)/.test(item.path),
+  ) : definitions[model];
+  return rows.map((item) => ({
     ...item,
-    options: item.options?.map((option) => ({ ...option })),
+    options: item.options?.filter(option =>
+      !simulated || item.path !== "sensor_acquisition_mode" || !["off", "sound"].includes(option.value),
+    ).map(option => ({ ...option })),
   }));
 }
 
 /** Validate only an ABI-listed single write. The service remains the authority on capabilities and actual state. */
 export function validateIioWrite(
+  model: SensorModel,
   def: IioDefinition,
   value: string,
   values: Record<string, string | null>,
 ): string | null {
-  const allowed = whitelist.get(def.key);
+  const allowed = whitelist[model].get(def.key);
   if (
     !allowed ||
     allowed.path !== def.path ||
@@ -742,6 +823,16 @@ export function validateIioWrite(
     if (minimum === null) return "请先刷新自适应周期下限";
     if (Number(trimmed) < minimum)
       return "自适应周期上限不能小于当前下限，请先降低下限";
+  }
+  if (allowed.path.startsWith("sensor_alternating_") && trimmed === "0") {
+    const routes = model === "xyzs" ? ["feature", "raw", "sound"] : ["feature", "raw"];
+    const others = routes.map(route => `sensor_alternating_${route}_en`)
+      .filter(path => path !== allowed.path)
+      .map(path => values[`feature/${path}`]);
+    if (!others.includes("1"))
+      return others.every(value => value === "0")
+        ? "交替模式下至少需保留一条启用路线，请先开启其他路线"
+        : "请先刷新交替路线的启用状态";
   }
   const changesLayout =
     allowed.path === "buffer/length" ||

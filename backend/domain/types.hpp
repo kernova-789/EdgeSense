@@ -36,8 +36,12 @@ struct CollectionConfig {
   bool enable_sound_capture = false;
   bool enable_configuration = false;
   bool capture_enabled(DeviceRole role) const {
-    if (role == DeviceRole::feature) return enable_feature_capture;
-    return (role == DeviceRole::raw && enable_raw_capture) || (role == DeviceRole::sound && enable_sound_capture);
+    switch (role) {
+    case DeviceRole::feature: return enable_feature_capture;
+    case DeviceRole::raw: return enable_raw_capture;
+    case DeviceRole::sound: return enable_sound_capture;
+    }
+    return false;
   }
   bool waveform_capture_enabled() const { return enable_raw_capture || enable_sound_capture; }
   bool writable() const {
@@ -82,6 +86,7 @@ struct DeviceMapping {
   std::optional<Error> error;      // 重复角色、型号冲突等发现错误。
 };
 
+// path 填角色目录内相对路径，例 "in_temp_raw" 或 "buffer/enable"；返回完整属性键，例 "feature/in_temp_raw"。
 inline std::string attribute_key(DeviceRole role, const std::string &path) {
   return std::string(device_role_name(role)) + "/" + path;
 }
@@ -100,6 +105,14 @@ struct Attribute {
 using AttributeObservations = std::map<std::string, Attribute>;
 
 inline constexpr std::array device_roles{DeviceRole::feature, DeviceRole::raw, DeviceRole::sound};
+
+// 返回 DeviceRole 在 device_roles 中的顺序下标，确保多角色数组按固定顺序索引。
+inline constexpr std::size_t role_ordinal(DeviceRole role) noexcept {
+  for (std::size_t idx = 0; idx < device_roles.size(); ++idx) {
+    if (device_roles[idx] == role) return idx;
+  }
+  return 0;
+}
 
 template <typename Mapping>
 decltype(auto) role_path(Mapping &mapping, DeviceRole role) {

@@ -51,10 +51,11 @@ Result<std::size_t> read_max_supported_raw_count(IioDeviceIo &io, const DeviceMa
       return failure<std::size_t>("invalid_raw_available", "驱动振动点数列表无效");
     maximum = std::max(maximum, static_cast<std::size_t>(*option.data));
   }
-  if (!maximum) return failure<std::size_t>("invalid_raw_available", "驱动振动点数列表为空");
+  if (maximum == 0) return failure<std::size_t>("invalid_raw_available", "驱动振动点数列表为空");
   return {maximum, std::nullopt};
 }
 
+// value 填 "default"（沿用驱动当前 sensor_raw_batch_samples）或 1024～32768 的二次幂文本，例 "4096"。
 Result<std::size_t> read_raw_count(IioDeviceIo &io, const DeviceMapping &mapping, std::string value) {
   if (value == "default") {
     const auto current = io.read_text(mapping.feature_path / "sensor_raw_batch_samples");
@@ -104,6 +105,7 @@ Result<std::array<double, 3>> read_raw_acceleration_scales(IioDeviceIo &io, cons
   return {scales, std::nullopt};
 }
 
+// 用于长期连续流
 Result<std::size_t> read_waveform_stream_buffer_length(IioDeviceIo &io, const DeviceMapping &mapping, DeviceRole role) {
   if (role == DeviceRole::sound) {
     if (const auto error = verify_sound_parameters(io, mapping)) return failure<std::size_t>(*error);
@@ -121,6 +123,7 @@ bool valid_waveform_sampling_rate_millihz(DeviceRole role, std::uint32_t rate_mi
   return rate_millihz >= minimum_raw_rate_millihz && rate_millihz <= maximum_raw_rate_millihz;
 }
 
+// 独占单批手动采集
 Result<WaveformParameters> read_waveform_parameters(IioDeviceIo &io, const DeviceMapping &mapping,
     DeviceRole role, const std::string &value) {
   if (role == DeviceRole::sound) {

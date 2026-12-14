@@ -649,8 +649,7 @@ body .glass-settings-panel .glass-slider-heading output {
 }
 
 body .glass-settings-panel .glass-slider-control p {
-  min-height: 39px;
-  margin: 8px 0 3px;
+  margin: 6px 0 6px;
   font-size: calc(12px * var(--ui-text-scale, 1));
   line-height: 1.65;
 }
@@ -1008,8 +1007,8 @@ body .glass-settings-panel .material-options small {
 
 @media (max-width: 480px) {
   body .glass-settings-panel .glass-presets button {
-    padding: 15px 15px 15px 58px;
-    gap: 5px;
+    padding: 14px;
+    gap: 8px;
   }
 
   body .appearance-settings-panel .appearance-modes,

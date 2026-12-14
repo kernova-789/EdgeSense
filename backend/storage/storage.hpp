@@ -36,6 +36,7 @@ public:
 
   const StorageConfig &config() const { return config_; }
 
+  // device_generation 为设备代次标识，例 "device-9a3f01c8-0-1"；operation_id 为手动采集任务 ID，例 "feature-9a3f01c8-0-1"。
   bool record_periodic_feature(const SensorConfig &sensor, const FeatureObservation &feature,
                                const std::string &device_generation);
   bool record_manual_feature(const SensorConfig &sensor, const FeatureObservation &feature,
@@ -56,6 +57,7 @@ public:
       std::optional<edgesense::replay::Cursor> cursor = {},
       std::optional<edgesense::replay::Snapshot> snapshot = {}) const;
 
+  // channels 为要绘图的通道名列表，例振动 {"x", "y", "z"} 或声音 {"sound"}（空表按序列默认通道）。
   Result<edgesense::replay::MultiChannelPlotWindow> plot_series(
       const edgesense::replay::SeriesQuery &query,
       const std::vector<std::string> &channels,
@@ -67,6 +69,7 @@ public:
       const edgesense::replay::StatsRequest &request,
       std::optional<edgesense::replay::Snapshot> snapshot = {}) const;
 
+  // cursor 为上一页返回的不透明分页游标令牌（由 Replay 生成）；首页传 nullopt。
   Result<edgesense::replay::EventSearchPage> search_events(
       const edgesense::replay::EventSearchQuery &query,
       std::size_t limit = 200,
@@ -77,6 +80,8 @@ public:
       const edgesense::replay::EventSearchQuery &query,
       std::optional<edgesense::replay::Snapshot> snapshot = {}) const;
 
+  // 以下事件接口中的 id 为 Replay 诊断事件唯一 ID，例 "alarm:sensor-1:temp" 或用户创建的事件 ID；
+  // note 为操作员填写的确认/备注说明文本，例 "现场巡检已确认轴承温升"。
   Result<edgesense::replay::EventRevision> get_event(
       const std::string &id,
       std::optional<std::int64_t> revision = {}) const;

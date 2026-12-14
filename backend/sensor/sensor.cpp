@@ -129,14 +129,16 @@ DeviceObservation observe_sensor(const std::filesystem::path &iio_root,
 }
 
 Result<AttributeObservations> read_control_attributes(const DeviceMapping &mapping,
-                                                      const std::string &expected_identity) {
+                                                      const std::string &expected_identity,
+                                                      const std::function<bool()> &should_abort) {
   AttributeObservations attributes;
   AttributeReader reader(mapping, {}, attributes_for_model(mapping.model), attributes, nullptr);
   const auto before = reader.verified_device_identity();
   if (!before) return failure<AttributeObservations>(*before.error);
   if (*before.data != expected_identity)
     return failure<AttributeObservations>("device_changed", "读回设置前设备身份已变化");
-  reader.read_remaining(AttributeScope::control);
+  if (!reader.read_remaining(AttributeScope::control, should_abort))
+    return failure<AttributeObservations>("control_refresh_aborted", "让位于待执行设备任务");
   const auto after = reader.verified_device_identity();
   if (!after) return failure<AttributeObservations>(*after.error);
   std::optional<Error> failure_reason;

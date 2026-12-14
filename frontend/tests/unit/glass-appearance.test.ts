@@ -1,176 +1,140 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_GLASS_APPEARANCE,
-  GLASS_PRESETS,
-  glassTintColor,
-  glassTintOverlay,
-  matchingGlassPreset,
+  clampTransparency,
+  deriveGlassSurfaceVars,
+  effectiveTintStrength,
+  glassClarityLabel,
+  glassClarityTier,
   normalizeGlassAppearance,
-  type GlassTint,
+  resolveGlassOptics,
+  type GlassAppearance,
 } from "../../src/liquid-glass/appearance";
 
-const tintNames: GlassTint[] = ["theme", "neutral", "ocean", "violet"];
-
-function rgba(color: string) {
-  const match = /^rgba\(([^)]+)\)$/.exec(color);
-  expect(match).not.toBeNull();
-  return match![1].split(",").map(Number);
+function parseRgbaAlpha(rgba: string): number {
+  const match = rgba.match(/rgba\(\s*\d+,\s*\d+,\s*\d+,\s*([0-9.]+)\s*\)/);
+  if (!match) throw new Error(`Expected rgba string, got: ${rgba}`);
+  return Number(match[1]);
 }
 
-describe("玻璃偏好的输入边界", () => {
-  it("损坏或不支持的存储结构恢复默认值", () => {
-    for (const value of [undefined, null, false, 42, "{broken", [], [1]]) {
-      expect(normalizeGlassAppearance(value)).toEqual(DEFAULT_GLASS_APPEARANCE);
-    }
-  });
+function parsePx(value: string): number {
+  return Number.parseFloat(value);
+}
 
-  it("非有限数值和字符串不进入光学参数", () => {
-    for (const refraction of [NaN, Infinity, -Infinity, "0.05", null, true]) {
-      expect(normalizeGlassAppearance({ refraction }).refraction).toBe(
-        DEFAULT_GLASS_APPEARANCE.refraction,
+describe("continuous glass transmittance optics (0% to 100%)", () => {
+  it("monotonically increases refraction/clarity and lowers blur/frost from 0% to 100%", () => {
+    const levels = [0, 25, 50, 75, 90, 100];
+    const resolved = levels.map((transparency) =>
+      resolveGlassOptics({ transparency, tint: "theme" }),
+    );
+
+    for (let i = 1; i < resolved.length; i++) {
+      expect(resolved[i]!.refraction).toBeGreaterThan(resolved[i - 1]!.refraction);
+      expect(resolved[i]!.bevelDepth).toBeGreaterThan(resolved[i - 1]!.bevelDepth);
+      expect(resolved[i]!.specularStrength).toBeGreaterThan(
+        resolved[i - 1]!.specularStrength,
+      );
+      expect(resolved[i]!.opticalOpacity).toBeGreaterThan(
+        resolved[i - 1]!.opticalOpacity,
+      );
+      expect(resolved[i]!.chromeBlur).toBeLessThanOrEqual(
+        resolved[i - 1]!.chromeBlur,
+      );
+      expect(resolved[i]!.cardBlur).toBeLessThanOrEqual(
+        resolved[i - 1]!.cardBlur,
+      );
+      expect(resolved[i]!.tintStrength).toBeLessThan(
+        resolved[i - 1]!.tintStrength,
       );
     }
-    expect(
-      normalizeGlassAppearance({
-        tint: ["ocean"],
-        fluid: "false",
-        specular: 1,
-      }),
-    ).toEqual(DEFAULT_GLASS_APPEARANCE);
+
+    // Extremes: 0% is thick matte frosted, 100% is ultra crystal-clear
+    const frosted = resolved[0]!;
+    const ultra = resolved[resolved.length - 1]!;
+    expect(frosted.chromeBlur).toBeGreaterThanOrEqual(34);
+    expect(frosted.frost).toBeGreaterThan(2);
+    expect(frosted.tier).toBe("frosted");
+
+    expect(ultra.chromeBlur).toBe(0);
+    expect(ultra.cardBlur).toBeLessThanOrEqual(2);
+    expect(ultra.frost).toBe(0);
+    expect(ultra.refraction).toBeGreaterThanOrEqual(0.04);
+    expect(ultra.ambientOpacity).toBe(1);
+    expect(ultra.tier).toBe("ultra");
   });
 
-  it("过大和过小的数值受限，边缘宽度始终保持正值", () => {
-    const appearance = normalizeGlassAppearance({
-      refraction: 99,
-      bevelDepth: -1,
-      bevelWidth: 0,
-      magnify: 0,
-      interactionRadius: 99,
-      tintStrength: 99,
-    });
-    expect(appearance).toMatchObject({
-      refraction: 0.06,
-      bevelDepth: 0,
-      bevelWidth: 0.02,
-      magnify: 0.85,
-      interactionRadius: 0.8,
-      tintStrength: 2,
-    });
-    expect(
-      normalizeGlassAppearance({ bevelWidth: -100 }).bevelWidth,
-    ).toBeGreaterThan(0);
-  });
-
-  it("非滑块步长的存储数值被规整且重复读取不漂移", () => {
-    const appearance = normalizeGlassAppearance({
-      refraction: 0.0124,
-      bevelWidth: 0.136,
-      tintStrength: 0.73,
-      frost: 0.84,
-      magnify: 1.057,
-    });
-    expect(appearance).toMatchObject({
-      refraction: 0.012,
-      bevelWidth: 0.14,
-      tintStrength: 0.75,
-      frost: 0.8,
-      magnify: 1.06,
-    });
-    expect(normalizeGlassAppearance(appearance)).toEqual(appearance);
-  });
-});
-
-describe("玻璃预设与色调", () => {
-  it("所有预设经存储校验后仍能识别", () => {
-    for (const preset of GLASS_PRESETS) {
-      expect(matchingGlassPreset(normalizeGlassAppearance(preset.values))).toBe(
-        preset.id,
-      );
-    }
-  });
-
-  it("光学数值、色调或交互开关改变后识别为自定义", () => {
-    for (const changes of [
-      { refraction: 0.02 },
-      { tint: "ocean" },
-      { fluid: false },
-      { specular: true },
-    ]) {
-      expect(matchingGlassPreset(normalizeGlassAppearance(changes))).toBe(
-        "custom",
-      );
-    }
-  });
-
-  it("主题色调随明暗和降级模式选择合适的透明度", () => {
-    const appearance = normalizeGlassAppearance({});
-    expect(glassTintColor(appearance, false)).toBe(
-      "rgba(242, 248, 255, 0.1800)",
-    );
-    expect(glassTintColor(appearance, true)).toBe("rgba(24, 32, 48, 0.3400)");
-    expect(glassTintColor(appearance, false, true)).toBe(
-      "rgba(245, 250, 255, 0.6400)",
-    );
-    expect(glassTintColor(appearance, true, true)).toBe(
-      "rgba(24, 40, 58, 0.7400)",
-    );
-  });
-
-  it("染色可完全透明，最高强度的降级玻璃仍保留透明度", () => {
-    const transparent = normalizeGlassAppearance({ tintStrength: 0 });
-    const strongest = normalizeGlassAppearance({ tintStrength: 2 });
-    expect(glassTintColor(transparent, true)).toMatch(/, 0\.0000\)$/);
-    expect(glassTintColor(strongest, true, true)).toMatch(/, 0\.9500\)$/);
-    expect(glassTintColor(strongest, false, true)).toMatch(/, 0\.9500\)$/);
-  });
-
-  it("跟随主题默认不增加表面染色，命名色调彼此不同", () => {
+  it("reaches genuinely crystal-clear low alpha at 100% and dense frosted alpha at 0%", () => {
     for (const dark of [false, true]) {
-      expect(rgba(glassTintOverlay(DEFAULT_GLASS_APPEARANCE, dark))[3]).toBe(0);
-      const namedColors = tintNames
-        .slice(1)
-        .map((tint) =>
-          glassTintOverlay(normalizeGlassAppearance({ tint }), dark),
-        );
-      expect(new Set(namedColors).size).toBe(3);
-      for (const color of namedColors)
-        expect(rgba(color)[3]).toBeGreaterThan(0);
+      const solidHex = dark ? "#1b2c3c" : "#f8fafc";
+      const at0 = deriveGlassSurfaceVars(
+        { transparency: 0, tint: "theme" },
+        dark,
+        solidHex,
+      );
+      const at50 = deriveGlassSurfaceVars(
+        { transparency: 50, tint: "theme" },
+        dark,
+        solidHex,
+      );
+      const at100 = deriveGlassSurfaceVars(
+        { transparency: 100, tint: "theme" },
+        dark,
+        solidHex,
+      );
+
+      expect(parseRgbaAlpha(at0["--glass-chrome-fill"])).toBeGreaterThanOrEqual(0.85);
+      expect(parseRgbaAlpha(at0["--glass-card-surface"])).toBeGreaterThanOrEqual(0.9);
+      expect(parsePx(at0["--glass-chrome-blur"])).toBeGreaterThanOrEqual(34);
+
+      expect(parseRgbaAlpha(at50["--glass-chrome-fill"])).toBeLessThan(
+        parseRgbaAlpha(at0["--glass-chrome-fill"]),
+      );
+      expect(parseRgbaAlpha(at100["--glass-chrome-fill"])).toBeLessThanOrEqual(0.03);
+      expect(parseRgbaAlpha(at100["--glass-card-surface"])).toBeLessThanOrEqual(0.11);
+      expect(parsePx(at100["--glass-chrome-blur"])).toBe(0);
+      expect(parsePx(at100["--glass-card-blur"])).toBeLessThanOrEqual(2);
     }
+
+    expect(
+      effectiveTintStrength({ transparency: 100, tint: "theme" }),
+    ).toBeLessThanOrEqual(0.05);
   });
 
-  it("染色深度为零时，所有色调都不增加表面颜色", () => {
-    for (const tint of tintNames) {
-      const appearance = normalizeGlassAppearance({ tint, tintStrength: 0 });
-      for (const dark of [false, true]) {
-        expect(rgba(glassTintOverlay(appearance, dark))[3]).toBe(0);
-        expect(rgba(glassTintColor(appearance, dark))[3]).toBe(0);
-      }
-    }
+  it("maps clarity labels and tiers cleanly across the full range", () => {
+    expect(glassClarityTier(0)).toBe("frosted");
+    expect(glassClarityTier(50)).toBe("balanced");
+    expect(glassClarityTier(75)).toBe("crystal");
+    expect(glassClarityTier(95)).toBe("ultra");
+
+    expect(glassClarityLabel(5)).toBe("厚重毛玻璃");
+    expect(glassClarityLabel(55)).toBe("均衡通透");
+    expect(glassClarityLabel(100)).toBe("极致全透");
   });
 
-  it("最大染色深度仍透出超过一半的背景", () => {
-    for (const tint of tintNames) {
-      const appearance = normalizeGlassAppearance({ tint, tintStrength: 2 });
-      for (const dark of [false, true]) {
-        const alpha = rgba(glassTintOverlay(appearance, dark))[3];
-        expect(alpha).toBeGreaterThanOrEqual(0);
-        expect(alpha).toBeLessThan(0.5);
-        if (tint !== "theme") expect(alpha).toBeGreaterThan(0);
-      }
-    }
-  });
+  it("clamps invalid inputs and migrates legacy stored payloads cleanly", () => {
+    expect(clampTransparency(-10)).toBe(0);
+    expect(clampTransparency(140)).toBe(100);
+    expect(clampTransparency(74.6)).toBe(75);
+    expect(clampTransparency(Number.NaN)).toBe(
+      DEFAULT_GLASS_APPEARANCE.transparency,
+    );
 
-  it("中性乘色保持白色，明暗主题都不会把背景额外压黑", () => {
-    for (const tintStrength of [0, 1, 2]) {
-      const appearance = normalizeGlassAppearance({
-        tint: "neutral",
-        tintStrength,
-      });
-      for (const dark of [false, true]) {
-        expect(rgba(glassTintColor(appearance, dark)).slice(0, 3)).toEqual([
-          255, 255, 255,
-        ]);
-      }
-    }
+    expect(normalizeGlassAppearance(null)).toEqual(DEFAULT_GLASS_APPEARANCE);
+
+    expect(
+      normalizeGlassAppearance({ preset: "crystal", tint: "ocean" }),
+    ).toEqual<GlassAppearance>({ transparency: 88, tint: "ocean" });
+
+    expect(
+      normalizeGlassAppearance({ preset: "frosted", tint: "neutral" }),
+    ).toEqual<GlassAppearance>({ transparency: 20, tint: "neutral" });
+
+    expect(
+      normalizeGlassAppearance({ blur: 10, tintStrength: 1.4, tint: "violet" }),
+    ).toEqual<GlassAppearance>({ transparency: 20, tint: "violet" });
+
+    expect(
+      normalizeGlassAppearance({ transparency: 100, tint: "theme" }),
+    ).toEqual<GlassAppearance>({ transparency: 100, tint: "theme" });
   });
 });

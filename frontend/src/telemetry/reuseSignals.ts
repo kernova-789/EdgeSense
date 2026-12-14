@@ -56,14 +56,68 @@ function sameSoundBatch(left: SoundBatch | null | undefined, right: SoundBatch |
   if (!left || !right) return false;
   const { samples: leftSamples, quality: leftQuality, ...leftMetadata } = left;
   const { samples: rightSamples, quality: rightQuality, ...rightMetadata } = right;
-  return sameRecord(leftMetadata, rightMetadata) && sameRecord(leftQuality, rightQuality) &&
-    leftSamples.length === rightSamples.length && leftSamples.every((sample, index) => sample === rightSamples[index]);
+  return (
+    sameRecord(leftMetadata, rightMetadata) &&
+    sameRecord(leftQuality, rightQuality) &&
+    leftSamples.length === rightSamples.length &&
+    leftSamples.every((sample, index) => sample === rightSamples[index])
+  );
 }
 
-/** Polls contain new JSON objects even when no measurement has arrived.
- * Reuse only identical immutable signals; status, errors, timestamps and
- * revisions always come from the new response. Compare values as well as IDs
- * so corrected history and quality failures cannot be hidden by the cache.
+/**
+ * Append a fresh feature snapshot from `incoming.latestValues` into the rolling
+ * 120-sample feature trend buffer whenever `featureMeta.at` advances.
+ * Keeps charts alive in real device mode where the backend only returns the latest sample.
+ */
+export function accumulateFeatureHistory(
+  previous: FeatureSample[],
+  incoming: SensorTelemetry,
+  maxSamples = 120,
+): FeatureSample[] {
+  if (incoming.features.length > 0) {
+    return incoming.features.length > maxSamples
+      ? incoming.features.slice(-maxSamples)
+      : incoming.features;
+  }
+  const at = incoming.featureMeta?.at;
+  if (
+    !incoming.online ||
+    !incoming.featureMeta?.fresh ||
+    !at ||
+    !Number.isFinite(Date.parse(at)) ||
+    !incoming.latestValues
+  ) {
+    return previous;
+  }
+  const values: Record<string, number | null> = {};
+  let hasAny = false;
+  for (const [key, item] of Object.entries(incoming.latestValues)) {
+    if (typeof item.value === "number" && Number.isFinite(item.value)) {
+      values[key] = item.value;
+      hasAny = true;
+    } else {
+      values[key] = null;
+    }
+  }
+  if (!hasAny) return previous;
+  const last = previous.at(-1);
+  if (last) {
+    const lastMs = Date.parse(last.at);
+    const nextMs = Date.parse(at);
+    if (last.at === at && sameRecord(last.values, values)) return previous;
+    if (nextMs <= lastMs) {
+      if (sameRecord(last.values, values)) return previous;
+      return [...previous.slice(0, -1), { at: last.at, values }];
+    }
+  }
+  const next = [...previous, { at, values }];
+  return next.length > maxSamples ? next.slice(-maxSamples) : next;
+}
+
+/**
+ * Polls return fresh JSON objects even when waveforms haven't changed.
+ * Reuse identical immutable arrays to prevent redundant Canvas / FFT recomputation,
+ * while rolling forward real-time feature snapshots.
  */
 export function reuseTelemetrySignals(
   previous: SensorTelemetry | null,
@@ -76,13 +130,21 @@ export function reuseTelemetrySignals(
     previous.source !== incoming.source ||
     previous.revision !== incoming.revision ||
     previous.deviceGeneration !== incoming.deviceGeneration
-  )
-    return incoming;
+  ) {
+    const accumulated = accumulateFeatureHistory([], incoming);
+    return accumulated.length === 0 && incoming.features.length === 0
+      ? incoming
+      : {
+          ...incoming,
+          features: accumulated,
+        };
+  }
+  const mergedFeatures = accumulateFeatureHistory(previous.features, incoming);
   return {
     ...incoming,
-    features: sameHistory(previous.features, incoming.features)
+    features: sameHistory(previous.features, mergedFeatures)
       ? previous.features
-      : incoming.features,
+      : mergedFeatures,
     rawBatch: sameBatch(previous.rawBatch, incoming.rawBatch)
       ? previous.rawBatch
       : incoming.rawBatch,

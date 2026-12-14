@@ -40,7 +40,7 @@ struct ScanField {
 struct ScanLayout {
   std::vector<ScanField> fields;      // 按扫描顺序排列的字段。
   std::size_t record_size_bytes = 0; // 一条记录占用的总字节数，包含对齐填充。
-  std::shared_ptr<const std::vector<std::string>> field_names; // 会话共享的有序字段名表。
+  std::shared_ptr<const std::vector<std::string>> field_names; // 会话共享的有序扫描字段名表，例 {"in_accel_x", ..., "in_timestamp"}。
 };
 
 // 一条解码记录：≤8 字段（振动 8 项、声音 6 项）完全内联存储，热路径零堆分配。
@@ -57,12 +57,13 @@ public:
   bool empty() const noexcept { return count_ == 0; }
 
   const ScanValue *value_at(std::size_t index) const noexcept;
+  // name 填扫描字段基本名（不含 _en/_index/_type），例 "in_accel_x"、"in_timestamp"。
   const ScanValue *find_value(std::string_view name) const noexcept;
   const ScanValue &at(std::string_view name) const;
   void set_value(std::size_t index, ScanValue value);
 
 private:
-  std::shared_ptr<const std::vector<std::string>> names_;
+  std::shared_ptr<const std::vector<std::string>> names_; // 按 _index 排序的扫描字段基本名列表，例 {"in_accel_x", ..., "in_timestamp"}。
   std::size_t count_ = 0;
   std::array<ScanValue, inline_capacity> inline_values_{};
   std::vector<ScanValue> overflow_values_;
@@ -80,10 +81,12 @@ const T *scan_value(const ScanRecord &record, std::string_view name) noexcept {
   return val ? std::get_if<T>(val) : nullptr;
 }
 
+// type_text 为 scan_elements/*_type 原文，例 "le:s16/16>>0" 或 "le:s64/64>>0"。
 Result<ScanType> parse_scan_type(const std::string &type_text);
 Result<ScanLayout> make_scan_layout(std::vector<ScanFieldSpec> fields);
 Result<ScanRecord> decode_scan_record(const ScanLayout &layout,
                                       const std::uint8_t *bytes, std::size_t size);
+// 返回扫描布局的稳定文本指纹（含记录字节数与各字段偏移/编码），用于前后比对布局是否变化。
 std::string describe_scan_layout(const ScanLayout &layout);
 
 // 短读的残片保留至下一次 feed；支持定长单批上限与连续无界流两种模式。

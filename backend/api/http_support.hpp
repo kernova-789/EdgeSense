@@ -15,6 +15,7 @@ inline void json_response(httplib::Response &response, const nlohmann::json &bod
                        "application/json; charset=utf-8");
 }
 
+// code 为机器错误码（例 "invalid_request"、"not_found"）；message 为可读错误说明（例 "接口或静态资源不存在"）。
 inline void error_response(httplib::Response &response, int status,
                            const std::string &code, const std::string &message) {
   json_response(response, {{"code", code}, {"message", message}}, status);

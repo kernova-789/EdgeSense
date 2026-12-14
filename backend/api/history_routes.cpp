@@ -42,6 +42,7 @@ const char *assessment_name(edgesense::replay::Assessment assessment) {
   return "unassessed";
 }
 
+// text 为评估等级名，仅支持 "unassessed"、"normal"、"warning"、"abnormal"、"insufficient"。
 std::optional<edgesense::replay::Assessment> parse_assessment_name(const std::string &text) {
   using A = edgesense::replay::Assessment;
   if (text == "unassessed") return A::unassessed;
@@ -62,6 +63,7 @@ const char *severity_name(edgesense::replay::Severity severity) {
   return "info";
 }
 
+// text 为严重度名，仅支持 "info"、"warning"、"critical"。
 std::optional<edgesense::replay::Severity> parse_severity_name(const std::string &text) {
   using S = edgesense::replay::Severity;
   if (text == "info") return S::info;
@@ -320,6 +322,7 @@ Json event_revision_json(const edgesense::replay::EventRevision &rev) {
   };
 }
 
+// name 为导出文件名或备份目录名（仅允许纯名称，不含路径分隔符或 ".."），例 "slice-20261116.db"。
 bool valid_export_name(const std::string &name) {
   if (name.empty() || name.size() > 128 || name == "." || name == "..") return false;
   return std::all_of(name.begin(), name.end(), [](unsigned char c) {

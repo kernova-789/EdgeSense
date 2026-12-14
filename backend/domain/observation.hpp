@@ -35,7 +35,7 @@ struct DeviceObservation {
   std::optional<DeviceMapping> mapping;
   AttributeObservations properties;
   std::optional<AcquisitionSnapshot> acquisition;
-  std::string verified_device_identity; // 本轮末复核的物理端点身份，仅供内部识别重连。
+  std::string verified_device_identity; // 本轮末复核的多行物理端点指纹（含父路径、型号及各角色目录 dev:ino），例 "/sys/.../serial0-0\nxyzs\n/sys/.../iio:device0:21:1042\n..."；仅供内部识别重连。
   std::string device_generation; // Collector 生成，格式 device-运行号-设备下标-代次，例 "device-314159265-0-1"；身份未知为空，不手工编造。
   bool online = false;
   std::optional<Error> error;

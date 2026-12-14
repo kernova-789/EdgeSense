@@ -27,7 +27,7 @@ DeviceObservation observe_sensor(const std::filesystem::path &iio_root, const Se
 struct ValidatedOperation {
   OperationKind kind = OperationKind::batch_capture;
   DeviceRole route = DeviceRole::feature;
-  std::map<std::string, std::string> settings;
+  std::map<std::string, std::string> settings; // 配置类操作的键值表：键为完整属性键（例 "feature/sensor_baudrate"），值为待写文本（例 "115200"）；采集类操作为空。
   bool uses_serial = false;
   std::array<bool, 2> pauses_waveform_stream{false, false}; // 依次对应 raw、sound。
   std::array<bool, 3> touched_roles{true, false, false};    // 依次对应 feature、raw、sound。
@@ -46,8 +46,10 @@ OperationTargetKind classify_operation_target(const OperationRequest &request);
 Result<ValidatedOperation> validate_operation_request(const OperationRequest &request);
 Result<DeviceRole> validate_waveform_request(const OperationRequest &request);
 
+// expected_identity 填上轮观测得到的 sysfs_identity 多行指纹（含父路径、型号及各角色目录 dev:ino）。
 bool device_identity_matches(const DeviceMapping &mapping, const std::string &expected_identity);
-Result<AttributeObservations> read_control_attributes(const DeviceMapping &mapping, const std::string &expected_identity);
+Result<AttributeObservations> read_control_attributes(const DeviceMapping &mapping,
+    const std::string &expected_identity, const std::function<bool()> &should_abort = {});
 
 bool device_selects_automatic_waveform(const DeviceObservation &device, DeviceRole role);
 bool device_retaining_waveform_stream(const DeviceObservation &device, DeviceRole role);
@@ -60,6 +62,7 @@ std::optional<Error> configuration_readiness_error(const DeviceObservation &devi
     const std::optional<ValidatedOperation> &plan = std::nullopt,
     std::array<bool, 2> stream_owned = {false, false});
 
+// 以下各执行入口的 expected_identity 均填上轮观测得到的 sysfs_identity 多行指纹，用于进入会话前防重连串台。
 FeatureCaptureOutcome capture_feature(const DeviceMapping &mapping, const SensorConfig &sensor,
     int stale_after_ms, const DeviceOperation &task, const std::atomic<bool> &stopping,
     const std::string &expected_identity, const CaptureDeadlineObserver &on_deadline = {});
@@ -85,6 +88,8 @@ public:
   WaveformStreamController(const WaveformStreamController &) = delete;
   WaveformStreamController &operator=(const WaveformStreamController &) = delete;
 
+  // revision 例 "cfg-9ab7d2"；device_generation 例 "device-9a3f01c8-0-1"；
+  // batch_prefix 为自动批次 ID 前缀（例 "auto-raw-9a3f01c8-0"）；expected_identity 为 sysfs_identity 多行指纹。
   OperationReport run(const DeviceMapping &mapping, DeviceRole role,
       const std::string &revision, const std::string &device_generation, const std::string &batch_prefix,
       const std::string &expected_identity, const std::atomic<bool> &stopping,

@@ -1,65 +1,46 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { Check, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-vue-next";
 import {
-  Check,
-  ChevronDown,
-  RotateCcw,
-  SlidersHorizontal,
-  Sparkles,
-} from "lucide-vue-next";
-import {
-  ADVANCED_GLASS_CONTROLS,
-  BASIC_GLASS_CONTROLS,
-  GLASS_PRESETS,
-  GLASS_RANGES,
-  matchingGlassPreset,
-  type GlassControl,
-  type GlassNumericKey,
+  GLASS_TRANSPARENCY_RANGE,
+  glassClarityLabel,
+  glassClarityTier,
   type GlassTint,
 } from "../liquid-glass/appearance";
 import {
   glassAppearance,
   glassPreference,
   resetGlassAppearance,
-  setGlassAppearance,
   setGlassPreference,
+  setGlassTint,
+  setGlassTransparency,
 } from "../liquid-glass/preferences";
 import { glassRenderer } from "../liquid-glass/useLiquidGlass";
 import { effectiveOpaqueSurfaces } from "../appearance/readability";
 
-const preset = computed(() => matchingGlassPreset(glassAppearance.value));
+const clarityLabel = computed(() =>
+  glassClarityLabel(glassAppearance.value.transparency),
+);
+const clarityTier = computed(() =>
+  glassClarityTier(glassAppearance.value.transparency),
+);
 const gpuAvailable = computed(() =>
   /^(webgl2?|webgpu)$/.test(glassRenderer.value),
 );
+const transparencyProgress = computed(() => {
+  const { min, max } = GLASS_TRANSPARENCY_RANGE;
+  return `${((glassAppearance.value.transparency - min) / (max - min)) * 100}%`;
+});
+
 const colors: Array<{ id: GlassTint; name: string }> = [
   { id: "theme", name: "跟随主题" },
   { id: "neutral", name: "中性" },
   { id: "ocean", name: "海盐青" },
   { id: "violet", name: "淡紫" },
 ];
-const cssControls = new Set<GlassNumericKey>([
-  "blur",
-  "tintStrength",
-  "highlight",
-]);
 
-function updateNumber(key: GlassNumericKey, event: Event) {
-  setGlassAppearance({
-    [key]: Number((event.target as HTMLInputElement).value),
-  });
-}
-function toggle(key: "fluid" | "specular", event: Event) {
-  setGlassAppearance({ [key]: (event.target as HTMLInputElement).checked });
-}
-function progress(key: GlassNumericKey) {
-  const { min, max } = GLASS_RANGES[key];
-  return `${((glassAppearance.value[key] - min) / (max - min)) * 100}%`;
-}
-function display(control: GlassControl) {
-  const value = glassAppearance.value[control.key];
-  if (control.unit === "px") return `${Number(value.toFixed(1))} px`;
-  if (control.unit === "times") return `${value.toFixed(2)}×`;
-  return `${Math.round((value / GLASS_RANGES[control.key].max) * 100)}%`;
+function onTransparencyInput(event: Event) {
+  setGlassTransparency(Number((event.target as HTMLInputElement).value));
 }
 </script>
 
@@ -71,11 +52,11 @@ function display(control: GlassControl) {
     <div class="section-heading glass-settings-heading" data-motion-reveal>
       <div>
         <div class="glass-settings-eyebrow">
-          <SlidersHorizontal :size="14" />PERSONALIZE
+          <SlidersHorizontal :size="14" />LIQUID GLASS
         </div>
-        <h2 id="glass-settings-title">调出你的玻璃质感</h2>
+        <h2 id="glass-settings-title">液态玻璃质感</h2>
         <p class="muted small">
-          实时应用于导航与顶部工具栏，自动保存在当前浏览器。
+          自由调节玻璃透光度与色调，实时应用于悬浮导航栏、顶部工具栏与工作区卡片。
         </p>
       </div>
       <button
@@ -83,120 +64,98 @@ function display(control: GlassControl) {
         class="button secondary small-button"
         @click="resetGlassAppearance"
       >
-        <RotateCcw :size="15" />恢复默认玻璃效果
+        <RotateCcw :size="15" />恢复默认
       </button>
     </div>
 
     <div class="glass-settings-layout">
+      <!-- Left: Interactive Live Optical Preview -->
       <div class="glass-preview-column">
         <div class="glass-preview-scene" aria-hidden="true">
-          <span class="preview-orbit orbit-one" /><span
-            class="preview-orbit orbit-two"
-          />
+          <span class="preview-orbit orbit-one" />
+          <span class="preview-orbit orbit-two" />
+          <span class="preview-orbit orbit-three" />
           <span class="preview-grid" />
           <div class="preview-type">Edge<span>Sense.</span></div>
+          <div class="preview-signal-bars">
+            <span style="height: 36%" />
+            <span style="height: 78%" />
+            <span style="height: 54%" />
+            <span style="height: 92%" />
+            <span style="height: 64%" />
+          </div>
           <div
             class="glass-effect-preview"
-            data-liquid-glass
-            data-liquid-kind="preview"
+            :data-clarity="clarityTier"
           />
-          <span class="preview-caption">MADE OF LIGHT</span>
+          <span class="preview-caption">LIQUID GLASS</span>
         </div>
+
         <div class="glass-preview-description">
-          <span class="glass-preview-label" :data-motion-key="preset"
-            ><Sparkles :size="14" />实时材质预览</span
-          >
-          <span class="tiny-tag">{{
-            preset === "custom"
-              ? "自定义"
-              : GLASS_PRESETS.find((p) => p.id === preset)?.name
-          }}</span>
+          <span class="glass-preview-label" :data-motion-key="clarityTier">
+            <Sparkles :size="14" />实时材质预览
+          </span>
+          <span class="tiny-tag">
+            {{ clarityLabel }} · {{ glassAppearance.transparency }}%
+          </span>
         </div>
-        <fieldset class="glass-preference">
-          <legend>显示方式</legend>
-          <div class="material-options">
-            <button
-              type="button"
-              :aria-pressed="glassPreference === 'auto'"
-              :class="{ selected: glassPreference === 'auto' }"
-              @click="setGlassPreference('auto')"
-            >
-              <span class="material-swatch clear-swatch" aria-hidden="true"
-                ><i
-              /></span>
-              <span
-                ><strong>通透玻璃</strong
-                ><small>光线折射与细腻的边缘质感</small></span
-              >
-              <Check v-if="glassPreference === 'auto'" :size="16" />
-            </button>
-            <button
-              type="button"
-              :aria-pressed="glassPreference === 'reduced'"
-              :class="{ selected: glassPreference === 'reduced' }"
-              @click="setGlassPreference('reduced')"
-            >
-              <span class="material-swatch soft-swatch" aria-hidden="true"
-                ><i
-              /></span>
-              <span
-                ><strong>柔和显示</strong
-                ><small>减少动态效果，更适合持续监测</small></span
-              >
-              <Check v-if="glassPreference === 'reduced'" :size="16" />
-            </button>
-          </div>
-        </fieldset>
+
         <p
           v-if="effectiveOpaqueSurfaces"
           class="small muted glass-mode-note"
           role="status"
         >
-          当前使用不透明背景。玻璃参数会保留，关闭“不透明背景”并使用彩色主题后恢复显示。
+          当前已开启“不透明背景”或纯色主题。透光度设置会自动保留，关闭不透明背景后恢复生效。
         </p>
         <p
           v-else-if="glassRenderer === 'pending'"
           class="small muted glass-mode-note"
           role="status"
         >
-          正在准备玻璃预览…
+          正在初始化实时液态玻璃渲染…
         </p>
         <p
           v-else-if="!gpuAvailable"
           class="small muted glass-mode-note"
           role="status"
         >
-          当前使用柔和显示，可调柔化、染色和边缘高光。折射等光学参数会保留，在通透玻璃可用时生效。
+          当前以 CSS 柔和模式渲染，玻璃透光度与毛玻璃模糊程度仍会实时生效。
         </p>
         <p v-else class="small muted glass-mode-note">
-          拖动滑块即可查看变化。系统开启减少动态效果或减少透明度时，会自动使用柔和显示。
+          拖动滑块即可实时查看从厚重毛玻璃到极致全透的平滑变化，设置会自动保存在当前浏览器。
         </p>
       </div>
 
+      <!-- Right: Transmittance Slider + Tint + Display Mode -->
       <div class="glass-adjustments">
-        <fieldset class="glass-preset-fieldset">
-          <legend>从喜欢的风格开始</legend>
-          <div class="glass-presets">
-            <button
-              v-for="item in GLASS_PRESETS"
-              :key="item.id"
-              type="button"
-              :aria-pressed="preset === item.id"
-              :class="{ selected: preset === item.id }"
-              @click="setGlassAppearance(item.values)"
-            >
-              <span
-                :class="['preset-gem', `preset-${item.id}`]"
-                aria-hidden="true"
-              />
-              <strong>{{ item.name }}</strong
-              ><small>{{ item.description }}</small>
-              <Check
-                v-if="preset === item.id"
-                class="preset-check"
-                :size="14"
-              />
-            </button>
+        <fieldset class="glass-transparency-fieldset">
+          <div class="glass-slider-control glass-transparency-control">
+            <div class="glass-slider-heading">
+              <label for="glass-transparency">玻璃透光度</label>
+              <output for="glass-transparency">
+                {{ glassAppearance.transparency }}% · {{ clarityLabel }}
+              </output>
+            </div>
+            <p id="glass-help-transparency">
+              向左滑动更趋近低透毛玻璃，向右滑动更晶莹透亮，推至 100% 时呈现极致全透的清澈玻璃效果。
+            </p>
+            <input
+              id="glass-transparency"
+              type="range"
+              :min="GLASS_TRANSPARENCY_RANGE.min"
+              :max="GLASS_TRANSPARENCY_RANGE.max"
+              :step="GLASS_TRANSPARENCY_RANGE.step"
+              :value="glassAppearance.transparency"
+              :aria-valuetext="`${glassAppearance.transparency}%（${clarityLabel}）`"
+              aria-describedby="glass-help-transparency"
+              :style="{ '--range-progress': transparencyProgress }"
+              @input="onTransparencyInput"
+            />
+            <div class="transparency-scale" aria-hidden="true">
+              <span>0% 毛玻璃</span>
+              <span>50% 均衡通透</span>
+              <span>100% 极致透亮</span>
+            </div>
           </div>
         </fieldset>
 
@@ -217,131 +176,55 @@ function display(control: GlassControl) {
                 name="glass-tint"
                 :value="color.id"
                 :checked="glassAppearance.tint === color.id"
-                @change="setGlassAppearance({ tint: color.id })"
+                @change="setGlassTint(color.id)"
               />
               <span
                 :class="['tint-dot', `tint-${color.id}`]"
                 aria-hidden="true"
-              />{{ color.name }}
+              />
+              {{ color.name }}
             </label>
           </div>
           <p class="glass-tint-note muted">
-            作用于导航、顶部工具栏和预览；染色深度为 0 时不着色。
+            控制悬浮导航栏、顶部工具栏与预览镜面的染色倾向，默认随当前色彩主题自动协调。
           </p>
         </fieldset>
 
-        <div class="glass-slider-grid">
-          <div
-            v-for="control in BASIC_GLASS_CONTROLS"
-            :key="control.key"
-            class="glass-slider-control"
-            :class="{
-              'control-unavailable':
-                !gpuAvailable && !cssControls.has(control.key),
-            }"
-          >
-            <div class="glass-slider-heading" data-motion-reveal>
-              <label :for="`glass-${control.key}`">{{ control.label }}</label
-              ><output :for="`glass-${control.key}`">{{
-                display(control)
-              }}</output>
-            </div>
-            <p :id="`glass-help-${control.key}`">{{ control.description }}</p>
-            <input
-              :id="`glass-${control.key}`"
-              type="range"
-              :min="GLASS_RANGES[control.key].min"
-              :max="GLASS_RANGES[control.key].max"
-              :step="GLASS_RANGES[control.key].step"
-              :value="glassAppearance[control.key]"
-              :aria-valuetext="display(control)"
-              :aria-describedby="`glass-help-${control.key}`"
-              :disabled="!gpuAvailable && !cssControls.has(control.key)"
-              :style="{ '--range-progress': progress(control.key) }"
-              @input="updateNumber(control.key, $event)"
-            />
+        <fieldset class="glass-preference">
+          <legend>显示方式</legend>
+          <div class="material-options">
+            <button
+              type="button"
+              :aria-pressed="glassPreference === 'auto'"
+              :class="{ selected: glassPreference === 'auto' }"
+              @click="setGlassPreference('auto')"
+            >
+              <span class="material-swatch clear-swatch" aria-hidden="true">
+                <i />
+              </span>
+              <span>
+                <strong>通透玻璃</strong>
+                <small>开启实时光线折射与镜面边缘质感</small>
+              </span>
+              <Check v-if="glassPreference === 'auto'" :size="16" />
+            </button>
+            <button
+              type="button"
+              :aria-pressed="glassPreference === 'reduced'"
+              :class="{ selected: glassPreference === 'reduced' }"
+              @click="setGlassPreference('reduced')"
+            >
+              <span class="material-swatch soft-swatch" aria-hidden="true">
+                <i />
+              </span>
+              <span>
+                <strong>柔和显示</strong>
+                <small>关闭 GPU 折射，保留透光度与模糊调节</small>
+              </span>
+              <Check v-if="glassPreference === 'reduced'" :size="16" />
+            </button>
           </div>
-        </div>
-
-        <details
-          class="glass-advanced"
-          data-motion-details=".glass-slider-heading"
-        >
-          <summary>
-            <span><SlidersHorizontal :size="15" />高级光学与交互</span
-            ><ChevronDown :size="16" />
-          </summary>
-          <fieldset :disabled="!gpuAvailable">
-            <legend class="sr-only">高级玻璃参数</legend>
-            <div class="glass-slider-grid">
-              <div
-                v-for="control in ADVANCED_GLASS_CONTROLS"
-                :key="control.key"
-                class="glass-slider-control"
-                :class="{
-                  'control-unavailable':
-                    !gpuAvailable ||
-                    (control.key.startsWith('interaction') &&
-                      !glassAppearance.fluid),
-                }"
-              >
-                <div class="glass-slider-heading">
-                  <label :for="`glass-${control.key}`">{{
-                    control.label
-                  }}</label
-                  ><output :for="`glass-${control.key}`">{{
-                    display(control)
-                  }}</output>
-                </div>
-                <p :id="`glass-help-${control.key}`">
-                  {{ control.description }}
-                </p>
-                <input
-                  :id="`glass-${control.key}`"
-                  type="range"
-                  :min="GLASS_RANGES[control.key].min"
-                  :max="GLASS_RANGES[control.key].max"
-                  :step="GLASS_RANGES[control.key].step"
-                  :value="glassAppearance[control.key]"
-                  :aria-valuetext="display(control)"
-                  :aria-describedby="`glass-help-${control.key}`"
-                  :disabled="
-                    control.key.startsWith('interaction') &&
-                    !glassAppearance.fluid
-                  "
-                  :style="{ '--range-progress': progress(control.key) }"
-                  @input="updateNumber(control.key, $event)"
-                />
-              </div>
-            </div>
-            <label class="glass-toggle-row">
-              <span
-                ><strong>触摸流体形变</strong
-                ><small>玻璃跟随鼠标或手指轻微流动</small></span
-              >
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label="触摸流体形变"
-                :checked="glassAppearance.fluid"
-                @change="toggle('fluid', $event)"
-              />
-            </label>
-            <label class="glass-toggle-row">
-              <span
-                ><strong>动态高光</strong
-                ><small>让反光缓慢流动；开启后会增加图形处理负载</small></span
-              >
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label="动态高光"
-                :checked="glassAppearance.specular"
-                @change="toggle('specular', $event)"
-              />
-            </label>
-          </fieldset>
-        </details>
+        </fieldset>
       </div>
     </div>
   </section>
@@ -355,12 +238,12 @@ function display(control: GlassControl) {
 .glass-settings-heading {
   gap: 20px;
   align-items: start;
-  margin-bottom: 28px;
+  margin-bottom: 26px;
 }
 .glass-settings-heading h2 {
-  margin-bottom: 9px;
+  margin-bottom: 8px;
   font-size: calc(22px * var(--ui-text-scale, 1));
-  letter-spacing: -0.6px;
+  letter-spacing: -0.5px;
 }
 .glass-settings-heading p {
   line-height: 1.7;
@@ -370,18 +253,18 @@ function display(control: GlassControl) {
   align-items: center;
   gap: 7px;
   color: var(--green);
-  font-size: calc(9px * var(--ui-text-scale, 1));
-  font-weight: 600;
+  font-size: calc(9.5px * var(--ui-text-scale, 1));
+  font-weight: 650;
   letter-spacing: 2px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 .glass-settings-heading .button {
   flex-shrink: 0;
 }
 .glass-settings-layout {
   display: grid;
-  grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.8fr);
-  gap: 32px;
+  grid-template-columns: minmax(250px, 0.92fr) minmax(0, 1.65fr);
+  gap: 30px;
   align-items: start;
 }
 .glass-preview-column {
@@ -390,126 +273,189 @@ function display(control: GlassControl) {
 }
 .glass-preview-scene {
   position: relative;
-  height: 280px;
+  height: 292px;
   overflow: hidden;
-  border-radius: 21px;
-  background: linear-gradient(145deg, #c6e9e2, #95bccd 55%, #c8bce4);
+  border-radius: 24px;
+  background: linear-gradient(140deg, #98e0da 0%, #6cb2d8 48%, #a99be6 100%);
   border: 1px solid var(--glass-rim);
   isolation: isolate;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 :global([data-theme="dark"] .glass-preview-scene) {
-  background: linear-gradient(145deg, #153f49, #293e5a 55%, #594667);
+  background: linear-gradient(140deg, #0f4858 0%, #24406e 50%, #5b3b75 100%);
 }
 .preview-orbit {
   position: absolute;
-  width: 225px;
-  height: 225px;
   border-radius: 50%;
 }
 .orbit-one {
-  background: linear-gradient(140deg, #5ac5b6, #a3ead5);
-  left: -105px;
-  top: -95px;
+  width: 210px;
+  height: 210px;
+  background: radial-gradient(circle at 35% 35%, #a8ffeb, #2bb5a5 72%);
+  left: -68px;
+  top: -54px;
 }
 .orbit-two {
-  background: linear-gradient(140deg, #cdd7ff, #988ac4);
-  right: -135px;
-  bottom: -70px;
-  width: 290px;
-  height: 290px;
+  width: 250px;
+  height: 250px;
+  background: radial-gradient(circle at 40% 40%, #e1d7ff, #7e69d4 75%);
+  right: -84px;
+  bottom: -64px;
+}
+.orbit-three {
+  width: 122px;
+  height: 122px;
+  background: radial-gradient(circle at 35% 35%, #ffe6b3, #f09565 78%);
+  left: 52%;
+  top: 52%;
+  transform: translate(-50%, -50%);
+  opacity: 0.9;
 }
 :global([data-theme="dark"] .orbit-one) {
-  background: linear-gradient(140deg, #207777, #65a8a4);
+  background: radial-gradient(circle at 35% 35%, #5fd5cc, #186a73 75%);
 }
 :global([data-theme="dark"] .orbit-two) {
-  background: linear-gradient(140deg, #626895, #5c4981);
+  background: radial-gradient(circle at 40% 40%, #9b8df2, #4d357e 75%);
+}
+:global([data-theme="dark"] .orbit-three) {
+  background: radial-gradient(circle at 35% 35%, #f2b47c, #a45642 78%);
+  opacity: 0.78;
 }
 .preview-grid {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(#ffffff25 1px, transparent 1px),
-    linear-gradient(90deg, #ffffff25 1px, transparent 1px);
-  background-size: 32px 32px;
-  transform: rotate(-12deg) scale(1.3);
+    linear-gradient(#ffffff40 1px, transparent 1px),
+    linear-gradient(90deg, #ffffff40 1px, transparent 1px);
+  background-size: 28px 28px;
+  transform: rotate(-11deg) scale(1.3);
 }
 .preview-type {
   position: absolute;
   left: 22px;
-  top: 23px;
-  font-size: calc(28px * var(--ui-text-scale, 1));
-  font-weight: 650;
+  top: 22px;
+  font-size: calc(29px * var(--ui-text-scale, 1));
+  font-weight: 700;
   letter-spacing: -1px;
-  line-height: 1.08;
-  color: #224c5c;
+  line-height: 1.05;
+  color: #13394b;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.35);
 }
 .preview-type span {
-  display: inline;
+  opacity: 0.78;
 }
 :global([data-theme="dark"] .preview-type) {
-  color: #e0f4f3;
+  color: #eaf9fa;
+  text-shadow: 0 2px 14px rgba(0, 10, 24, 0.45);
+}
+.preview-signal-bars {
+  position: absolute;
+  right: 22px;
+  bottom: 42px;
+  height: 82px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.preview-signal-bars span {
+  width: 11px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.92),
+    rgba(255, 255, 255, 0.25)
+  );
 }
 .glass-effect-preview {
   position: absolute;
-  width: 160px;
-  height: 148px;
-  top: 83px;
-  left: calc(50% - 80px);
-  border-radius: 27px;
-  background: var(--sidebar);
+  width: 184px;
+  height: 152px;
+  top: 76px;
+  left: calc(50% - 92px);
+  border-radius: 30px;
+  background: var(--glass-chrome-fill, var(--sidebar));
   border: 1px solid var(--glass-rim);
-  backdrop-filter: blur(var(--glass-fallback-blur));
-  -webkit-backdrop-filter: blur(var(--glass-fallback-blur));
-  box-shadow: 0 16px 30px #183f5922;
+  backdrop-filter: blur(var(--glass-chrome-blur, 12px))
+    saturate(var(--glass-chrome-saturate, 1.7))
+    brightness(var(--glass-chrome-brightness, 1.05));
+  -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 12px))
+    saturate(var(--glass-chrome-saturate, 1.7))
+    brightness(var(--glass-chrome-brightness, 1.05));
+  box-shadow:
+    0 22px 42px rgba(14, 38, 66, 0.22),
+    inset 0 2px 1.5px var(--glass-inset-top, rgba(255, 255, 255, 0.9)),
+    inset 1.5px 0 1px var(--glass-inset-side, rgba(255, 255, 255, 0.55)),
+    inset 0 -2px 3px var(--glass-inset-bottom, rgba(255, 255, 255, 0.35)),
+    inset 0 14px 26px var(--glass-inner-glow, rgba(255, 255, 255, 0.16));
+  overflow: hidden;
+  transition:
+    background 0.18s ease,
+    backdrop-filter 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
-.glass-effect-preview[data-liquid-active="true"] {
-  background: transparent;
-  backdrop-filter: blur(var(--glass-blur));
-  -webkit-backdrop-filter: blur(var(--glass-blur));
+.glass-effect-preview::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    132deg,
+    var(--glass-glint, rgba(255, 255, 255, 0.34)) 0%,
+    transparent 34%,
+    transparent 68%,
+    var(--glass-glint, rgba(255, 255, 255, 0.24)) 100%
+  );
+  opacity: var(--glass-specular-opacity, 0.8);
 }
-:global(
-  [data-glass-content="compositor"]
-    .glass-effect-preview[data-liquid-active="true"]
-) {
-  background: color-mix(in srgb, var(--sidebar) 65%, transparent);
-  backdrop-filter: blur(var(--glass-fallback-blur));
-  -webkit-backdrop-filter: blur(var(--glass-fallback-blur));
+.glass-effect-preview[data-clarity="ultra"] {
+  border-width: 1.5px;
+  box-shadow:
+    0 24px 48px rgba(10, 36, 66, 0.2),
+    0 0 0 0.5px rgba(255, 255, 255, 0.55),
+    inset 0 2px 2px rgba(255, 255, 255, 0.96),
+    inset 2px 0 1.5px rgba(255, 255, 255, 0.7),
+    inset 0 -2px 3px rgba(255, 255, 255, 0.52),
+    inset -1.5px 0 2px rgba(200, 240, 255, 0.36),
+    inset 0 16px 30px rgba(255, 255, 255, 0.14);
 }
 .preview-caption {
   position: absolute;
-  bottom: 17px;
-  left: 22px;
-  letter-spacing: 3px;
+  bottom: 15px;
+  left: 20px;
+  letter-spacing: 2.8px;
   font-size: calc(9px * var(--ui-text-scale, 1));
-  color: #2f5266;
-  font-weight: 600;
+  color: #163d52;
+  font-weight: 700;
+  opacity: 0.78;
 }
 :global([data-theme="dark"] .preview-caption) {
-  color: #ccdfed;
+  color: #d6ecf5;
 }
 .glass-preview-description {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 15px;
+  margin-top: 14px;
 }
 .glass-preview-label {
   display: flex;
   gap: 6px;
   align-items: center;
-  font-size: calc(11px * var(--ui-text-scale, 1));
-  font-weight: 500;
-}
-.glass-preview-column .glass-preference {
-  margin-top: 24px;
+  font-size: calc(12px * var(--ui-text-scale, 1));
+  font-weight: 600;
 }
 .glass-mode-note {
-  line-height: 1.8;
+  line-height: 1.75;
   margin-top: 12px;
 }
 .glass-adjustments {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
 }
 fieldset {
   border: 0;
@@ -518,70 +464,117 @@ fieldset {
   padding: 0;
 }
 legend {
-  font-size: calc(12px * var(--ui-text-scale, 1));
-  font-weight: 600;
-  margin-bottom: 13px;
+  font-size: calc(13px * var(--ui-text-scale, 1));
+  font-weight: 650;
+  margin-bottom: 12px;
 }
-.glass-presets {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 9px;
-}
-.glass-presets button {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: start;
-  gap: 8px;
-  padding: 13px;
+
+/* Transmittance Slider Card */
+.glass-transparency-control {
+  padding: 20px 22px;
+  border-radius: 18px;
   border: 1px solid var(--line);
-  border-radius: 15px;
-  background: var(--surface-soft);
-  text-align: left;
-  min-height: 136px;
+  background: color-mix(in srgb, var(--surface-soft) 68%, transparent);
 }
-.glass-presets button.selected {
-  border-color: var(--green);
+.glass-slider-heading {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.glass-slider-heading label {
+  font-size: calc(14px * var(--ui-text-scale, 1));
+  font-weight: 650;
+}
+.glass-slider-heading output {
+  color: var(--green-dark, var(--green));
   background: var(--green-soft);
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: calc(12.5px * var(--ui-text-scale, 1));
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
 }
-.glass-presets strong {
-  font-size: calc(12px * var(--ui-text-scale, 1));
-  font-weight: 600;
-}
-.glass-presets small {
+.glass-slider-control p {
   color: var(--muted);
-  font-size: calc(10px * var(--ui-text-scale, 1));
-  line-height: 1.7;
+  font-size: calc(12px * var(--ui-text-scale, 1));
+  margin: 8px 0 10px;
+  line-height: 1.65;
 }
-.preset-gem {
-  width: 29px;
-  height: 29px;
-  border-radius: 10px;
-  background: linear-gradient(145deg, #8fc9cf88, #8eaedb66);
-  border: 1px solid #fff9;
-  box-shadow:
-    inset 1px 1px 2px #fffc,
-    0 3px 8px #235b7b1a;
-  margin-bottom: 2px;
+.glass-slider-control input[type="range"] {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
 }
-.preset-clear {
-  background: linear-gradient(145deg, #e9ffff66, #b9d0de22);
+.glass-slider-control input[type="range"]::-webkit-slider-runnable-track {
+  height: 7px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--green) var(--range-progress),
+    var(--line) var(--range-progress)
+  );
 }
-.preset-frosted {
-  background: linear-gradient(145deg, #e3eff2ee, #b2becddd);
+.glass-slider-control input[type="range"]::-moz-range-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--line);
 }
-.preset-check {
-  position: absolute;
-  right: 10px;
-  top: 12px;
-  color: var(--green);
+.glass-slider-control input[type="range"]::-moz-range-progress {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--green);
 }
-.glass-tint-fieldset {
-  margin-top: 24px;
+.glass-slider-control input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  margin-top: -8.5px;
+  background: var(--surface-solid);
+  border: 2px solid var(--green);
+  box-shadow: 0 3px 10px rgba(16, 46, 70, 0.25);
 }
+.glass-slider-control input[type="range"]::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--surface-solid);
+  border: 2px solid var(--green);
+  box-shadow: 0 3px 10px rgba(16, 46, 70, 0.25);
+}
+.glass-slider-control input[type="range"]:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.transparency-scale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Glass Tint */
 .glass-tint-note {
-  font-size: calc(10px * var(--ui-text-scale, 1));
-  line-height: 1.7;
+  font-size: calc(11.5px * var(--ui-text-scale, 1));
+  line-height: 1.65;
   margin-top: 10px;
 }
 .glass-tint-options {
@@ -594,11 +587,11 @@ legend {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 39px;
-  padding: 7px 11px;
+  min-height: 40px;
+  padding: 7px 13px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  font-size: calc(11px * var(--ui-text-scale, 1));
+  font-size: calc(12px * var(--ui-text-scale, 1));
   cursor: pointer;
   position: relative;
 }
@@ -632,195 +625,14 @@ legend {
 .tint-violet {
   background: #b8a6d5;
 }
-.glass-slider-grid {
+
+/* Display Mode horizontal pairing in right column */
+.glass-preference .material-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 22px 24px;
-  margin-top: 27px;
+  gap: 10px;
 }
-.glass-slider-heading {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-}
-.glass-slider-heading label {
-  font-size: calc(12px * var(--ui-text-scale, 1));
-  font-weight: 500;
-}
-.glass-slider-heading output {
-  color: var(--green);
-  font-size: calc(11px * var(--ui-text-scale, 1));
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-.glass-slider-control p {
-  color: var(--muted);
-  font-size: calc(10px * var(--ui-text-scale, 1));
-  margin: 7px 0 4px;
-  line-height: 1.65;
-}
-.glass-slider-control input[type="range"] {
-  display: block;
-  width: 100%;
-  min-height: 36px;
-  height: 36px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-}
-.glass-slider-control input[type="range"]::-webkit-slider-runnable-track {
-  height: 5px;
-  border-radius: 5px;
-  background: linear-gradient(
-    to right,
-    var(--green) var(--range-progress),
-    var(--line) var(--range-progress)
-  );
-}
-.glass-slider-control input[type="range"]::-moz-range-track {
-  height: 5px;
-  border-radius: 5px;
-  background: var(--line);
-}
-.glass-slider-control input[type="range"]::-moz-range-progress {
-  height: 5px;
-  border-radius: 5px;
-  background: var(--green);
-}
-.glass-slider-control input[type="range"]::-webkit-slider-thumb {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 21px;
-  height: 21px;
-  border-radius: 50%;
-  margin-top: -8px;
-  background: var(--surface-solid);
-  border: 1px solid var(--line);
-  box-shadow: 0 2px 5px #102e4626;
-}
-.glass-slider-control input[type="range"]::-moz-range-thumb {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--surface-solid);
-  border: 1px solid var(--line);
-  box-shadow: 0 2px 5px #102e4626;
-}
-.glass-slider-control input[type="range"]:focus-visible {
-  outline: 2px solid var(--green);
-  outline-offset: 4px;
-  border-radius: 6px;
-}
-.control-unavailable {
-  opacity: 0.45;
-}
-.glass-advanced {
-  margin-top: 22px;
-  border-top: 1px solid var(--line);
-}
-.glass-advanced summary {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  min-height: 56px;
-  gap: 12px;
-  font-size: calc(12px * var(--ui-text-scale, 1));
-  font-weight: 500;
-  cursor: pointer;
-  list-style: none;
-}
-.glass-advanced summary::-webkit-details-marker {
-  display: none;
-}
-.glass-advanced summary > span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.glass-advanced .glass-slider-grid {
-  margin-top: 4px;
-  margin-bottom: 20px;
-}
-.glass-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 15px 0;
-  border-top: 1px solid var(--line);
-  cursor: pointer;
-}
-.glass-toggle-row strong {
-  display: block;
-  font-size: calc(12px * var(--ui-text-scale, 1));
-  font-weight: 500;
-}
-.glass-toggle-row small {
-  display: block;
-  color: var(--muted);
-  font-size: calc(10px * var(--ui-text-scale, 1));
-  line-height: 1.7;
-  margin-top: 5px;
-}
-.glass-toggle-row input {
-  appearance: none;
-  -webkit-appearance: none;
-  flex-shrink: 0;
-  width: 39px;
-  height: 24px;
-  padding: 3px;
-  border: 0;
-  border-radius: 20px;
-  background: var(--line);
-  cursor: pointer;
-}
-.glass-toggle-row input::before {
-  content: "";
-  display: block;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--surface-solid);
-  box-shadow: 0 1px 3px #16384f20;
-}
-.glass-toggle-row input:checked {
-  background: var(--green);
-}
-.glass-toggle-row input:checked::before {
-  transform: translateX(15px);
-}
-.glass-toggle-row input:disabled {
-  cursor: default;
-  opacity: 0.45;
-}
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-@media (pointer: coarse) {
-  .glass-tint-options label {
-    min-height: 44px;
-  }
-  .glass-slider-control input[type="range"] {
-    min-height: 44px;
-    height: 44px;
-  }
-  .glass-toggle-row {
-    min-height: 64px;
-  }
-}
+
 @media (prefers-reduced-transparency: reduce) {
   .glass-effect-preview {
     background: var(--surface-solid);
@@ -828,24 +640,21 @@ legend {
     -webkit-backdrop-filter: none;
   }
 }
-@media (max-width: 1100px) {
+@media (max-width: 1080px) {
   .glass-settings-layout {
-    grid-template-columns: minmax(200px, 0.8fr) minmax(0, 1.4fr);
+    grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.35fr);
     gap: 24px;
   }
+  .glass-preference .material-options {
+    grid-template-columns: 1fr;
+  }
 }
-@media (max-width: 800px) {
+@media (max-width: 820px) {
   .glass-settings-panel {
     padding: 22px;
   }
   .glass-settings-layout {
     grid-template-columns: 1fr;
-  }
-  .glass-preview-column {
-    position: static;
-  }
-  .glass-preview-scene {
-    height: 280px;
   }
   .glass-settings-heading {
     flex-wrap: wrap;
@@ -857,26 +666,6 @@ legend {
   }
   .glass-settings-heading h2 {
     font-size: calc(20px * var(--ui-text-scale, 1));
-  }
-  .glass-presets {
-    grid-template-columns: 1fr;
-  }
-  .glass-presets button {
-    min-height: 0;
-    padding: 13px 14px 13px 57px;
-    gap: 5px;
-  }
-  .preset-gem {
-    position: absolute;
-    left: 14px;
-    top: 17px;
-  }
-  .preset-check {
-    top: 16px;
-  }
-  .glass-slider-grid {
-    grid-template-columns: 1fr;
-    gap: 16px;
   }
 }
 </style>

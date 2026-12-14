@@ -297,6 +297,11 @@ void verify_cache() {
   const auto initial_settings = read_control_attributes(*first.mapping, first.verified_device_identity);
   check(initial_settings && initial_settings.data->at("feature/sensor_baudrate").text == "128000",
         "serial setting absent from control observation");
+  int control_checks = 0;
+  const auto interrupted = read_control_attributes(*first.mapping, first.verified_device_identity,
+      [&] { return ++control_checks == 2; });
+  check(!interrupted.data && interrupted.error && interrupted.error->code == "control_refresh_aborted" &&
+        control_checks == 2, "a pending operation must interrupt a partial slow refresh without publishing it");
   const auto first_static_time = first.properties.at("feature/sensor_acquisition_mode_available").read_at;
   write(feature / "sensor_acquisition_mode_available", "feature");
   write(feature / "sensor_baudrate", "256000");

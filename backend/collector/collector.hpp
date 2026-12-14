@@ -35,8 +35,10 @@ public:
       const std::atomic<bool> &, const CaptureDeadlineObserver &)>;
   using FeatureExecutor = std::function<FeatureCaptureOutcome(std::size_t, const DeviceOperation &,
       const std::atomic<bool> &, const CaptureDeadlineObserver &)>;
+  // ConfigurationExecutor 的 map 键为完整属性键（例 "feature/sensor_baudrate"），值为待写文本（例 "115200"）。
   using ConfigurationExecutor = std::function<OperationReport(std::size_t, const DeviceOperation &,
       const std::map<std::string, std::string> &, const std::atomic<bool> &, const CaptureDeadlineObserver &)>;
+  // StreamExecutor：revision 例 "cfg-9ab7d2"；device_generation 例 "device-9a3f01c8-0-1"；batch_prefix 例 "auto-raw-9a3f01c8-0"。
   using StreamExecutor = std::function<OperationReport(std::size_t, DeviceRole,
       const std::string &revision, const std::string &device_generation, const std::string &batch_prefix,
       const std::atomic<bool> &stopping, const std::function<bool()> &keep_running,
@@ -66,6 +68,7 @@ public:
   ServiceReadiness readiness() const;
   const CollectionConfig &config() const { return config_; }
   OperationReply submit_operation(std::size_t sensor_index, const OperationRequest &request);
+  // operation_id 为 submit_operation 生成的任务 ID，例 "raw-9a3f01c8-0-1" 或 "config-9a3f01c8-0-2"。
   OperationReply operation(std::size_t sensor_index, const std::string &operation_id) const;
 
 private:
@@ -78,11 +81,12 @@ private:
   void run_operations(Device &device);
   void run_waveform_stream(Device &device, std::size_t role_index);
   void refresh(Device &device);
-  void refresh_control_attributes(Device &device);
+  void refresh_control_attributes(Device &device, bool force = false);
 
   void execute_operation(Device &device, const DeviceOperation &operation, const ValidatedOperation &plan);
   PreparedExecution prepare_operation_execution(Device &device, const DeviceOperation &operation,
                                                 const ValidatedOperation &plan);
+  // 以下各内部执行方法的 identity 均为 sysfs_identity 多行指纹；operation_id 例 "raw-9a3f01c8-0-1"。
   OperationExecutionResult dispatch_operation_execution(Device &device, const DeviceOperation &operation,
       const ValidatedOperation &plan, const DeviceMapping &mapping, const std::string &identity,
       const CaptureDeadlineObserver &on_deadline);
@@ -109,7 +113,7 @@ private:
   CollectionConfig config_;
   Executors executors_;
   StorageService *storage_ = nullptr;
-  std::string run_id_;
+  std::string run_id_; // 本进程启动生成的 16 位十六进制运行 ID，例 "9a3f01c8b4e27d10"，用于拼接任务/批次/代次标识。
   std::atomic<bool> stopping_{true};
   std::vector<std::unique_ptr<Device>> devices_;
 };

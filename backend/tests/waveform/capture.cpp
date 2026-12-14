@@ -318,6 +318,11 @@ public:
     }
     return std::nullopt;
   }
+  Result<bool> probe(const fs::path &path) override {
+    std::lock_guard<std::mutex> lock(mutex);
+    return {files.count(path) != 0, std::nullopt};
+  }
+  Result<std::string> sysfs_identity(const DeviceMapping &m) override { return stream_identity(m); }
   // 返回 names() 的模拟字段基本名列表，例如 "in_timestamp"；设备路径参数在这个夹具中不参与选择。
   Result<std::vector<std::string>> scan_channels(const fs::path &) override { return {names(), std::nullopt}; }
   // 返回本夹具的 "test-generation" 或 "new-generation"；不要求符合生产多行指纹格式，仅验证前后身份比较。
@@ -935,6 +940,11 @@ public:
     for (const auto &f : waveform_route(role).fields) names.emplace_back(f.name);
     return {std::move(names), std::nullopt};
   }
+  Result<bool> probe(const fs::path &path) override {
+    std::lock_guard<std::mutex> lock(mutex);
+    return {files.count(path) != 0, std::nullopt};
+  }
+  Result<std::string> sysfs_identity(const DeviceMapping &) override { return {"stream-gen", std::nullopt}; }
   Result<std::string> stream_identity(const DeviceMapping &) override { return {"stream-gen", std::nullopt}; }
   std::optional<Error> acquire(const DeviceMapping &, const std::string &) override { owned = true; return std::nullopt; }
   void release() noexcept override { owned = false; }
@@ -1092,6 +1102,7 @@ public:
   bool owned = false;
   bool change_version_on_feature_trigger = false;
   unsigned offline_reads_after_baudrate = 0;
+  unsigned transient_feature_enable_timeouts = 0;
 
   FakeControlIo() {
     for (const auto *p : {&mapping.feature_path, &mapping.raw_path, &mapping.sound_path}) {
@@ -1182,12 +1193,19 @@ public:
         path == f / "sensor_feature_enable") {
       if (files.at(f / "sensor_online") != "1")
         return Error{"ENETDOWN", "serial write before sensor reconnected after baudrate reboot", ENETDOWN};
+      if (path == f / "sensor_feature_enable" && transient_feature_enable_timeouts > 0) {
+        --transient_feature_enable_timeouts;
+        files[path] = value; // 模拟传感器实际已接收寄存器写入但单次 Modbus 响应超时
+        return Error{"ETIMEDOUT", "transient serial write timeout", ETIMEDOUT};
+      }
     }
     files[path] = value;
     return std::nullopt;
   }
 
   Result<std::vector<std::string>> scan_channels(const fs::path &) override { return {{}, std::nullopt}; }
+  Result<bool> probe(const fs::path &path) override { return {files.count(path) != 0, std::nullopt}; }
+  Result<std::string> sysfs_identity(const DeviceMapping &) override { return {"control-gen", std::nullopt}; }
   Result<std::string> stream_identity(const DeviceMapping &) override { return {"control-gen", std::nullopt}; }
   std::optional<Error> acquire(const DeviceMapping &, const std::string &) override { owned = true; return std::nullopt; }
   void release() noexcept override { owned = false; }
@@ -1299,6 +1317,23 @@ void configuration_tests() {
         io.files.at(io.mapping.feature_path / "sensor_baudrate") == "1000000" &&
         io.files.at(io.mapping.feature_path / "sensor_feature_enable") == "42",
         "baudrate reconnect wait or subsequent serial register writes failed");
+
+  // 3b. 连续写寄存器偶发单次 ETIMEDOUT 自动重试成功，持续超时仍明确失败。
+  io.transient_feature_enable_timeouts = 1;
+  const auto plan3b = validate_configuration_settings({
+      {"feature/sensor_sampling_rate_index", "6"},
+      {"feature/sensor_sampling_length_index", "0"},
+      {"feature/sensor_feature_enable", "63"}});
+  const auto res3b = apply_configuration(io, io.mapping, xyzs, *plan3b.data, stopping, "control-gen");
+  check(res3b.report.succeeded() && io.transient_feature_enable_timeouts == 0 &&
+        io.files.at(io.mapping.feature_path / "sensor_feature_enable") == "63",
+        "transient ETIMEDOUT on consecutive serial register write was not retried");
+  io.transient_feature_enable_timeouts = 2;
+  const auto plan3c = validate_configuration_settings({{"feature/sensor_feature_enable", "56"}});
+  const auto res3c = apply_configuration(io, io.mapping, xyzs, *plan3c.data, stopping, "control-gen");
+  check(res3c.report.error && res3c.report.error->system_errno == ETIMEDOUT,
+        "persistent ETIMEDOUT was masked");
+  io.transient_feature_enable_timeouts = 0;
 
   // 4. XYZ 型号边界与活跃 Buffer 保护。
   FakeControlIo xyz_io;

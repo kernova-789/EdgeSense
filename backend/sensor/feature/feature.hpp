@@ -18,6 +18,7 @@ Result<Quantity> convert_feature_value(double raw_value, double scale_factor, do
 
 std::optional<Error> feature_capture_precondition(const DeviceObservation &device);
 
+// expected_identity 填上轮观测得到的 sysfs_identity 多行指纹；为空串则跳过进入前预校验。
 FeatureCaptureOutcome capture_feature(IioDeviceIo &io, const DeviceMapping &mapping,
     const SensorConfig &sensor, int stale_after_ms, const DeviceOperation &task,
     const std::atomic<bool> &stopping, const std::string &expected_identity = {},

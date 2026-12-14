@@ -77,11 +77,35 @@ describe("驱动型号和 IIO ABI 映射", () => {
     ).toMatchObject({ value: "6" });
     expect(
       validateIioWrite(
+        "xyzs",
         attr("feature/sensor_sampling_rate_index"),
         "5333.4",
         {},
       ),
     ).not.toBeNull();
+  });
+  it("按型号校验设备采集模式和原始批长，演示仅展示可模拟的模式", () => {
+    const mode = attr("feature/sensor_acquisition_mode");
+    const size = attr("feature/sensor_raw_batch_samples");
+    expect(validateIioWrite("xyzs", mode, "sound", {})).toBeNull();
+    expect(validateIioWrite("xyz", mode, "sound", {})).not.toBeNull();
+    for (const model of ["xyz", "xyzs"] as const) {
+      expect(validateIioWrite(model, mode, "off", {})).toBeNull();
+      const mock = getIioDefinitions(model, "mock");
+      expect(mock.find(d => d.key === mode.key)?.options?.map(o => o.value)).toEqual(["raw", "feature", "alternating"]);
+      expect(mock.some(d => d.path.startsWith("sensor_alternating_"))).toBe(false);
+    }
+    expect(validateIioWrite("xyzs", size, "32768", {})).toBeNull();
+    expect(validateIioWrite("xyz", size, "2048", {})).not.toBeNull();
+  });
+  it("关闭交替路线前确认同型号至少还有一路启用", () => {
+    const raw = attr("feature/sensor_alternating_raw_en");
+    const values = { "feature/sensor_alternating_feature_en": "0", "feature/sensor_alternating_sound_en": "1" };
+    expect(validateIioWrite("xyzs", raw, "0", values)).toBeNull();
+    expect(validateIioWrite("xyz", raw, "0", values)).toContain("至少");
+    expect(validateIioWrite("xyzs", raw, "0", { ...values, "feature/sensor_alternating_sound_en": "0" })).toContain("至少");
+    expect(validateIioWrite("xyzs", raw, "0", {})).toContain("刷新");
+    expect(validateIioWrite("xyzs", raw, "1", {})).toBeNull();
   });
   it("暴露所有诊断和扫描元数据，不捏造 raw 单点或参数写入口", () => {
     expect(new Set(xyzs.map((item) => item.key)).size).toBe(xyzs.length);
@@ -124,12 +148,13 @@ describe("驱动型号和 IIO ABI 映射", () => {
 describe("IIO 单项提交验证", () => {
   it("拒绝未知路径、伪造权限和只读属性", () => {
     const online = attr("feature/sensor_online");
-    expect(validateIioWrite(online, "1", {})).toMatch("只读");
+    expect(validateIioWrite("xyzs", online, "1", {})).toMatch("只读");
     expect(
-      validateIioWrite({ ...online, access: "readwrite" }, "1", {}),
+      validateIioWrite("xyzs", { ...online, access: "readwrite" }, "1", {}),
     ).toMatch("不支持");
     expect(
       validateIioWrite(
+        "xyzs",
         {
           ...online,
           key: "feature/../../etc/passwd",
@@ -143,57 +168,57 @@ describe("IIO 单项提交验证", () => {
   it("整数范围按驱动验证，不能用小数、指数或十六进制绕过", () => {
     const duration = attr("feature/sensor_raw_duration_ms");
     for (const value of ["", "99", "60001", "1.5", "1e3", "0xff", "-1", "NaN"])
-      expect(validateIioWrite(duration, value, {})).not.toBeNull();
-    expect(validateIioWrite(duration, "100", {})).toBeNull();
-    expect(validateIioWrite(duration, "60000", {})).toBeNull();
+      expect(validateIioWrite("xyzs", duration, value, {})).not.toBeNull();
+    expect(validateIioWrite("xyzs", duration, "100", {})).toBeNull();
+    expect(validateIioWrite("xyzs", duration, "60000", {})).toBeNull();
     expect(
-      validateIioWrite(attr("feature/sensor_feature_enable"), "63", {}),
+      validateIioWrite("xyzs", attr("feature/sensor_feature_enable"), "63", {}),
     ).toBeNull();
     expect(
-      validateIioWrite(attr("feature/sensor_feature_enable"), "64", {}),
+      validateIioWrite("xyzs", attr("feature/sensor_feature_enable"), "64", {}),
     ).not.toBeNull();
   });
   it("自适应上下限检查当前读回值且不混淆其他设备", () => {
     const minimum = attr("feature/sensor_poll_min_interval_ms");
     const maximum = attr("feature/sensor_poll_max_interval_ms");
     expect(
-      validateIioWrite(minimum, "6000", {
+      validateIioWrite("xyzs", minimum, "6000", {
         "feature/sensor_poll_max_interval_ms": "5000",
       }),
     ).toMatch("先提高上限");
     expect(
-      validateIioWrite(maximum, "400", {
+      validateIioWrite("xyzs", maximum, "400", {
         "feature/sensor_poll_min_interval_ms": "500",
       }),
     ).toMatch("先降低下限");
     expect(
-      validateIioWrite(minimum, "5000", {
+      validateIioWrite("xyzs", minimum, "5000", {
         "feature/sensor_poll_max_interval_ms": "5000",
       }),
     ).toBeNull();
-    expect(validateIioWrite(minimum, "500", {})).toMatch("刷新");
+    expect(validateIioWrite("xyzs", minimum, "500", {})).toMatch("刷新");
   });
   it("buffer 容量及扫描修改先关闭，feature/raw 状态独立", () => {
     const length = attr("raw/buffer/length");
     const scan = attr("raw/scan_elements/in_accel_x_en");
     expect(
-      validateIioWrite(length, "4096", {
+      validateIioWrite("xyzs", length, "4096", {
         "raw/buffer/enable": "1",
         "raw/buffer/watermark": "1",
       }),
     ).toMatch("先关闭");
     expect(
-      validateIioWrite(scan, "0", {
+      validateIioWrite("xyzs", scan, "0", {
         "feature/buffer/enable": "0",
         "raw/buffer/enable": "1",
       }),
     ).toMatch("先关闭");
     expect(
-      validateIioWrite(scan, "1", { "raw/buffer/enable": "0" }),
+      validateIioWrite("xyzs", scan, "1", { "raw/buffer/enable": "0" }),
     ).toBeNull();
-    expect(validateIioWrite(scan, "1", {})).toMatch("刷新");
+    expect(validateIioWrite("xyzs", scan, "1", {})).toMatch("刷新");
     expect(
-      validateIioWrite(length, "4096", {
+      validateIioWrite("xyzs", length, "4096", {
         "raw/buffer/enable": "0",
         "raw/buffer/watermark": "1",
       }),
@@ -201,18 +226,18 @@ describe("IIO 单项提交验证", () => {
   });
   it("水位不能超过容量，缩容也必须先降低水位", () => {
     expect(
-      validateIioWrite(attr("raw/buffer/watermark"), "5000", {
+      validateIioWrite("xyzs", attr("raw/buffer/watermark"), "5000", {
         "raw/buffer/length": "4096",
       }),
     ).toMatch("超过");
     expect(
-      validateIioWrite(attr("raw/buffer/length"), "100", {
+      validateIioWrite("xyzs", attr("raw/buffer/length"), "100", {
         "raw/buffer/enable": "0",
         "raw/buffer/watermark": "1024",
       }),
     ).toMatch("先降低水位");
     expect(
-      validateIioWrite(attr("raw/buffer/watermark"), "4096", {
+      validateIioWrite("xyzs", attr("raw/buffer/watermark"), "4096", {
         "raw/buffer/length": "4096",
       }),
     ).toBeNull();
@@ -227,7 +252,7 @@ describe("IIO 单项提交验证", () => {
       "镜像.bin",
       `${"a".repeat(124)}.bin`,
     ])
-      expect(validateIioWrite(firmware, filename, {})).not.toBeNull();
-    expect(validateIioWrite(firmware, "sensor-v1_0.bin", {})).toBeNull();
+      expect(validateIioWrite("xyzs", firmware, filename, {})).not.toBeNull();
+    expect(validateIioWrite("xyzs", firmware, "sensor-v1_0.bin", {})).toBeNull();
   });
 });

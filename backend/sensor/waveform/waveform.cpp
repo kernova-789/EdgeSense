@@ -15,28 +15,33 @@ namespace {
 constexpr std::uint32_t automatic_source = static_cast<std::uint32_t>(WaveformSource::automatic);
 constexpr std::uint32_t manual_source = static_cast<std::uint32_t>(WaveformSource::manual);
 
+// 按路线拼接错误码，例 "invalid_raw_status" 或 "automatic_sound_active"。
 std::string route_error_code(const char *prefix, DeviceRole role, const char *suffix) {
   return std::string(prefix) + "_" + device_role_name(role) + "_" + suffix;
 }
 
+// 将单个字符串词元严格解析为指定整数类型，拒绝溢出与尾随垃圾字符。
 template <typename Integer>
 bool parse_token_number(const std::string &value, Integer &destination) {
   const auto parsed = std::from_chars(value.data(), value.data() + value.size(), destination);
   return !value.empty() && parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size();
 }
 
+// 从 sysfs 读取波形状态节点并解析为 WaveformStatus。
 Result<WaveformStatus> read_waveform_status(IioDeviceIo &io, const std::filesystem::path &path, DeviceRole role) {
   const auto text = io.read_text(path);
   if (!text) return failure<WaveformStatus>(*text.error);
   return parse_waveform_status(*text.data, role);
 }
 
+// 从 sysfs 读取波形历史表节点并解析为 WaveformHistory。
 Result<WaveformHistory> read_waveform_history(IioDeviceIo &io, const std::filesystem::path &path, DeviceRole role) {
   const auto text = io.read_text(path);
   if (!text) return failure<WaveformHistory>(*text.error);
   return parse_waveform_history(*text.data, role);
 }
 
+// 读取手动采集状态，并确认它当前处于空闲状态（无在途手动任务）。
 Result<WaveformStatus> read_idle_manual_status(IioDeviceIo &io, const std::filesystem::path &endpoint,
     const WaveformRoute &route) {
   const auto status = read_waveform_status(io, endpoint / route.manual_status, route.role);
@@ -45,6 +50,7 @@ Result<WaveformStatus> read_idle_manual_status(IioDeviceIo &io, const std::files
   return status;
 }
 
+// 检查驱动是否被固件升级/独占控制阻塞，或尚未完成连接就绪。
 std::optional<Error> common_schedule_error(const AcquisitionState &state) {
   if (state.idle_reason == "firmware_blocked" || state.idle_reason == "control_busy")
     return Error{"device_busy", "驱动正在执行固件或独占控制事务"};
@@ -53,6 +59,7 @@ std::optional<Error> common_schedule_error(const AcquisitionState &state) {
   return std::nullopt;
 }
 
+// 检查手动波形采集是否与同路线自动采集冲突（未接管共享流时拒绝），并复核公共调度状态。
 std::optional<Error> manual_schedule_error(const AcquisitionState &state, DeviceRole role,
     const std::optional<std::string> &alternating_enabled, bool stream_owned) {
   if (!stream_owned) {
@@ -70,6 +77,7 @@ std::optional<Error> manual_schedule_error(const AcquisitionState &state, Device
   return common_schedule_error(state);
 }
 
+// 读取并校验驱动调度状态快照（交替模式下同步读取并复核路线开关），确认允许手动采集。
 Result<AcquisitionSnapshot> read_schedule(IioDeviceIo &io, const DeviceMapping &mapping,
     const WaveformRoute &route, bool stream_owned = false) {
   const auto path = mapping.feature_path / "sensor_acquisition_status";
@@ -90,12 +98,14 @@ Result<AcquisitionSnapshot> read_schedule(IioDeviceIo &io, const DeviceMapping &
   return snapshot;
 }
 
+// 读取端点时间戳时钟名称（current_timestamp_clock），节点缺失时回退返回 "unknown"。
 Result<std::string> read_clock(IioDeviceIo &io, const std::filesystem::path &endpoint) {
   const auto clock = io.read_text(endpoint / "current_timestamp_clock");
   if (!clock && clock.error->system_errno == ENOENT) return {std::string("unknown"), std::nullopt};
   return clock;
 }
 
+// 检查设备是否在线、波形状态是否有效，且驱动未处于非本方持有的同路线忙碌状态。
 std::optional<Error> check_waveform_online(bool online, const std::optional<WaveformStatus> &status,
     DeviceRole role, bool in_progress = false, bool stream_owned = false) {
   if (!online) return Error{"offline", "设备尚未上线"};
@@ -105,6 +115,7 @@ std::optional<Error> check_waveform_online(bool online, const std::optional<Wave
   return std::nullopt;
 }
 
+// 核对 IIO 扫描布局的字段名、顺序、位宽、移位及符号是否与驱动波形合约完全一致。
 bool matches_layout(const ScanLayout &layout, const WaveformRoute &route) {
   if (layout.fields.size() != route.fields.size()) return false;
   for (std::size_t index = 0; index < route.fields.size(); ++index) {
@@ -117,6 +128,7 @@ bool matches_layout(const ScanLayout &layout, const WaveformRoute &route) {
   return true;
 }
 
+// 从扫描记录指定位置取出有符号整数，并校验其未超出目标计数类型 Count 的范围。
 template<typename Count>
 bool read_count_at(const ScanRecord &record, std::size_t field_index, Count &count) {
   const auto *value = scan_value_at<std::int64_t>(record, field_index);
@@ -125,6 +137,7 @@ bool read_count_at(const ScanRecord &record, std::size_t field_index, Count &cou
   return true;
 }
 
+// 将单条扫描记录中的声音（int32）或三轴振动（3×int16）原始计数追加到样本负载。
 bool append_payload(WaveformSamples &payload, const ScanRecord &record) {
   if (auto *sound = std::get_if<SoundSamples>(&payload)) {
     std::int32_t count{};
@@ -139,11 +152,13 @@ bool append_payload(WaveformSamples &payload, const ScanRecord &record) {
   return true;
 }
 
+// 返回当前波形样本负载中已累积的采样点数。
 std::size_t payload_sample_count(const WaveformSamples &payload) {
   if (const auto *sound = std::get_if<SoundSamples>(&payload)) return sound->size();
   return std::get<VibrationSamples>(payload).counts.size();
 }
 
+// 校验单条扫描记录的批次号、来源、包序、点序及正非递减时间戳，通过后追加样本数据。
 std::optional<Error> append_record(WaveformBatch &batch, std::uint64_t &batch_id, std::size_t index,
     const WaveformRoute &route, const ScanRecord &record, std::uint32_t expected_source = manual_source) {
   const auto metadata = route.fields.size() - 5;
@@ -165,6 +180,7 @@ std::optional<Error> append_record(WaveformBatch &batch, std::uint64_t &batch_id
   return std::nullopt;
 }
 
+// 核对手动采集完成状态是否与本次预期批次号、点数、包数一致，且零丢包零错误。
 bool complete_batch(const WaveformStatus &status, std::uint64_t batch_id, std::uint64_t previous_id,
     const WaveformParameters &parameters) {
   return !status.active_id && status.id == batch_id && status.id > previous_id &&
@@ -174,6 +190,7 @@ bool complete_batch(const WaveformStatus &status, std::uint64_t batch_id, std::u
       !status.sequence_gaps && !status.crc_errors && !status.ignored_bytes && !status.frame_errors && !status.error;
 }
 
+// 校验连续流中已完成批次（自动或手动）的点数、包数、采样率及质量计数是否全部正常。
 bool valid_completed_quality(const WaveformStatus &status, std::uint64_t batch_id, std::uint32_t source,
     std::size_t sample_count, DeviceRole role) {
   return status.id == batch_id && status.source == source &&
@@ -206,6 +223,7 @@ std::optional<WaveformStatus> lookup_batch_status(IioDeviceIo &io, const std::fi
 
 } // namespace
 
+// 解析单行 key=value 波形状态文本（*_capture_status），并校验各字段取值不变量。
 Result<WaveformStatus> parse_waveform_status(const std::string &text, DeviceRole role) {
   WaveformStatus status;
   const auto parsed_fields = parse_status_fields(text);
@@ -231,6 +249,7 @@ Result<WaveformStatus> parse_waveform_status(const std::string &text, DeviceRole
   return {status, std::nullopt};
 }
 
+// 解析多行波形历史表文本（*_capture_history），严格校验列名、序号连续性与各行字段。
 Result<WaveformHistory> parse_waveform_history(const std::string &text, DeviceRole role) {
   const auto invalid_history = [&]() -> Result<WaveformHistory> {
     return failure<WaveformHistory>(route_error_code("invalid", role, "history"), "驱动波形历史格式或序号无效");
@@ -289,6 +308,7 @@ Result<WaveformHistory> parse_waveform_history(const std::string &text, DeviceRo
   return {std::move(history), std::nullopt};
 }
 
+// 通过 AttributeReader 读回并解析综合波形状态节点，格式无效时登记校验错误。
 std::optional<WaveformStatus> observe_waveform_status(AttributeReader &reader, DeviceRole role) {
   const auto *attribute = waveform_route(role).status;
   const auto text = reader.read(role, attribute);
@@ -298,6 +318,7 @@ std::optional<WaveformStatus> observe_waveform_status(AttributeReader &reader, D
   return status.data;
 }
 
+// 周期观察并解析指定波形路线的综合状态、手动状态与历史表，写入目标观测结果。
 void observe_waveform_telemetry(AttributeReader &reader, DeviceRole role, WaveformObservation &target) {
   const auto &route = waveform_route(role);
   target.status = observe_waveform_status(reader, role);
@@ -313,6 +334,7 @@ void observe_waveform_telemetry(AttributeReader &reader, DeviceRole role, Wavefo
   }
 }
 
+// 判断当前驱动调度模式（含交替模式开关）是否选中了该路线的自动波形采集。
 bool schedule_selects_waveform_automatic(const AcquisitionState &state, DeviceRole role,
     const std::optional<std::string> &alternating_enabled) {
   if (role == DeviceRole::feature) return false;
@@ -323,6 +345,7 @@ bool schedule_selects_waveform_automatic(const AcquisitionState &state, DeviceRo
   return false;
 }
 
+// 依据内存观测快照检查手动波形采集前置条件（在线、状态、Buffer 占用与调度冲突）。
 std::optional<Error> waveform_capture_precondition(const DeviceObservation &device, DeviceRole role,
     bool in_progress, bool stream_owned) {
   if (const auto error = check_waveform_online(device.online, device.waveform(role).status, role,
@@ -347,6 +370,7 @@ std::optional<Error> waveform_capture_precondition(const DeviceObservation &devi
       text(attribute_key(DeviceRole::feature, waveform_route(role).alternating_enable)), stream_owned);
 }
 
+// 无共享自动流时，独占打开 IIO 会话执行单批手动波形采集、逐点校验并验收完成质量。
 WaveformCaptureOutcome capture_waveform(IioDeviceIo &io, const DeviceMapping &mapping,
     const DeviceOperation &task, const std::atomic<bool> &stopping, const std::string &expected_identity,
     const CaptureDeadlineObserver &on_deadline, std::optional<std::chrono::milliseconds> timeout_override) {
@@ -457,11 +481,13 @@ WaveformCaptureOutcome capture_waveform(IioDeviceIo &io, const DeviceMapping &ma
   return outcome;
 }
 
+// 线程安全查询连续波形流当前是否已就绪并正在收流。
 bool WaveformStreamBridge::is_streaming() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return streaming_;
 }
 
+// 阻塞等待连续波形流就绪，直至进入收流状态、启动失败、服务停止或超时。
 std::optional<Error> WaveformStreamBridge::wait_until_streaming(
     std::chrono::steady_clock::time_point deadline, const std::atomic<bool> &stopping) {
   std::unique_lock<std::mutex> lock(mutex_);
@@ -474,6 +500,7 @@ std::optional<Error> WaveformStreamBridge::wait_until_streaming(
   return Error{"capture_timeout", "等待波形流就绪超时"};
 }
 
+// 持续消费指定路线的 IIO 波形流：自动拼装并回调上报自动批次，同时向等待中的手动任务交接手动批次。
 OperationReport WaveformStreamBridge::run(IioDeviceIo &io, const DeviceMapping &mapping, DeviceRole role,
     const std::string &revision, const std::string &device_generation, const std::string &batch_prefix,
     const std::string &expected_identity, const std::atomic<bool> &stopping,
@@ -722,6 +749,7 @@ OperationReport WaveformStreamBridge::run(IioDeviceIo &io, const DeviceMapping &
   return report;
 }
 
+// 在已开启的共享连续流上穿插触发一次手动单批采集，等待收流线程交回批次并完成质量复核。
 WaveformCaptureOutcome WaveformStreamBridge::capture_manual(
     const ManualWaveformTicket &ticket, const std::atomic<bool> &stopping) {
   WaveformCaptureOutcome outcome;

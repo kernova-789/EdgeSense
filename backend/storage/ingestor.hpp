@@ -49,6 +49,7 @@ public:
   bool flush(std::chrono::milliseconds timeout = std::chrono::seconds{10});
 
   bool enqueue(PreparedStorageBatch batch);
+  // device_generation 为设备代次标识，例 "device-9a3f01c8-0-1"；operation_id 为手动采集任务 ID，例 "feature-9a3f01c8-0-1"。
   bool record_periodic_feature(const SensorConfig &sensor, const FeatureObservation &feature,
                                const std::string &device_generation);
   bool record_manual_feature(const SensorConfig &sensor, const FeatureObservation &feature,
@@ -70,8 +71,8 @@ private:
   struct DeferredFeatureBatch {
     SensorConfig sensor;
     FeatureObservation feature;
-    std::string device_generation;
-    std::string batch_token;
+    std::string device_generation; // 设备代次标识，例 "device-9a3f01c8-0-1"。
+    std::string batch_token;       // 批次幂等令牌，例周期 "device-9a3f01c8-0-1-auto-1" 或手动任务 ID。
     bool manual_capture = false;
     std::int64_t created_at_us = 0;
   };
@@ -89,7 +90,7 @@ private:
   };
 
   struct FeatureDedupState {
-    std::string device_generation;
+    std::string device_generation; // 上次入库时的设备代次标识，例 "device-9a3f01c8-0-1"；变化则重置去重序列。
     std::uint64_t config_version = 0;
     std::chrono::steady_clock::time_point sample_origin{};
     bool initialized = false;
@@ -122,8 +123,8 @@ private:
   bool stopping_ = false;
   StorageLedger ledger_;
 
-  std::map<std::string, FeatureDedupState> feature_dedup_;
-  std::map<std::pair<std::string, DeviceRole>, std::string> last_waveform_id_;
+  std::map<std::string, FeatureDedupState> feature_dedup_; // 键为传感器配置 ID（SensorConfig::id），例 "sensor-1"。
+  std::map<std::pair<std::string, DeviceRole>, std::string> last_waveform_id_; // 键为 {sensor_id, role}，值为上次已入库的 WaveformBatch::id（例 "auto-raw-9a3f01c8-0-42"）。
 
   std::thread writer_worker_;
   std::thread maintenance_worker_;

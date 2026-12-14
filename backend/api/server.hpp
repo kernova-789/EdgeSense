@@ -10,9 +10,9 @@ class StorageService;
 
 struct HttpConfig {
   std::filesystem::path web_root;
-  std::string host = "127.0.0.1";
+  std::string host = "127.0.0.1";        // HTTP 监听地址，例 "127.0.0.1" 或 "0.0.0.0"。
   int port = 8080;
-  std::vector<std::string> cors_origins;
+  std::vector<std::string> cors_origins; // 允许跨域的完整 Origin 列表（不含尾部斜杠），例 "http://127.0.0.1:5173"。
   MonitoringConfig monitoring;
 };
 

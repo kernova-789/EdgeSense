@@ -51,6 +51,7 @@ inline const char *operation_phase_name(OperationPhase phase) {
   return "failed";
 }
 
+// 写完配置参数后，再从驱动重新读回来确认实际生效的值（value，例 "115200"、"alternating"）和读回 UTC 时间（at，例 "2026-11-16T03:20:11Z"）。
 struct SettingReadback { std::string value, at; };
 
 // 每个设备、每次操作独立持有；仅记录公共语义，不含声音包计数等业务字段。
@@ -65,7 +66,7 @@ struct OperationReport {
   std::optional<Error> error;
   bool cleanup_required = false;
   std::vector<Error> cleanup_errors;
-  std::map<std::string, SettingReadback> readback;
+  std::map<std::string, SettingReadback> readback; // 键为完整属性键，例 "feature/sensor_baudrate"；值为写后读回快照。
   bool succeeded() const { return phase == OperationPhase::completed && !error && !cleanup_required; }
 };
 

@@ -62,6 +62,7 @@ inline constexpr std::uint32_t min_poll_interval_ms = 100;
 inline constexpr std::uint32_t max_poll_interval_ms = 60000;
 inline constexpr std::uint32_t max_feature_enable_mask = 63;
 
+// model 仅取型号短名 "xyz" 或 "xyzs"（不带 "ssf_mems_" 前缀）；mode 取采集模式名，例 "feature"、"raw"、"sound"、"alternating"、"off"。
 const AttributeProfile &attributes_for_model(const std::string &model);
 const AttributeProfile &all_attribute_specs();
 bool model_supports_role(const std::string &model, DeviceRole role);
@@ -88,21 +89,23 @@ struct FeatureChannelSpec {
 };
 
 struct WaveformField {
-  const char *name;
+  const char *name; // scan_elements 通道基本名（不含 _en/_index/_type），例 "in_accel_x"、"in_count0_sound"、"in_timestamp"。
   unsigned bits;
   bool is_signed;
 };
 
 struct WaveformRoute {
   DeviceRole role;
-  const char *trigger;
-  const char *alternating_enable;
-  const char *status;
-  const char *manual_status;
-  const char *history;
+  const char *trigger;            // feature 目录下的手动触发节点名，例 "sensor_raw_capture" 或 "sensor_sound_capture"。
+  const char *alternating_enable; // feature 目录下的交替路线开关名，例 "sensor_alternating_raw_en" 或 "sensor_alternating_sound_en"。
+  const char *status;             // 本波形角色目录下的综合状态节点名，例 "raw_capture_status" 或 "sound_capture_status"。
+  const char *manual_status;      // 本波形角色目录下的手动状态节点名，例 "raw_manual_capture_status" 或 "sound_manual_capture_status"。
+  const char *history;            // 本波形角色目录下的近期历史表节点名，例 "raw_capture_history" 或 "sound_capture_history"。
   std::vector<WaveformField> fields; // 驱动 _index 顺序，末尾五项为公共波形元字段。
 };
 
+// model_name/model 仅 "xyz" 或 "xyzs"；iio_device_name 返回 IIO name 节点值，例 "ssf_mems_xyzs" 或 "ssf_mems_xyzs_sound"。
+// match_iio_device 传入 IIO name 文件文本（例 "ssf_mems_xyz_raw"），匹配成功返回 {型号短名, 角色}。
 const std::vector<FeatureChannelSpec> &feature_channels_for_model(const std::string &model_name);
 const WaveformRoute &waveform_route(DeviceRole role);
 std::string iio_device_name(const std::string &model, DeviceRole role);

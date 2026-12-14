@@ -28,10 +28,20 @@
   --glass-rim: rgba(255, 255, 255, 0.78);
   --glass-glint: rgba(255, 255, 255, 0.24);
   --mobile-glass-veil: rgba(240, 248, 255, 0.4);
-  --glass-blur: 3px;
-  --glass-mobile-blur: 6px;
-  --glass-menu-blur: 12px;
-  --glass-fallback-blur: 24px;
+  --glass-blur: 4px;
+  --glass-mobile-blur: 12px;
+  --glass-menu-blur: 16px;
+  --glass-fallback-blur: 17px;
+  --glass-chrome-blur: 17px;
+  --glass-chrome-saturate: 1.55;
+  --glass-chrome-brightness: 1.03;
+  --glass-chrome-fill: rgba(248, 252, 255, 0.42);
+  --glass-optical-opacity: 0.42;
+  --glass-inset-top: rgba(255, 255, 255, 0.85);
+  --glass-inset-side: rgba(255, 255, 255, 0.42);
+  --glass-inset-bottom: rgba(255, 255, 255, 0.25);
+  --glass-inner-glow: rgba(255, 255, 255, 0.16);
+  --glass-specular-opacity: 0.72;
   background: var(--bg);
   color: var(--text);
 }
@@ -117,14 +127,25 @@ main {
 .topbar {
   border: 1px solid var(--glass-rim);
   background: var(--sidebar);
-  -webkit-backdrop-filter: blur(var(--glass-fallback-blur)) saturate(1.45);
-  backdrop-filter: blur(var(--glass-fallback-blur)) saturate(1.45);
+  -webkit-backdrop-filter: blur(var(--glass-chrome-blur, var(--glass-fallback-blur)))
+    saturate(var(--glass-chrome-saturate, 1.55))
+    brightness(var(--glass-chrome-brightness, 1.03));
+  backdrop-filter: blur(var(--glass-chrome-blur, var(--glass-fallback-blur)))
+    saturate(var(--glass-chrome-saturate, 1.55))
+    brightness(var(--glass-chrome-brightness, 1.03));
   box-shadow:
-    0 16px 42px rgba(30, 60, 85, 0.1),
-    0 2px 6px rgba(30, 60, 85, 0.035),
-    inset 0 1px 1px var(--glass-inset-top, rgba(255, 255, 255, 0.8)),
-    inset 0 -1px 1px var(--glass-inset-bottom, rgba(255, 255, 255, 0.15));
+    0 18px 46px rgba(24, 52, 78, 0.12),
+    0 2px 8px rgba(24, 52, 78, 0.04),
+    inset 0 1.5px 1px var(--glass-inset-top, rgba(255, 255, 255, 0.85)),
+    inset 1px 0 0.5px var(--glass-inset-side, rgba(255, 255, 255, 0.42)),
+    inset 0 -1.5px 2px var(--glass-inset-bottom, rgba(255, 255, 255, 0.24)),
+    inset 0 14px 28px var(--glass-inner-glow, rgba(255, 255, 255, 0.14));
   z-index: 30;
+  transition:
+    background 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.22s ease,
+    backdrop-filter 0.22s ease;
 }
 .sidebar::before,
 .topbar::before {
@@ -134,42 +155,56 @@ main {
   border-radius: inherit;
   pointer-events: none;
   background: linear-gradient(
-    125deg,
-    var(--glass-glint),
-    transparent 32%,
-    transparent 70%,
-    var(--glass-glint)
+    130deg,
+    var(--glass-glint) 0%,
+    transparent 34%,
+    transparent 68%,
+    var(--glass-glint) 100%
   );
+  opacity: var(--glass-specular-opacity, 0.72);
+  transition: opacity 0.22s ease;
 }
 [data-theme="dark"] .sidebar,
 [data-theme="dark"] .topbar {
   background: var(--sidebar);
   box-shadow:
-    0 18px 48px rgba(0, 6, 18, 0.24),
-    inset 0 1px 0 var(--glass-inset-top, rgba(222, 239, 255, 0.18)),
-    inset 0 -1px 0 var(--glass-inset-bottom, rgba(161, 205, 235, 0.07));
+    0 20px 52px rgba(0, 6, 18, 0.34),
+    inset 0 1.5px 1px var(--glass-inset-top, rgba(222, 239, 255, 0.24)),
+    inset 1px 0 0.5px var(--glass-inset-side, rgba(210, 234, 255, 0.14)),
+    inset 0 -1.5px 2px var(--glass-inset-bottom, rgba(161, 205, 235, 0.1)),
+    inset 0 14px 28px var(--glass-inner-glow, rgba(200, 232, 255, 0.06));
 }
 /* The GPU supplies refraction; a light compositor blur smooths its samples.
    Apply scattering below native text so labels stay crisp at every scale. */
 .sidebar[data-liquid-active="true"],
 .topbar[data-liquid-active="true"] {
   background: transparent;
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.12);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.12);
+  -webkit-backdrop-filter: blur(var(--glass-blur))
+    saturate(var(--glass-chrome-saturate, 1.4));
+  backdrop-filter: blur(var(--glass-blur))
+    saturate(var(--glass-chrome-saturate, 1.4));
 }
-/* Live page content stays on the browser's scroll compositor. A JS-driven
-   content texture and its moving SVG mask cannot follow asynchronous scroll
-   when a GPU frame is late. LiquidGL supplies wallpaper optics underneath the
-   native material; no cached page or mask is moved over the live content. */
+/* Live page content stays on the browser's scroll compositor. LiquidGL supplies
+   real-time wallpaper optical refraction underneath, smoothly scaled by the
+   glass transmittance control without moving a cached DOM mask during scroll. */
 [data-glass-content="compositor"] [data-liquid-glass-layer] {
-  opacity: 0.25;
+  opacity: var(--glass-optical-opacity, 0.45);
+  transition: opacity 0.2s ease;
 }
 [data-glass-content="compositor"] .sidebar[data-liquid-active="true"],
 [data-glass-content="compositor"] .topbar[data-liquid-active="true"] {
-  background: var(--sidebar);
-  background: color-mix(in srgb, var(--sidebar) 65%, transparent);
-  -webkit-backdrop-filter: blur(var(--glass-fallback-blur)) saturate(1.12);
-  backdrop-filter: blur(var(--glass-fallback-blur)) saturate(1.12);
+  background: var(--glass-chrome-fill, var(--sidebar));
+  -webkit-backdrop-filter: blur(var(--glass-chrome-blur, var(--glass-fallback-blur)))
+    saturate(var(--glass-chrome-saturate, 1.65))
+    brightness(var(--glass-chrome-brightness, 1.04));
+  backdrop-filter: blur(var(--glass-chrome-blur, var(--glass-fallback-blur)))
+    saturate(var(--glass-chrome-saturate, 1.65))
+    brightness(var(--glass-chrome-brightness, 1.04));
+}
+/* Ambient wallpaper vibrancy smoothly scales with glass transmittance. */
+.ambient-scene img {
+  opacity: var(--glass-ambient-opacity, 0.86);
+  transition: opacity 0.22s ease;
 }
 .sidebar {
   inset: 20px auto 20px 20px;
