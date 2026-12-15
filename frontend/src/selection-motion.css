@@ -119,9 +119,6 @@ html [data-selection-rail].background-source-options button.selected {
   }
 }
 :root[data-color-theme="mono"][data-theme]
-  [data-selection-rail]
-  .nav-link.active,
-:root[data-color-theme="mono"][data-theme]
   [data-selection-rail]:is(
     .sensor-detail-tabs,
     .iio-category-tabs,
@@ -152,9 +149,6 @@ html
   background: var(--surface-soft);
   border-color: var(--text);
   box-shadow: none;
-}
-:root[data-color-theme="mono"] .sidebar-content > .selection-rail {
-  background: var(--text);
 }
 html[data-motion="reduced"] .selection-rail,
 html[data-motion-paused="true"] .selection-rail {

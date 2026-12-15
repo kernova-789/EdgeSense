@@ -8,7 +8,7 @@
   box-sizing: border-box;
   max-height: var(--select-max-height, 340px);
   overflow: hidden;
-  z-index: 150;
+  z-index: 950;
   border: 1px solid var(--line);
   border-radius: 15px;
   background: var(--surface-solid);
@@ -70,7 +70,7 @@
   cursor: not-allowed;
 }
 .select-popup-enter {
-  animation: edge-select-in 160ms var(--motion-ease);
+  animation: edge-select-in 220ms cubic-bezier(.18,.76,.28,1.06);
 }
 .select-popup-leave {
   animation: edge-select-out 120ms ease-in both;
@@ -78,7 +78,7 @@
 @keyframes edge-select-in {
   from {
     opacity: 0;
-    transform: translateY(var(--select-entry-shift)) scaleY(0.96);
+    transform: translateY(var(--select-entry-shift)) scale(.95,.74);
   }
   to {
     opacity: 1;
@@ -88,7 +88,7 @@
 @keyframes edge-select-out {
   to {
     opacity: 0;
-    transform: translateY(var(--select-exit-shift)) scaleY(0.98);
+    transform: translateY(var(--select-exit-shift)) scale(.97,.86);
   }
 }
 select[data-select-open="true"] {

@@ -414,6 +414,32 @@ export function useMotion(options: MotionOptions) {
     if (output) revealLocal(output, "content");
   }
 
+  // One touch sample, no pointer tracking over the live signal canvases.
+  let lit: HTMLElement | undefined;
+  let lightTimer = 0;
+  function clearLight() {
+    window.clearTimeout(lightTimer);
+    if (!lit) return;
+    delete lit.dataset.touchLight;
+    lit.style.removeProperty("--touch-x");
+    lit.style.removeProperty("--touch-y");
+    lit = undefined;
+  }
+  function light(event: PointerEvent) {
+    clearLight();
+    if (reduced() || event.button !== 0 || !event.isPrimary || !(event.target instanceof Element)) return;
+    const el = event.target.closest<HTMLElement>(
+      ".nav-link, .panel-navigation a, .tab-btn, .btn, .top-actions button, .equipment footer :is(a,button), .fleet-summary button",
+    );
+    if (!el || el.matches(":disabled, [aria-disabled=true]")) return;
+    const rect = el.getBoundingClientRect();
+    el.style.setProperty("--touch-x", (event.clientX - rect.left) + "px");
+    el.style.setProperty("--touch-y", (event.clientY - rect.top) + "px");
+    el.dataset.touchLight = "";
+    lit = el;
+    lightTimer = window.setTimeout(clearLight, 310);
+  }
+
   function onClick(event: MouseEvent) {
     if (reduced() || !(event.target instanceof Element)) return;
     const control = event.target.closest<HTMLElement>(
@@ -431,7 +457,8 @@ export function useMotion(options: MotionOptions) {
       ? control.querySelector<HTMLElement>("svg")
       : null;
     if (control.closest("[data-selection-rail]")) return;
-    if (chromeIcon) return; // CSS handles icon feedback in the fixed chrome.
+    // These controls already respond to pointerdown in CSS.
+    if (chromeIcon || control.matches(".btn,.fleet-summary button,.equipment footer button")) return;
     const selection = control.closest(
       ".segmented, .settings-tabs, .theme-options, .color-theme-card, .appearance-modes, .appearance-motion-options, .material-options, .glass-presets, [role='tablist']",
     );
@@ -535,6 +562,8 @@ export function useMotion(options: MotionOptions) {
       attributes: true,
       attributeFilter: ["data-motion", "data-sidebar-motion"],
     });
+    document.addEventListener("pointerdown", light, { capture: true, passive: true });
+    document.addEventListener("pointercancel", clearLight, true);
     document.addEventListener("click", onClick, { passive: true });
     document.addEventListener("focusin", onControlFocus);
     document.addEventListener("change", onControlChange);
@@ -553,6 +582,9 @@ export function useMotion(options: MotionOptions) {
     preferenceObserver?.disconnect();
     cancel();
     query?.removeEventListener("change", onPreferenceChange);
+    clearLight();
+    document.removeEventListener("pointerdown", light, true);
+    document.removeEventListener("pointercancel", clearLight, true);
     document.removeEventListener("click", onClick);
     document.removeEventListener("focusin", onControlFocus);
     document.removeEventListener("change", onControlChange);

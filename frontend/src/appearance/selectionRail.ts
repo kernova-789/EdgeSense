@@ -1,4 +1,28 @@
 import type { ObjectDirective } from "vue";
+import { motionPreference } from "./preferences";
+
+// Read the current presentation once on selection changes. Reversals start
+// at the visible lens, even if its previous movement hasn't finished yet.
+function moveLens(el: HTMLElement, from: DOMRect, to: DOMRect) {
+  if (!from.width || !to.width || !el.animate) return;
+  const dx = from.x + from.width / 2 - to.x - to.width / 2;
+  const dy = from.y + from.height / 2 - to.y - to.height / 2;
+  if (Math.hypot(dx, dy) < 1) return;
+  const vertical = Math.abs(dy) > Math.abs(dx);
+  const stretch = vertical ? "scale(.96, 1.11)" : "scale(1.11, .96)";
+  const bounce = vertical ? "scale(1.01, .98)" : "scale(.98, 1.01)";
+  const over = (distance: number) => -Math.sign(distance) * Math.min(3, Math.abs(distance) * .04);
+  const slide = el.animate([
+    { transform: `translate(${dx}px,${dy}px) scale(${from.width / to.width},${from.height / to.height})` },
+    { transform: `translate(${dx * .48}px,${dy * .48}px) ${stretch}`, offset: .34 },
+    { transform: `translate(${over(dx)}px,${over(dy)}px) ${bounce}`, offset: .8 },
+    { transform: "none" },
+  ], { duration: 320, easing: "cubic-bezier(.22,.68,.3,1)" });
+  // Anchor to this measurement frame. With a busy compositor the default
+  // start can otherwise wait several frames behind the route change.
+  if (document.timeline.currentTime != null) slide.startTime = document.timeline.currentTime;
+  return slide;
+}
 
 interface RailOptions {
   value: string;
@@ -18,6 +42,14 @@ export const vSelectionRail: ObjectDirective<HTMLElement, RailOptions> = {
     rail.className = "selection-rail";
     rail.setAttribute("aria-hidden", "true");
     rail.setAttribute("data-liquid-ignore", "");
+    // The host keeps its layout coordinates while its child stretches.
+    const elastic = root.matches(".panel-navigation,.sidebar-content,.tabs");
+    const lens = document.createElement("span");
+    if (elastic) {
+      lens.className = "selection-lens";
+      rail.append(lens);
+    }
+    let motion: Animation | undefined;
     root.prepend(rail);
     root.dataset.selectionRail = "";
     let frame = 0,
@@ -38,6 +70,7 @@ export const vSelectionRail: ObjectDirective<HTMLElement, RailOptions> = {
       if (stopped) return;
       const selected = root.querySelector<HTMLElement>(state.selector);
       if (!selected) {
+        motion?.cancel();
         rail.hidden = true;
         return;
       }
@@ -47,6 +80,7 @@ export const vSelectionRail: ObjectDirective<HTMLElement, RailOptions> = {
       const width = selected.offsetWidth,
         height = selected.offsetHeight;
       if (!width || !height) {
+        motion?.cancel();
         rail.hidden = true;
         return;
       }
@@ -60,6 +94,13 @@ export const vSelectionRail: ObjectDirective<HTMLElement, RailOptions> = {
         x += element.offsetLeft;
         y += element.offsetTop;
       }
+      const change = measuredValue !== state.value;
+      const animate = change && !initial && elastic && !rail.hidden &&
+        motionPreference.value === "full" && document.documentElement.dataset.motion === "full" &&
+        !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const from = animate ? lens.getBoundingClientRect() : undefined;
+      const to = animate ? selected.getBoundingClientRect() : undefined;
+      if (change) motion?.cancel();
       rail.hidden = false;
       const changes = {
         // Navigation spans the sidebar's content box. A percentage tracks the
@@ -72,7 +113,8 @@ export const vSelectionRail: ObjectDirective<HTMLElement, RailOptions> = {
       for (const [key, value] of Object.entries(changes))
         if (rail.style.getPropertyValue(key) !== value)
           rail.style.setProperty(key, value);
-      if (!initial && measuredValue !== state.value) {
+      if (from && to) motion = moveLens(lens, from, to);
+      if (!initial && change) {
         // One small highlight per interaction burst, with no animation loop
         // or forced restart on rapid taps.
         rail.dataset.moving = "true";
@@ -94,6 +136,7 @@ export const vSelectionRail: ObjectDirective<HTMLElement, RailOptions> = {
     }
     function destroy() {
       stopped = true;
+      motion?.cancel();
       cancelAnimationFrame(frame);
       cancelAnimationFrame(settleFrame);
       window.clearTimeout(lightTimer);
@@ -106,7 +149,7 @@ export const vSelectionRail: ObjectDirective<HTMLElement, RailOptions> = {
     }
     resize.observe(root);
     root
-      .querySelectorAll<HTMLElement>(".nav-link, button, [role=tab]")
+      .querySelectorAll<HTMLElement>("a, button, [role=tab]")
       .forEach((el) => resize.observe(el));
     window.addEventListener("resize", queue, { passive: true });
     root.addEventListener("scroll", queue, { passive: true });

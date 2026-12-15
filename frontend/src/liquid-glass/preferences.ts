@@ -1,4 +1,4 @@
-import { readonly, ref } from "vue";
+import { computed, onMounted, onUnmounted, readonly, ref } from "vue";
 import {
   DEFAULT_GLASS_APPEARANCE,
   clampTransparency,
@@ -7,24 +7,30 @@ import {
   type GlassTint,
 } from "./appearance";
 
-export type GlassPreference = "auto" | "reduced";
+export type GlassPreference = "auto" | "edge" | "reduced";
 const STORAGE_KEY = "edgesense-glass-quality";
 export const APPEARANCE_STORAGE_KEY = "edgesense-glass-appearance-v2";
 const LEGACY_APPEARANCE_STORAGE_KEY = "edgesense-glass-appearance-v1";
 
-function initialPreference(): GlassPreference {
+function initialPreference(): GlassPreference | undefined {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === "auto" || saved === "reduced") return saved;
+    if (saved === "auto" || saved === "edge" || saved === "reduced") return saved;
   } catch {
     // No saved choice when browser storage is unavailable.
   }
-  return typeof matchMedia === "function" && matchMedia("(max-width: 1300px), (pointer: coarse)").matches
-    ? "reduced" : "auto";
 }
 
-const preference = ref<GlassPreference>(initialPreference());
-export const glassPreference = readonly(preference);
+const panel = typeof matchMedia === "function" ? matchMedia("(max-width: 1300px), (pointer: coarse)") : null;
+const preferEdge = ref(!!panel?.matches);
+const preference = ref(initialPreference());
+export const glassPreference = computed(() => preference.value ?? (preferEdge.value ? "edge" : "auto"));
+
+export function useGlassViewport() {
+  const sync = () => { preferEdge.value = !!panel?.matches; };
+  onMounted(() => panel?.addEventListener("change", sync));
+  onUnmounted(() => panel?.removeEventListener("change", sync));
+}
 
 function initialAppearance(): GlassAppearance {
   try {

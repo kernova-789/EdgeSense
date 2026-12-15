@@ -94,4 +94,4 @@ export type LiquidGLFactory = (
   options: LiquidGLOptions,
 ) => LiquidGLLens | LiquidGLLens[] | undefined;
 
-export type GlassRenderer = "pending" | "webgpu" | "webgl2" | "webgl" | "css";
+export type GlassRenderer = "pending" | "webgpu" | "webgl2" | "webgl" | "edge" | "css";

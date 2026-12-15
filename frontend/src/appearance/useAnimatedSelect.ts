@@ -195,6 +195,8 @@ export function useAnimatedSelect(route?: () => string) {
     if (upwards) menu.style.bottom = `${innerHeight - box.top + gap}px`;
     else menu.style.top = `${box.bottom + gap}px`;
     menu.dataset.direction = upwards ? "up" : "down";
+    const center = box.left + box.width / 2 - parseFloat(menu.style.left);
+    menu.style.transformOrigin = `${Math.max(0, Math.min(center, parseFloat(menu.style.width)))}px ${upwards ? "bottom" : "top"}`;
     const items = [...select.options].map((option, index) => {
       const item = document.createElement("div");
       item.className = "select-popup-option";

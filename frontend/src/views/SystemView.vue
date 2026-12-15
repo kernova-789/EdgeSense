@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSelectionRail } from "../appearance/selectionRail";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -164,7 +165,7 @@ onMounted(() => {
 <template>
   <div class="stack">
     <!-- Clean 2-tab separation: Operations default vs Appearance tucked neatly away -->
-    <nav class="tabs" role="tablist" aria-label="系统与设置分区">
+    <nav v-selection-rail="{ value: activeTab, selector: '.tab-btn.active' }" class="tabs" role="tablist" aria-label="系统与设置分区">
       <button
         type="button"
         role="tab"

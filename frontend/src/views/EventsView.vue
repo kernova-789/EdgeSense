@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSelectionRail } from "../appearance/selectionRail";
 import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -304,7 +305,7 @@ const filteredOps = computed(() => {
 
 <template>
   <div class="stack">
-    <nav class="tabs" role="tablist" aria-label="告警与事件分区">
+    <nav v-selection-rail="{ value: activeTab, selector: '.tab-btn.active' }" class="tabs" role="tablist" aria-label="告警与事件分区">
       <button
         type="button"
         class="tab-btn"

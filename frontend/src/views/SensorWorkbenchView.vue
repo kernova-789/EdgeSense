@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSelectionRail } from "../appearance/selectionRail";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -322,7 +323,7 @@ const tabs = computed(() => [
 
     <template v-else-if="telemetry">
       <!-- Workbench Tabs -->
-      <nav class="tabs" role="tablist" aria-label="传感器功能分区">
+      <nav v-selection-rail="{ value: activeTab, selector: '.tab-btn.active' }" class="tabs" role="tablist" aria-label="传感器功能分区">
         <button
           v-for="tab in tabs"
           :key="tab.id"

@@ -32,6 +32,12 @@ const transparencyProgress = computed(() => {
   return `${((glassAppearance.value.transparency - min) / (max - min)) * 100}%`;
 });
 
+const modes = [
+  { id: "auto", swatch: "clear", name: "通透玻璃", description: "利用 GPU 实时折射壁纸，适合桌面" },
+  { id: "edge", swatch: "edge", name: "边缘折射", description: "仅折射导航边缘，适合触摸屏" },
+  { id: "reduced", swatch: "soft", name: "柔和显示", description: "关闭折射，保留染色和背景模糊" },
+] as const;
+
 const colors: Array<{ id: GlassTint; name: string }> = [
   { id: "theme", name: "跟随主题" },
   { id: "neutral", name: "中性" },
@@ -56,7 +62,7 @@ function onTransparencyInput(event: Event) {
         </div>
         <h2 id="glass-settings-title">液态玻璃质感</h2>
         <p class="muted small">
-          自由调节玻璃透光度与色调，实时应用于悬浮导航栏、顶部工具栏与工作区卡片。
+          调节导航和工具栏的透光度与色调。波形图和读数始终保留清晰的底色。
         </p>
       </div>
       <button
@@ -114,6 +120,9 @@ function onTransparencyInput(event: Event) {
         >
           正在初始化实时液态玻璃渲染…
         </p>
+        <p v-else-if="glassRenderer === 'edge'" class="small muted glass-mode-note" role="status">
+          仅折射导航栏边缘，中心文字保持清晰。滚动时自动增强背景遮挡。
+        </p>
         <p
           v-else-if="!gpuAvailable"
           class="small muted glass-mode-note"
@@ -137,7 +146,7 @@ function onTransparencyInput(event: Event) {
               </output>
             </div>
             <p id="glass-help-transparency">
-              向左滑动更趋近低透毛玻璃，向右滑动更晶莹透亮，推至 100% 时呈现极致全透的清澈玻璃效果。
+              向左滑动增加磨砂感，向右滑动让背景更清晰。图表滚入导航栏下方时会自动加强遮挡。
             </p>
             <input
               id="glass-transparency"
@@ -194,34 +203,19 @@ function onTransparencyInput(event: Event) {
           <legend>显示方式</legend>
           <div class="material-options">
             <button
+              v-for="mode in modes"
+              :key="mode.id"
               type="button"
-              :aria-pressed="glassPreference === 'auto'"
-              :class="{ selected: glassPreference === 'auto' }"
-              @click="setGlassPreference('auto')"
+              :aria-pressed="glassPreference === mode.id"
+              :class="{ selected: glassPreference === mode.id }"
+              @click="setGlassPreference(mode.id)"
             >
-              <span class="material-swatch clear-swatch" aria-hidden="true">
-                <i />
-              </span>
+              <span class="material-swatch" :class="`${mode.swatch}-swatch`" aria-hidden="true"><i /></span>
               <span>
-                <strong>通透玻璃</strong>
-                <small>开启实时光线折射与镜面边缘质感</small>
+                <strong>{{ mode.name }}</strong>
+                <small>{{ mode.description }}</small>
               </span>
-              <Check v-if="glassPreference === 'auto'" :size="16" />
-            </button>
-            <button
-              type="button"
-              :aria-pressed="glassPreference === 'reduced'"
-              :class="{ selected: glassPreference === 'reduced' }"
-              @click="setGlassPreference('reduced')"
-            >
-              <span class="material-swatch soft-swatch" aria-hidden="true">
-                <i />
-              </span>
-              <span>
-                <strong>柔和显示</strong>
-                <small>关闭 GPU 折射，保留透光度与模糊调节</small>
-              </span>
-              <Check v-if="glassPreference === 'reduced'" :size="16" />
+              <Check v-if="glassPreference === mode.id" :size="16" />
             </button>
           </div>
         </fieldset>
@@ -626,10 +620,16 @@ legend {
   background: #b8a6d5;
 }
 
-/* Display Mode horizontal pairing in right column */
+.edge-swatch i {
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: inset 0 2px 3px #fffe, inset 0 -3px 4px #34598a70, 0 2px 6px #16315736;
+}
+
+/* Material choices wrap with the settings panel. */
 .glass-preference .material-options {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 10px;
 }
 

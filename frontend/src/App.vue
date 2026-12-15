@@ -20,9 +20,11 @@ import {
 } from "lucide-vue-next";
 import StatusBadge from "./components/StatusBadge.vue";
 import OperatorAuthModal from "./components/OperatorAuthModal.vue";
+import { useBackdrop } from "./liquid-glass/useBackdrop";
 import { useLiquidGlass } from "./liquid-glass/useLiquidGlass";
 import { colorTheme } from "./appearance/preferences";
 import { themeWallpaper } from "./appearance/themes";
+import { useDialogOrigin } from "./appearance/dialogOrigin";
 import { useMotion } from "./appearance/useMotion";
 import { useAnimatedSelect } from "./appearance/useAnimatedSelect";
 import { backgroundActive, useBackgroundCanvas } from "./appearance/background";
@@ -57,6 +59,7 @@ const refreshing = ref(false);
 const wallpaperCanvas = ref<HTMLCanvasElement | null>(null);
 const workspace = ref<HTMLElement | null>(null);
 
+useDialogOrigin();
 useAnimatedSelect(() => route.fullPath);
 const { fit: backgroundFit, revision: backgroundRevision } = useBackgroundCanvas(
   wallpaperCanvas,
@@ -67,6 +70,7 @@ const { fit: backgroundFit, revision: backgroundRevision } = useBackgroundCanvas
 const lightWallpaper = computed(() => themeWallpaper(colorTheme.value, "light"));
 const darkWallpaper = computed(() => themeWallpaper(colorTheme.value, "dark"));
 
+useBackdrop(workspace, () => [uiPrefs.theme, colorTheme.value, backgroundRevision.value]);
 useLiquidGlass({
   route: () => route.fullPath,
   theme: () => uiPrefs.theme,
@@ -379,7 +383,8 @@ onUnmounted(() => {
         data-liquid-kind="toolbar"
       >
         <div class="topbar-content" data-liquid-content>
-          <nav v-if="compactNavigation" class="panel-navigation" aria-label="主导航">
+          <nav v-if="compactNavigation" class="panel-navigation" aria-label="主导航"
+            v-selection-rail="{ value: route.path, selector: 'a.selected' }">
             <RouterLink v-for="item in panelItems" :key="item.name" :to="item.to"
               :class="{ selected: isActiveNav(item.name) }" :aria-label="item.label"
               :aria-current="isActiveNav(item.name) ? 'page' : undefined">

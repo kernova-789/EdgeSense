@@ -19,6 +19,7 @@ import "./sidebar.css";
 import "./chrome-motion.css";
 import "./styles/apple-bridge.css";
 import "./styles/console.css";
+import "./styles/optics.css";
 import App from "./App.vue";
 import OverviewView from "./views/OverviewView.vue";
 import SensorsView from "./views/SensorsView.vue";

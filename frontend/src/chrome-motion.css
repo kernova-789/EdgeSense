@@ -136,7 +136,9 @@
       width var(--chrome-duration) var(--chrome-ease),
       height var(--chrome-duration) var(--chrome-ease),
       padding var(--chrome-duration) var(--chrome-ease),
-      border-radius var(--chrome-duration) var(--chrome-ease);
+      border-radius var(--chrome-duration) var(--chrome-ease),
+      background-color 160ms ease-out,
+      box-shadow 160ms ease-out;
   }
   html:not([data-motion="reduced"]):not([data-motion-paused="true"]) .topbar :is(.breadcrumb-prefix, .crumb-slash, .demo-badge, .connection, .toolbar-divider) {
     transition: max-width 280ms var(--chrome-ease), opacity 160ms ease, padding 280ms ease, margin 280ms ease, visibility 0s;

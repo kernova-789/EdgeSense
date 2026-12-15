@@ -6,7 +6,8 @@ import {
   ref,
   watch,
 } from "vue";
-import { glassAppearance, glassPreference } from "./preferences";
+import { glassAppearance, glassPreference, useGlassViewport } from "./preferences";
+import { attachEdgeFilter } from "./edgeRefraction";
 import {
   deriveGlassSurfaceVars,
   effectiveTintStrength,
@@ -79,7 +80,9 @@ export const glassRenderer = readonly(activeRenderer);
  */
 export function useLiquidGlass(options: LiquidGlassOptions = {}) {
   const status = ref<GlassRenderer>("pending");
+  useGlassViewport();
   const selector = options.selector ?? "[data-liquid-glass]";
+  const edges: NonNullable<ReturnType<typeof attachEdgeFilter>>[] = [];
   const key = `edgesense-glass-${++instanceSequence}`;
   let mounted = false;
   let disposed = false;
@@ -202,6 +205,8 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
     style.setProperty("--sidebar", tint(true));
     style.setProperty("--glass-tint-overlay", tintOverlay());
 
+    for (const edge of edges) edge.tune(value.transparency);
+    if (!lenses.length) return;
     const optics = opticalOptions();
     for (const lens of lenses) {
       Object.assign(lens.options, optics);
@@ -232,6 +237,7 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
     startupTimer = snapshotFrame = geometryFrame = chromeGeometryFrame = motionSyncFrame = 0;
     resizeObserver?.disconnect();
     resizeObserver = undefined;
+    edges.splice(0).forEach(edge => edge.dispose());
     rendererCleanups.splice(0).forEach((cleanup) => cleanup());
     // destroy() releases library observers, RAFs, the shared GPU context,
     // worker, inline styles and canvases when its final lens is removed.
@@ -411,7 +417,7 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
   }
 
   function requestSnapshot() {
-    if (!mounted || disposed || status.value === "css") return;
+    if (!mounted || disposed || status.value === "css" || status.value === "edge") return;
     if (status.value === "pending") {
       refreshAfterStart = true;
       return;
@@ -518,6 +524,20 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
                 ? "user-preference"
                 : "hidden",
       );
+      return;
+    }
+    if (glassPreference.value === "edge") {
+      if (typeof SVGFEDisplacementMapElement === "undefined" ||
+          !CSS.supports("backdrop-filter", "url(#edge-rim) blur(1px)")) {
+        setStatus("css", "edge-unsupported");
+        return;
+      }
+      for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+        const edge = attachEdgeFilter(el, glassAppearance.value.transparency, () => fallback("edge-unavailable"));
+        if (!edge) return;
+        edges.push(edge);
+      }
+      setStatus("edge");
       return;
     }
     setStatus("pending");
@@ -653,6 +673,11 @@ export function useLiquidGlass(options: LiquidGlassOptions = {}) {
   function refresh() {
     if (!mounted || disposed) return;
     const targets = [...document.querySelectorAll<HTMLElement>(selector)];
+    if (glassPreference.value === "edge") {
+      if (status.value === "edge" &&
+          (targets.length !== edges.length || targets.some((el, i) => el !== edges[i].el))) void start();
+      return;
+    }
     if (
       targets.length !== surfaces.length ||
       targets.some((target, index) => target !== surfaces[index]?.source) ||

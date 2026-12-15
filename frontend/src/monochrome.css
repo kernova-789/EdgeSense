@@ -74,9 +74,10 @@
   box-shadow: none;
 }
 
-/* Keep the primary action and navigation selection unmistakable in both modes. */
+/* Only invert controls that paint their own solid background. The sidebar
+   selection moves independently of its labels and icons. */
 :root[data-color-theme="mono"][data-theme]
-  :is(.brand-mark:not(.brand-mark-image), .button.primary, .nav-link.active) {
+  :is(.brand-mark:not(.brand-mark-image), .button.primary) {
   color: var(--surface-solid);
   background: var(--text);
   border-color: var(--text);
@@ -85,11 +86,6 @@
 :root[data-color-theme="mono"][data-theme] .button.primary:hover {
   background: var(--text);
   filter: none;
-}
-:root[data-color-theme="mono"][data-theme] .nav-link.active .nav-count {
-  color: inherit;
-  background: transparent;
-  border: 1px solid currentColor;
 }
 :root[data-color-theme="mono"][data-theme]
   :is(
